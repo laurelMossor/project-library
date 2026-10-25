@@ -471,7 +471,7 @@ describe("removeFollowerAction", () => {
 			ok: true,
 			data: undefined,
 		});
-		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followingUserId: "me" } });
+		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followingUserId: "me", followingPageId: null } });
 	});
 
 	test("someone else's profile → forbidden, nothing deleted", async () => {
@@ -493,7 +493,7 @@ describe("removeFollowerAction", () => {
 			ok: true,
 			data: undefined,
 		});
-		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followingPageId: "p1" } });
+		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followingUserId: null, followingPageId: "p1" } });
 	});
 
 	test("an edge that doesn't point at the target → not_found", async () => {
@@ -521,7 +521,7 @@ describe("unfollowEdgeAction", () => {
 			ok: true,
 			data: undefined,
 		});
-		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followerPageId: "p1" } });
+		expect(prisma.follow.deleteMany).toHaveBeenCalledWith({ where: { id: "f1", followerId: null, followerPageId: "p1" } });
 	});
 
 	test("a page editor → forbidden, nothing deleted", async () => {

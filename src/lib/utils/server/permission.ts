@@ -130,26 +130,6 @@ export async function getMemberPageIds(userId: string): Promise<string[]> {
 }
 
 /**
- * Batched `getMemberPageIds`: for many users at once, a `userId → pageIds[]` map (any
- * role, no filter). Users with no page roles are absent from the map. Used by the email
- * flush, which resolves membership for a whole batch of recipients in one query.
- */
-export async function getMemberPageIdsForUsers(userIds: string[]): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>();
-  if (userIds.length === 0) return map;
-  const perms = await prisma.permission.findMany({
-    where: { userId: { in: userIds }, resourceType: ResourceType.PAGE },
-    select: { userId: true, resourceId: true },
-  });
-  for (const p of perms) {
-    const list = map.get(p.userId) ?? [];
-    list.push(p.resourceId);
-    map.set(p.userId, list);
-  }
-  return map;
-}
-
-/**
  * The users who may act as each page (ADMIN/EDITOR), for many pages in one query — e.g. fanning a
  * message out to every manager of every page in a conversation. Pages with no managers are absent.
  */

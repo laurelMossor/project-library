@@ -126,6 +126,28 @@ describe("getNotificationsForUser — object-title visibility gate", () => {
 		expect(byId.n1).toBe("My Post");
 		expect(byId.n2).toBeNull();
 	});
+
+	test("a page bell's titles are read as that page, not the person the session is on", async () => {
+		asUser("me"); // the session is on the personal profile
+		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "ADMIN" } as never); // me can act as pageY
+		notif.findMany.mockResolvedValue([{
+			id: "n1", createdAt: new Date(), readAt: null, type: "COMMENT",
+			actorUserId: null, actorPageId: null, actorName: "x", objectType: "POST", objectId: "secret",
+		}] as never);
+		vi.mocked(prisma.post.findMany).mockResolvedValue([
+			{ id: "secret", userId: "other", pageId: null, eventId: null, contentVisibility: "PRIVATE", title: "Secret" },
+		] as never);
+		// The person follows "other"; pageY does not.
+		vi.mocked(prisma.follow.findFirst).mockImplementation((async (args: { where: { followerId: string | null } }) =>
+			args.where.followerId === "me" ? { id: "f1" } : null) as never);
+
+		const titleIn = async (context: string) => {
+			const body = await (await listGET(new Request(`http://x/api/notifications?context=${context}`))).json();
+			return body.items[0].objectTitle;
+		};
+		expect(await titleIn("pageY")).toBeNull();
+		expect(await titleIn("personal")).toBe("Secret");
+	});
 });
 
 describe("createOrUpdateRsvp create-detection", () => {

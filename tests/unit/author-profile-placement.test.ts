@@ -60,7 +60,17 @@ describe("draftsOnPageWhere", () => {
       OR: [
         { status: "PUBLISHED" },
         { asPageId: { not: null } },
-        { userId: "admin" },
+        { userId: "admin", asPageId: null },
+      ],
+    });
+  });
+
+  test("acting as the page, only the page's own drafts — not the person's own-voice drafts", () => {
+    const viewer: ViewerContext = { userId: "admin", actingPageId: "page-1", memberPageIds: ["page-1"] };
+    expect(draftsOnPageWhere(true, viewer)).toEqual({
+      OR: [
+        { status: "PUBLISHED" },
+        { asPageId: { not: null } },
       ],
     });
   });

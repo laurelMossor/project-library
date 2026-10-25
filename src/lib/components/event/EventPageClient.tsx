@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { EventItem, EventUpdateData } from "@/lib/types/event";
@@ -21,7 +21,9 @@ import { EventMap } from "@/lib/components/map/EventMap";
 import { PostsList } from "@/lib/components/post/PostsList";
 import { LocationField } from "@/lib/components/map/LocationField";
 import { deleteEventAction, updateEventAction } from "@/lib/actions/event";
+import { setContentVoiceAction } from "@/lib/actions/content-voice";
 import { useAction } from "@/lib/hooks/useAction";
+import { useDiscardEmptyDraftOnLeave } from "@/lib/hooks/useDiscardEmptyDraftOnLeave";
 import { validateEventPublishable } from "@/lib/validations";
 import { uploadAndAttachImage } from "@/lib/utils/image-client";
 import { eventHasContent } from "@/lib/utils/content";
@@ -61,6 +63,8 @@ type EventPageClientProps = {
 	/** Server-rendered RSVP data: null until the event is published. `rsvps` is the organizer's attendee list only. */
 	rsvpCounts: RsvpCountSummary | null;
 	rsvps: RsvpItem[] | null;
+	/** Profiles the viewer can speak as that can see this event (null = personal). */
+	commentVoices: (string | null)[];
 };
 
 /**
@@ -81,7 +85,7 @@ function EventPageContent({
 	memberUser,
 	rsvpCounts,
 	rsvps,
-}: Omit<EventPageClientProps, "comments">) {
+}: Omit<EventPageClientProps, "comments" | "commentVoices">) {
 	const router = useRouter();
 	const editSession = useInlineEditSession();
 	const { run: saveEvent } = useAction(updateEventAction);
@@ -93,7 +97,6 @@ function EventPageContent({
 	const [isEditing, setIsEditing] = useState(isDraft);
 	const [coverModalOpen, setCoverModalOpen] = useState(false);
 	const [coverLightboxOpen, setCoverLightboxOpen] = useState(false);
-	const page = event.page;
 	const coverImageUrl = event.images?.[0]?.url || null;
 
 	// Cover upload is immediate (like avatars): attach on modal Save. replace:true swaps out
@@ -122,44 +125,16 @@ function EventPageContent({
 		if (event.status === "PUBLISHED") setIsEditing(false);
 	}, [event.status]);
 
-	// Tracks whether this event is still a draft so the unmount cleanup always
-	// has the latest value (avoids stale closure over `isDraft`).
-	const shouldDiscardOnLeaveRef = useRef(isDraft && canEdit);
-	useEffect(() => {
-		shouldDiscardOnLeaveRef.current = event.status === "DRAFT" && canEdit;
-	}, [event.status, canEdit]);
-
-	// True once any content has been added — prevents silent deletion of non-empty drafts.
-	// eventHasContent counts a cover image (attached immediately now that the cover no
-	// longer lives in the session as a pending file), so a cover-only draft survives.
+	// When the owner leaves an unpublished EMPTY draft, delete it silently. eventHasContent counts a
+	// cover image (attached immediately), so a cover-only draft survives, and so does an unsaved edit.
 	const coverCount = event.images?.length ?? 0;
-	const hasContentRef = useRef(eventHasContent({ title: event.title, content: event.content, location: event.location, imageCount: coverCount }));
-	useEffect(() => {
-		if (eventHasContent({ title: event.title, content: event.content, location: event.location, imageCount: coverCount })) {
-			hasContentRef.current = true;
-		}
-	}, [event.title, event.content, event.location, coverCount]);
-	// Also count in-progress dirty scalar edits (title/content/etc.) not yet committed.
 	const changeCount = editSession?.changeCount ?? 0;
-	useEffect(() => {
-		if (changeCount > 0) hasContentRef.current = true;
-	}, [changeCount]);
-
-	// When the owner navigates away from an unpublished EMPTY draft, delete it silently.
-	useEffect(() => {
-		const eventId = event.id;
-		let armed = false;
-		const armTimer = setTimeout(() => { armed = true; }, 0);
-		return () => {
-			clearTimeout(armTimer);
-			if (armed && shouldDiscardOnLeaveRef.current && !hasContentRef.current) {
-				// Fire-and-forget: the component is gone, so there's nothing to report to.
-				void deleteEventAction({ id: eventId });
-			}
-		};
-	// event.id is stable for the lifetime of this component
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	const eventId = event.id;
+	useDiscardEmptyDraftOnLeave({
+		discardable: isDraft && canEdit,
+		hasContent: eventHasContent({ title: event.title, content: event.content, location: event.location, imageCount: coverCount }) || changeCount > 0,
+		discard: () => void deleteEventAction({ id: eventId }),
+	});
 
 	const { voice, placedIn } = contentIdentity({
 		user: event.user,
@@ -167,10 +142,10 @@ function EventPageContent({
 		asPageId: event.asPageId ?? null,
 	});
 
-	// Speaking as a page puts the event on that page. Speaking as yourself
-	// starts on your profile; "Post to" can add a page after that.
-	const handleAuthorSwitch = (asPageId: string | null) =>
-		saveEvent({ id: event.id, data: asPageId ? { asPageId } : { asPageId: null, pageId: null, showOnAuthorProfile: false } });
+	// A new author is a profile switch (you speak as the profile you're on): re-place the draft first,
+	// then switch. Speaking as a page puts the event on that page; speaking as yourself starts on your
+	// profile, and "Post to" can add a page after that.
+	const authorSwitch = (pageId: string | null) => () => setContentVoiceAction({ kind: "event", id: event.id, pageId });
 
 	const handlePostTo = (next: { pageId: string | null; showOnAuthorProfile: boolean }) =>
 		saveEvent({ id: event.id, data: { asPageId: null, ...next } });
@@ -253,8 +228,8 @@ function EventPageContent({
 								<DropdownProfileSelector
 									label="Posting as"
 									hint="Pages you can manage"
-									initialPageId={event.asPageId ?? null}
-									onChange={handleAuthorSwitch}
+									value={event.asPageId ?? null}
+									beforeSwitch={authorSwitch}
 								/>
 								{event.asPageId ? (
 									<p className="text-xs text-dusty-grey">Posts as {event.page?.name ?? "this page"} go on its page.</p>
@@ -470,6 +445,7 @@ export function EventPageClient({
 	memberUser,
 	rsvpCounts,
 	rsvps,
+	commentVoices,
 }: EventPageClientProps) {
 	const { run: saveEvent } = useAction(updateEventAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
@@ -529,6 +505,7 @@ export function EventPageClient({
 					ownerPageId={event.pageId}
 					isContentOwner={canModerate}
 					isLoggedIn={isLoggedIn}
+					commentVoices={commentVoices}
 				/>
 			)}
 		</PostPageShell>

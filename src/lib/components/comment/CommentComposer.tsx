@@ -8,23 +8,20 @@ import { CommentTextArea } from "./CommentTextArea";
 
 type CommentComposerProps = {
 	/** Add the comment. Resolves on success (clears the box); throws with a message on failure. */
-	onSubmit: (content: string, asPageId: string | null) => Promise<void>;
+	onSubmit: (content: string) => Promise<void>;
+	/** The profiles you can speak as that can see this thread (null = personal). Others are greyed out. */
+	voices: (string | null)[];
+	noun: "post" | "event";
 };
 
 /**
- * The comment compose box. Shows an identity picker only when the user manages ≥1 page
- * (so they can comment "as" a page); otherwise just their avatar.
+ * The comment compose box. A comment speaks as the profile you're on (the server takes the voice
+ * from the session). When the user manages ≥1 page, the picker switches profile — the same switch
+ * as the nav — and greys out any profile that can't see this thread. Otherwise just their avatar.
  */
-export function CommentComposer({ onSubmit }: CommentComposerProps) {
-	const { currentUser, pages, fetchPages, activePageId } = useActiveProfile();
+export function CommentComposer({ onSubmit, voices, noun }: CommentComposerProps) {
+	const { currentUser, pages, fetchPages } = useActiveProfile();
 	const [content, setContent] = useState("");
-	// Starts on whoever the nav says is acting; an explicit pick in the picker wins after that.
-	const [picked, setPicked] = useState<{ pageId: string | null } | undefined>(undefined);
-	const wantedPageId = picked ? picked.pageId : activePageId;
-	// Only a page the user can act as (ADMIN/EDITOR — what `pages` holds) may speak; anything else
-	// (not loaded yet, role since removed) falls back to personal so the form never submits as a
-	// page the picker isn't showing.
-	const asPageId = wantedPageId && pages.some((p) => p.id === wantedPageId) ? wantedPageId : null;
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState("");
 
@@ -34,13 +31,17 @@ export function CommentComposer({ onSubmit }: CommentComposerProps) {
 
 	const trimmed = content.trim();
 	const hasPages = pages.length > 0;
+	const unavailableReason = (pageId: string | null) => {
+		if (voices.includes(pageId)) return null;
+		return pageId === null ? `You can't see this ${noun} as yourself` : `This page can't see this ${noun}`;
+	};
 
 	async function handleSubmit() {
 		if (!trimmed || submitting) return;
 		setSubmitting(true);
 		setError("");
 		try {
-			await onSubmit(trimmed, asPageId);
+			await onSubmit(trimmed);
 			setContent("");
 		} catch (e) {
 			setError(e instanceof Error ? e.message : "Failed to add comment");
@@ -53,9 +54,7 @@ export function CommentComposer({ onSubmit }: CommentComposerProps) {
 		<div className="flex gap-3">
 			{!hasPages && currentUser && <ProfilePicture entity={currentUser} size="sm" />}
 			<div className="flex-1 space-y-2">
-				{hasPages && (
-					<DropdownProfileSelector label="Commenting as" initialPageId={asPageId} onChange={(pageId) => setPicked({ pageId })} />
-				)}
+				{hasPages && <DropdownProfileSelector label="Commenting as" unavailableReason={unavailableReason} />}
 				<CommentTextArea
 					value={content}
 					onChange={setContent}

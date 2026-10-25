@@ -53,15 +53,14 @@ asserting anything. (Signup is **invite-only** via `/signup?invite=…` and rate
 
 ### Switching active identity — use the UI switcher, not the raw API
 
-To act as a page, switch via the **UI profile switcher** (nav avatar → **Switch Profile** →
-the page), **not** the raw `PUT /api/session/active-page`. The switcher calls NextAuth
-`updateSession()`, which re-issues the session cookie; the raw API updates server-side session
-state but does **not** refresh the cookie the nav reads. Because the nav is now **server-seeded**
-from the root layout (see `getActingIdentity`), it re-reads that cookie on load — so after a raw
-API set, the nav keeps showing the **old** identity while `/api/me/page` reports the **new** one.
-That split will cost you a confused retry. **Switcher for identity; API/DB for everything else.**
-Note the switcher's page order isn't fixed — confirm which row you're clicking by its label/role
-chip, not its position.
+To act as a page, switch via the **UI profile switcher** (nav avatar → **Switch to <page>**).
+There is no switch API route: the session's profile changes only through NextAuth's session
+update (`ActiveProfileContext.switchProfile` → `update({ activePageId })`; the `jwt` callback in
+`src/lib/auth.ts` refuses a page you can't act as), then the page refreshes once as the new
+profile. Picking a draft's author ("Posting as") or a "Commenting as" voice is the same switch —
+the nav changes with it. **Switcher (or a voice picker) for identity; API/DB for everything
+else.** Note the switcher's page order isn't fixed — confirm which row you're clicking by its
+label/role chip, not its position.
 
 ## Seeded pages — who admins what
 

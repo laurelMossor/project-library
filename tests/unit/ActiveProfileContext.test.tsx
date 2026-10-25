@@ -3,9 +3,9 @@
  *
  * The acting identity is seeded from server props (initialCurrentUser / initialActivePage)
  * and re-synced when those props change — this is how a router.refresh() after an avatar/
- * profile edit reaches the nav. switchProfile runs setActivePageAction (a Server Action that
- * rewrites the session cookie). The action, fetch, and next-auth/react are mocked — no network
- * or session required.
+ * profile edit reaches the nav. switchProfile changes the session through NextAuth's update()
+ * (the one door; its jwt callback checks the role) and then refreshes once. fetch, the router,
+ * and next-auth/react are mocked — no network or session required.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
@@ -14,13 +14,15 @@ import { ActiveProfileProvider, useActiveProfile } from "@/lib/contexts/ActivePr
 import type { CardUser, CardPageWithRole } from "@/lib/types/card";
 import { useSession } from "next-auth/react";
 
+const { mockRefresh } = vi.hoisted(() => ({ mockRefresh: vi.fn() }));
 vi.mock("next-auth/react", () => ({ useSession: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/lib/actions/session", () => ({ setActivePageAction: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: mockRefresh }) }));
 
-import { setActivePageAction } from "@/lib/actions/session";
-
-const mockUpdateSession = vi.fn().mockResolvedValue(undefined);
+// NextAuth's session update: by default the `jwt` callback accepts the requested page and the
+// returned session names it. A test that wants a refusal returns the old page instead.
+const mockUpdateSession = vi.fn(async (data?: { activePageId?: string | null }) => ({
+  user: { id: "user-1", activePageId: data?.activePageId ?? null },
+}));
 
 // Minimal shapes — only fields the context reads
 const mockUser: CardUser = { id: "user-1", handle: "alice", displayName: "Alice Doe", avatarImageId: null, avatarImage: null };
@@ -138,11 +140,10 @@ describe("ActiveProfileContext", () => {
     await waitFor(() => expect(result.current.activeEntity).toEqual(updatedPage));
   });
 
-  // -- switchProfile (unchanged: optimistic round-trip) ---------------------
+  // -- switchProfile: NextAuth's session update is the one door, then one refresh ---------
 
-  test("switchProfile(pageId) success → runs the action, re-reads the session, sets activeEntity to page", async () => {
+  test("switchProfile(pageId) → updates the session to that page, sets activeEntity, refreshes once", async () => {
     mockSession(null);
-    vi.mocked(setActivePageAction).mockResolvedValue({ ok: true, data: undefined });
     global.fetch = vi.fn().mockReturnValueOnce(fetchOk(mockPage)); // fetch page after switch
 
     const { result } = renderWithProps(mockUser);
@@ -150,19 +151,15 @@ describe("ActiveProfileContext", () => {
 
     await act(async () => { await result.current.switchProfile("page-1"); });
 
-    expect(setActivePageAction).toHaveBeenCalledWith({ pageId: "page-1" });
-    expect(mockUpdateSession).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSession).toHaveBeenCalledWith({ activePageId: "page-1" });
     expect(result.current.activeEntity).toEqual(mockPage);
     expect(result.current.error).toBeNull();
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
-  test("switchProfile(pageId) refused → sets error and does not re-read the session", async () => {
+  test("switchProfile(pageId) refused by the jwt callback → error, nav unchanged, no refresh", async () => {
     mockSession(null);
-    vi.mocked(setActivePageAction).mockResolvedValue({
-      ok: false,
-      error: "forbidden",
-      message: "You cannot act as this page",
-    });
+    mockUpdateSession.mockResolvedValueOnce({ user: { id: "user-1", activePageId: null } }); // kept the old profile
 
     const { result } = renderWithProps(mockUser);
     await waitFor(() => expect(result.current.currentUser).toEqual(mockUser));
@@ -172,20 +169,73 @@ describe("ActiveProfileContext", () => {
 
     expect(switched).toBe(false);
     expect(result.current.error).toBe("You cannot act as this page");
-    expect(mockUpdateSession).not.toHaveBeenCalled();
+    expect(result.current.activeEntity).toEqual(mockUser);
+    expect(mockRefresh).not.toHaveBeenCalled();
   });
 
-  test("switchProfile(null) → runs the action with null, re-reads the session, resets activeEntity to currentUser", async () => {
+  test("switchProfile(null) → updates the session to personal, resets activeEntity to currentUser", async () => {
     mockSession("page-1");
-    vi.mocked(setActivePageAction).mockResolvedValue({ ok: true, data: undefined });
 
     const { result } = renderWithProps(mockUser, mockPage);
     await waitFor(() => expect(result.current.activeEntity).toEqual(mockPage));
 
     await act(async () => { await result.current.switchProfile(null); });
 
-    expect(setActivePageAction).toHaveBeenCalledWith({ pageId: null });
-    expect(mockUpdateSession).toHaveBeenCalledTimes(1);
+    expect(mockUpdateSession).toHaveBeenCalledWith({ activePageId: null });
+    expect(result.current.activeEntity).toEqual(mockUser);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  test("switchProfile(pageId, { before }) → the write lands first, then the session switches", async () => {
+    mockSession(null);
+    const order: string[] = [];
+    const before = vi.fn(async () => { order.push("write"); return { ok: true as const, data: undefined }; });
+    mockUpdateSession.mockImplementationOnce(async (data?: { activePageId?: string | null }) => {
+      order.push("switch");
+      return { user: { id: "user-1", activePageId: data?.activePageId ?? null } };
+    });
+    global.fetch = vi.fn().mockReturnValueOnce(fetchOk(mockPage));
+
+    const { result } = renderWithProps(mockUser);
+    await waitFor(() => expect(result.current.currentUser).toEqual(mockUser));
+
+    await act(async () => { await result.current.switchProfile("page-1", { before }); });
+
+    expect(order).toEqual(["write", "switch"]);
+    expect(result.current.activeEntity).toEqual(mockPage);
+  });
+
+  test("switchProfile(pageId, { before }) where the write is refused → no switch, error shown", async () => {
+    mockSession(null);
+    const before = vi.fn(async () => ({ ok: false as const, error: "forbidden" as const, message: "You cannot act as this page" }));
+
+    const { result } = renderWithProps(mockUser);
+    await waitFor(() => expect(result.current.currentUser).toEqual(mockUser));
+
+    let switched = true;
+    await act(async () => { switched = await result.current.switchProfile("page-1", { before }); });
+
+    expect(switched).toBe(false);
+    expect(mockUpdateSession).not.toHaveBeenCalledWith({ activePageId: "page-1" });
+    expect(result.current.error).toBe("You cannot act as this page");
+  });
+
+  test("a confirmed switch, then a lost role → the nav drops back to personal (the pending switch can't revive)", async () => {
+    mockSession(null);
+    global.fetch = vi.fn().mockReturnValueOnce(fetchOk(mockPage));
+
+    const { result, setProps } = renderWithProps(mockUser);
+    await waitFor(() => expect(result.current.currentUser).toEqual(mockUser));
+    await act(async () => { await result.current.switchProfile("page-1"); });
+
+    // The layout confirms the switch.
+    mockSession("page-1");
+    act(() => setProps({ initialActivePage: mockPage }));
+    expect(result.current.activePageId).toBe("page-1");
+
+    // The role is gone: the layout stops sending the page while the session still names it.
+    act(() => setProps({ initialActivePage: null }));
+    await waitFor(() => expect(result.current.activePageId).toBeNull());
     expect(result.current.activeEntity).toEqual(mockUser);
   });
 

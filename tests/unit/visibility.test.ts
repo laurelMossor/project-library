@@ -14,7 +14,7 @@ import type { ViewerContext } from "@/lib/utils/server/visibility";
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
     follow: { findFirst: vi.fn() },
-    permission: { findMany: vi.fn() },
+    permission: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
     post: { findUnique: vi.fn(), updateMany: vi.fn() },
     event: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     user: { findUnique: vi.fn() },
@@ -41,6 +41,10 @@ import {
   postListWhere,
   resolveParentVisibility,
   syncDescendantVisibility,
+  viewerFor,
+  isViewerProfile,
+  canManageFromProfile,
+  voicesThatCanView,
 } from "@/lib/utils/server/visibility";
 import { publicUserEmbedFields } from "@/lib/utils/server/user";
 import { publicPageEmbedFields } from "@/lib/utils/server/fields";
@@ -433,5 +437,100 @@ describe("resolveProfileAccess", () => {
     expect(await resolveProfileAccess("USER", { id: "viewer-1", profileVisibility: ProfileVisibility.PRIVATE }, VIEWER)).toBe("FULL");
     followYes();
     expect(await resolveProfileAccess("USER", { id: "owner-1", profileVisibility: ProfileVisibility.PRIVATE }, VIEWER)).toBe("FULL");
+  });
+});
+
+// ── One profile at a time (rule 1a) ─────────────────────────────────────────────
+// The viewer is the profile the session is on. These pin the enforcement point: how the viewer is
+// built, and that every gate reads that profile's edges — never the person's while acting as a page.
+
+describe("viewerFor — the one viewer", () => {
+  test("anonymous → no profile", async () => {
+    expect(await viewerFor(null, "page-a")).toEqual(ANON);
+  });
+
+  test("an ADMIN/EDITOR page → acting as it; it sees only its own page", async () => {
+    vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "EDITOR" } as never);
+    expect(await viewerFor("viewer-1", "page-a")).toEqual({ userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] });
+    expect(prisma.permission.findMany).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a MEMBER-only page", { role: "MEMBER" }],
+    ["a revoked role, or a page id that was never theirs", null],
+  ])("%s → the personal viewer with all of the person's roles", async (_label, row) => {
+    vi.mocked(prisma.permission.findUnique).mockResolvedValue(row as never);
+    vi.mocked(prisma.permission.findMany).mockResolvedValue([{ resourceId: "page-a" }, { resourceId: "page-c" }] as never);
+    expect(await viewerFor("viewer-1", "page-a")).toEqual({
+      userId: "viewer-1",
+      actingPageId: null,
+      memberPageIds: ["page-a", "page-c"],
+    });
+  });
+});
+
+describe("content gates while acting as a page", () => {
+  const ACTING_A: ViewerContext = { userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] };
+  const post = (over: Partial<{ userId: string; pageId: string | null }>) => ({
+    id: "post-1", userId: "owner-1", pageId: null, eventId: null, contentVisibility: ContentVisibility.PRIVATE, ...over,
+  });
+
+  test("a PRIVATE post on a page the person belongs to is hidden while acting as another page", async () => {
+    const onC = post({ pageId: "page-c" });
+    expect(await canViewPost(onC, { ...VIEWER, memberPageIds: ["page-a", "page-c"] })).toBe(true);
+    expect(await canViewPost(onC, ACTING_A)).toBe(false);
+    expect(await canViewEvent({ id: "e1", userId: "owner-1", pageId: "page-c", contentVisibility: ContentVisibility.PRIVATE }, ACTING_A)).toBe(false);
+  });
+
+  test("your own personal PRIVATE post is hidden while acting as a page that doesn't follow you", async () => {
+    expect(await canViewPost(post({ userId: "viewer-1" }), ACTING_A)).toBe(false);
+    expect(await canViewPost(post({ userId: "viewer-1" }), VIEWER)).toBe(true);
+  });
+
+  test("the page's own PRIVATE post is visible while acting as it", async () => {
+    expect(await canViewPost(post({ pageId: "page-a" }), ACTING_A)).toBe(true);
+  });
+
+  test("a removed author loses sight of their own PRIVATE post on that page (no author shortcut)", async () => {
+    // viewer-1 wrote it, but holds no role on page-c and doesn't follow it any more.
+    expect(await canViewPost(post({ userId: "viewer-1", pageId: "page-c" }), VIEWER)).toBe(false);
+  });
+});
+
+describe("isViewerProfile / canManageFromProfile", () => {
+  const ACTING_A: ViewerContext = { userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] };
+
+  test("your personal profile is yours only while you're on it", () => {
+    expect(isViewerProfile(VIEWER, { type: "USER", id: "viewer-1" })).toBe(true);
+    expect(isViewerProfile(ACTING_A, { type: "USER", id: "viewer-1" })).toBe(false);
+    expect(isViewerProfile(ACTING_A, { type: "PAGE", id: "page-a" })).toBe(true);
+    expect(isViewerProfile(ANON, { type: "USER", id: "viewer-1" })).toBe(false);
+  });
+
+  test("manage controls: as yourself (by role), or acting as that page — never from another page", async () => {
+    vi.mocked(prisma.permission.findFirst).mockResolvedValue({ role: "ADMIN" } as never);
+    expect(await canManageFromProfile(VIEWER, "page-b")).toBe(true);
+    expect(await canManageFromProfile(ACTING_A, "page-a")).toBe(true);
+    expect(await canManageFromProfile(ACTING_A, "page-b")).toBe(false);
+    expect(await canManageFromProfile(ANON, "page-b")).toBe(false);
+    vi.mocked(prisma.permission.findFirst).mockResolvedValue(null as never);
+    expect(await canManageFromProfile(VIEWER, "page-b")).toBe(false);
+  });
+});
+
+describe("voicesThatCanView — the comment picker's options", () => {
+  test("only the voices that can see the post; a page that can't is left out", async () => {
+    // A PRIVATE personal post by owner-1. The person follows owner-1; page-a does; page-b doesn't.
+    vi.mocked(prisma.post.findUnique).mockResolvedValue({
+      id: "post-1", userId: "owner-1", pageId: null, asPageId: null, showOnAuthorProfile: false,
+      eventId: null, parentPostId: null, status: "PUBLISHED", contentVisibility: ContentVisibility.PRIVATE,
+    } as never);
+    vi.mocked(prisma.permission.findMany).mockImplementation((async (args: { where: { role?: unknown } }) =>
+      args.where.role ? [{ resourceId: "page-a" }, { resourceId: "page-b" }] : []) as never);
+    vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "ADMIN" } as never);
+    vi.mocked(prisma.follow.findFirst).mockImplementation((async (args: { where: { followerId: string | null; followerPageId: string | null } }) =>
+      args.where.followerId === "viewer-1" || args.where.followerPageId === "page-a" ? { id: "f" } : null) as never);
+
+    expect(await voicesThatCanView("viewer-1", { type: "POST", id: "post-1" })).toEqual([null, "page-a"]);
   });
 });

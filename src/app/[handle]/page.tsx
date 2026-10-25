@@ -29,9 +29,9 @@ import { getEventsByUser, getEventsByPage } from "@/lib/utils/server/event";
 import { getPostsByUser, getPostsByPage } from "@/lib/utils/server/post";
 import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
-import { canManagePage, countPageMembers } from "@/lib/utils/server/permission";
+import { countPageMembers } from "@/lib/utils/server/permission";
 import { canPostToPage } from "@/lib/const/roles";
-import { canViewMemberList, getViewerContext, profileRef, resolveProfileAccess } from "@/lib/utils/server/visibility";
+import { canManageFromProfile, canViewMemberList, getViewerContext, isViewerProfile, profileRef, resolveProfileAccess } from "@/lib/utils/server/visibility";
 import { getFollowState } from "@/lib/utils/server/follow";
 import type { FollowState } from "@/lib/actions/follow";
 import { ProfileCollectionSection } from "@/lib/components/collection/ProfileCollectionSection";
@@ -73,7 +73,7 @@ export default async function HandleProfilePage({ params }: Props) {
 		}
 
 		const profile: ProfileEntity = { type: "USER", data: user };
-		const isOwnProfile = !viewer.actingPageId && viewerId === user.id;
+		const isOwnProfile = isViewerProfile(viewer, { type: "USER", id: user.id });
 		const followState = isOwnProfile ? undefined : await followStateFor(viewer, "USER", user.id);
 
 		// Visibility gate: FULL renders the profile; LOCKED shows the identity-only private stub.
@@ -148,9 +148,8 @@ export default async function HandleProfilePage({ params }: Props) {
 
 		const pageProfile: ProfileEntity = { type: "PAGE", data: page };
 		const membership = await getMembershipStatus(viewerId, page.id);
-		const manages = viewerId ? await canManagePage(viewerId, page.id) : false;
-		// The editor is the profile that can see this page: yourself, or this page while acting as it.
-		const isOwner = manages && (!viewer.actingPageId || viewer.actingPageId === page.id);
+		// The manage controls belong to a profile that can manage it: yourself, or this page while acting as it.
+		const isOwner = await canManageFromProfile(viewer, page.id);
 		const followState = isOwner ? undefined : await followStateFor(viewer, "PAGE", page.id);
 
 		// Visibility gate: FULL renders the profile; LOCKED shows the identity-only private stub.
@@ -172,8 +171,12 @@ export default async function HandleProfilePage({ params }: Props) {
 		};
 		const collectionItems = [...events, ...posts];
 		const displayName = getPageDisplayName(page);
-		// "+ Create" whenever the viewer may post to or as this page (admin, editor, or a member where allowed).
-		const createTarget = canPostToPage(membership.role, page.allowMemberPosts) ? { to: page.id, name: displayName } : undefined;
+		// "+ Create" whenever the profile you're on may post here — the same rule as draftPlacement. Acting
+		// as a page: only on that page. Yourself: an admin, editor, or a member where allowed.
+		const canCreateHere = viewer.actingPageId
+			? viewer.actingPageId === page.id
+			: canPostToPage(membership.role, page.allowMemberPosts);
+		const createTarget = canCreateHere ? { to: page.id, name: displayName } : undefined;
 
 		const pageAboutCard: AboutCollectionItem | null = page.aboutContent
 			? {
@@ -238,6 +241,6 @@ async function followStateFor(
 	id: string,
 ): Promise<FollowState | undefined> {
 	const follower = profileRef(viewer);
-	if (!follower || (follower.type === type && follower.id === id)) return undefined;
+	if (!follower || isViewerProfile(viewer, { type, id })) return undefined;
 	return getFollowState(follower, { type, id });
 }

@@ -84,11 +84,6 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
   };
 });
 
-/** Validate that a user can set a specific page as active */
-export async function canSetActivePage(userId: string, pageId: string): Promise<boolean> {
-  return canPostAsPage(userId, pageId);
-}
-
 /** Check if the current session can edit a user profile */
 export type ProfileEditCheck = {
   canEdit: boolean;

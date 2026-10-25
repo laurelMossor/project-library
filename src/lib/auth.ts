@@ -17,7 +17,10 @@ export class EmailNotVerifiedError extends CredentialsSignin {
 	code = "email_not_verified";
 }
 
-export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
+// No server-side `unstable_update`: the active profile changes only through the client's session
+// update (the `jwt` callback below is the one choke point), never from inside a Server Action — a
+// render in that action's request would still read the old cookie.
+export const { handlers, signIn, signOut, auth } = NextAuth({
 	secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
 	providers: [
 		Credentials({

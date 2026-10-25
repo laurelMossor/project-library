@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/utils/server/prisma";
-import { getViewerContext, postListWhere } from "@/lib/utils/server/visibility";
+import { getViewerContext, isViewerProfile, postListWhere } from "@/lib/utils/server/visibility";
 import { serverError } from "@/lib/utils/errors";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
 import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
@@ -50,10 +50,9 @@ export async function GET(request: Request) {
 	const viewer = await getViewerContext();
 
 	// Determine draft visibility:
-	// - user querying their own posts: no status filter (see all own posts)
-	// - logged-in user querying anything else: see published + own drafts
-	// - anonymous: published only
-	const isOwnUserQuery = !!(viewer.userId && userId && userId === viewer.userId);
+	// - user querying their own posts from their personal profile: no status filter (see all own posts)
+	// - anything else (including acting as a page): published only
+	const isOwnUserQuery = !!userId && isViewerProfile(viewer, { type: "USER", id: userId });
 
 	// Collect all AND conditions to avoid multiple OR keys clobbering each other.
 	const andConditions: object[] = [];

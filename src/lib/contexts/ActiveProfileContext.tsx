@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, useRef, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, ReactNode } from "react";
 import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
 import { CardEntity, CardUser, CardPage, CardPageWithRole } from "@/lib/types/card";
 import { API_ME_PAGE, API_ME_PAGES } from "@/lib/const/routes";
-import { useAction } from "@/lib/hooks/useAction";
-import { setActivePageAction } from "@/lib/actions/session";
+import { useActionThunk, type ActionThunk } from "@/lib/hooks/useAction";
 import { isActingRole } from "@/lib/const/roles";
 
 interface ActiveProfileContextValue {
@@ -20,10 +20,13 @@ interface ActiveProfileContextValue {
 	/** The caller's role on the active page, or null while acting as themselves. */
 	activeRole: string | null;
 	/**
-	 * Switch active profile. Pass null for personal identity, a pageId for a page.
-	 * Runs `setActivePageAction`, which rewrites the session cookie and refreshes server data.
+	 * Switch active profile. Pass null for personal identity, a pageId for a page. The one way the
+	 * nav and every voice picker change who you are: you look and speak as the same profile.
+	 * The session changes only through NextAuth's `update()` (its `jwt` callback checks the role),
+	 * then the page refreshes once, already as the new profile. `before` is a Server Action that must
+	 * land first and doesn't refresh — a draft's new author (`setContentVoiceAction`).
 	 */
-	switchProfile: (pageId: string | null) => Promise<boolean>;
+	switchProfile: (pageId: string | null, options?: { before?: ActionThunk }) => Promise<boolean>;
 	/** Explicitly load the pages list. Call this when opening a profile switcher. */
 	fetchPages: () => Promise<void>;
 	loading: boolean;
@@ -60,17 +63,23 @@ interface ActiveProfileProviderProps {
 
 export function ActiveProfileProvider({ children, initialCurrentUser, initialActivePage }: ActiveProfileProviderProps) {
 	const { data: session, update: updateSession } = useSession();
+	const router = useRouter();
 	// A client refetch can drop `user.id` while the server render still has this user. Keep the
 	// server identity in that case so the nav tag doesn't blank. A real logout re-renders with
 	// no initial user, and the effect below clears.
 	const clientUserId = session?.user?.id ?? null;
 	const sessionPageId = clientUserId ? (session?.user?.activePageId ?? null) : null;
-	// Set while a switch hasn't been confirmed by the layout yet, so the nav doesn't snap back.
-	const pendingPageId = useRef<string | null>(null);
 	const serverPageId = initialActivePage?.id ?? null;
+	// A switch the layout hasn't re-rendered for yet, so the nav doesn't snap back. It counts only
+	// while the layout still sends what it sent at the switch; once the layout catches up, it decides.
+	const [pendingSwitch, setPendingSwitch] = useState<{ pageId: string | null; serverPageIdAtSwitch: string | null } | null>(null);
+	// The layout moved on, so the switch is settled. Drop it here (React's "adjust state while
+	// rendering" pattern) so a later return to the old value can't revive it.
+	if (pendingSwitch && pendingSwitch.serverPageIdAtSwitch !== serverPageId) setPendingSwitch(null);
+	const pendingPageId = pendingSwitch && pendingSwitch.serverPageIdAtSwitch === serverPageId ? pendingSwitch.pageId : null;
 	// The layout only sends a page the person may still act as. A session page it didn't send
 	// (the role is gone) is not the active profile.
-	const activePageId = sessionPageId && (sessionPageId === serverPageId || sessionPageId === pendingPageId.current)
+	const activePageId = sessionPageId && (sessionPageId === serverPageId || sessionPageId === pendingPageId)
 		? sessionPageId
 		: null;
 
@@ -82,7 +91,9 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 		resolveActiveEntity(initialCurrentUser, activePageId, initialActivePage, null),
 	);
 	const [pages, setPages] = useState<CardPageWithRole[]>([]);
-	const { run, pending: loading, error: actionError } = useAction(setActivePageAction);
+	const { run, pending: writing, error: actionError } = useActionThunk();
+	const [switching, setSwitching] = useState(false);
+	const loading = writing || switching;
 	// Failures after the switch itself succeeded (re-reading the session or the page).
 	const [syncError, setSyncError] = useState<string | null>(null);
 	const error = syncError ?? actionError;
@@ -145,18 +156,26 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 		}
 	}
 
-	const switchProfile = async (pageId: string | null) => {
+	const switchProfile = async (pageId: string | null, options?: { before?: ActionThunk }) => {
 		setSyncError(null);
 
-		// The action rewrites the session cookie on the server and refreshes, so the nav and every
-		// viewer-dependent server page re-render as the new identity.
-		const result = await run({ pageId });
-		if (!result.ok) return false;
-		pendingPageId.current = pageId;
+		// A write that must land before the switch (a draft's new author). It doesn't refresh: nothing
+		// renders until the session is the new profile, so no render ever shows the old one.
+		if (options?.before) {
+			const result = await run(options.before);
+			if (!result.ok) return false;
+		}
 
+		setSwitching(true);
 		try {
-			// Re-read the session so the client's `useSession` sees the new activePageId.
-			await updateSession();
+			// The one door that changes the session's profile: NextAuth's update. Its `jwt` callback
+			// re-checks the role and keeps the old profile for a page you can't act as.
+			const next = await updateSession({ activePageId: pageId });
+			if ((next?.user?.activePageId ?? null) !== pageId) {
+				setSyncError("You cannot act as this page");
+				return false;
+			}
+			setPendingSwitch({ pageId, serverPageIdAtSwitch: serverPageId });
 			if (pageId) {
 				// Optimistically set the new active page entity for an instant switch. This also
 				// feeds the resolver's keep-prior branch: on the next server render the fresh
@@ -170,10 +189,15 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 			} else {
 				setActiveEntity(currentUser);
 			}
+			// Re-render every viewer-dependent server page as the new profile. This request carries
+			// the new session cookie, so the first render after a switch is already right.
+			router.refresh();
 			return true;
 		} catch {
 			setSyncError("Failed to switch profile");
 			return false;
+		} finally {
+			setSwitching(false);
 		}
 	};
 

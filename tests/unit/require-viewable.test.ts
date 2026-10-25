@@ -95,3 +95,38 @@ describe("requireViewablePost", () => {
     expect(await requireViewablePost("p1", AUTHOR)).not.toBeNull();
   });
 });
+
+// A draft is visible to a profile that may edit it. As yourself: your roles (canEditContent).
+// Acting as a page: only that page's own voice — never your personal drafts or another page's.
+describe("drafts follow the profile you're on", () => {
+  const EDITOR_PERSONAL: ViewerContext = { userId: "laurel", actingPageId: null, memberPageIds: ["page-a", "page-b"] };
+  const EDITOR_AS_A: ViewerContext = { userId: "laurel", actingPageId: "page-a", memberPageIds: ["page-a"] };
+  const draft = (over: Partial<Record<string, unknown>>) =>
+    ({ id: "p1", userId: "laurel", pageId: null, asPageId: null, eventId: null, status: "DRAFT", contentVisibility: ContentVisibility.LISTED, ...over });
+  // laurel edits page-a and page-b.
+  const editsPages = () => vi.mocked(canEditContent).mockImplementation(async (userId: string, content: { userId: string; asPageId?: string | null }) =>
+    content.asPageId ? ["page-a", "page-b"].includes(content.asPageId) : content.userId === userId);
+
+  test("as yourself: your own draft and drafts of pages you edit", async () => {
+    editsPages();
+    vi.mocked(prisma.post.findUnique).mockResolvedValue(draft({}) as never);
+    expect(await requireViewablePost("p1", EDITOR_PERSONAL)).not.toBeNull();
+    vi.mocked(prisma.post.findUnique).mockResolvedValue(draft({ userId: "sam", pageId: "page-b", asPageId: "page-b" }) as never);
+    expect(await requireViewablePost("p1", EDITOR_PERSONAL)).not.toBeNull();
+  });
+
+  test("acting as page A: page A's draft only", async () => {
+    editsPages();
+    vi.mocked(prisma.post.findUnique).mockResolvedValue(draft({ userId: "sam", pageId: "page-a", asPageId: "page-a" }) as never);
+    expect(await requireViewablePost("p1", EDITOR_AS_A)).not.toBeNull();
+  });
+
+  test("acting as page A: not your personal draft, and not page B's even though you edit B", async () => {
+    editsPages();
+    vi.mocked(prisma.post.findUnique).mockResolvedValue(draft({}) as never);
+    expect(await requireViewablePost("p1", EDITOR_AS_A)).toBeNull();
+    vi.mocked(prisma.event.findUnique).mockResolvedValue(draft({ pageId: "page-b", asPageId: "page-b" }) as never);
+    expect(await requireViewableEvent("p1", EDITOR_AS_A)).toBeNull();
+    expect(canEditContent).not.toHaveBeenCalled(); // the page's own voice decides; roles aren't consulted
+  });
+});

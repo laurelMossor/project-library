@@ -5,7 +5,7 @@ import { postWithUserFields } from "@/lib/utils/server/fields";
 import { getImagesForTarget } from "@/lib/utils/server/image-attachment";
 import { getPostComments } from "@/lib/utils/server/comment";
 import { PostPageClient } from "@/lib/components/post/PostPageClient";
-import { getViewerContext, canViewPost } from "@/lib/utils/server/visibility";
+import { getViewerContext, isPostViewable, voicesThatCanView } from "@/lib/utils/server/visibility";
 import { canEditContent, canModerateContent } from "@/lib/utils/server/permission";
 
 type Props = {
@@ -25,6 +25,13 @@ export default async function PostDetailPage({ params }: Props) {
 		notFound();
 	}
 
+	// The one detail gate, as the profile the viewer is on: a DRAFT only to a profile that may edit
+	// it, then the content's own visibility. Not viewable → 404.
+	if (!(await isPostViewable(post, viewer))) {
+		notFound();
+	}
+
+	// Once it's visible, the edit controls come from the person's roles.
 	const isLoggedIn = !!session?.user?.id;
 	const authority = { userId: post.userId, asPageId: post.asPageId, pageId: post.pageId };
 	const [canEdit, canModerate] = session?.user?.id
@@ -34,21 +41,12 @@ export default async function PostDetailPage({ params }: Props) {
 		])
 		: [false, false];
 
-	// Drafts are visible to whoever may edit the words (the author, or a current
-	// editor of page-spoken content). A member post's draft stays with its author.
-	if (post.status === "DRAFT" && !canEdit) {
-		notFound();
-	}
-
-	// Visibility gate: PRIVATE posts are 404 for unauthorized viewers
-	if (!(await canViewPost(post, viewer))) {
-		notFound();
-	}
-
 	// Published posts carry a comment thread; drafts can't be commented on yet.
-	const [images, comments] = await Promise.all([
+	const isPublished = post.status === "PUBLISHED";
+	const [images, comments, commentVoices] = await Promise.all([
 		getImagesForTarget("POST", id),
-		post.status === "PUBLISHED" ? getPostComments(id) : Promise.resolve([]),
+		isPublished ? getPostComments(id) : Promise.resolve([]),
+		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "POST", id }) : Promise.resolve([]),
 	]);
 
 	return (
@@ -59,6 +57,7 @@ export default async function PostDetailPage({ params }: Props) {
 			canEdit={canEdit}
 			canModerate={canModerate}
 			isLoggedIn={isLoggedIn}
+			commentVoices={commentVoices}
 		/>
 	);
 }

@@ -11,12 +11,12 @@ import type { CommentTarget } from "@/lib/types/comment";
 
 const MUTATE_LIMIT = { key: "comment-mutate", maxRequests: 30, windowMs: 60 * 1000 };
 
-/** Comment on a post or event, optionally as a page you manage. */
+/** Comment on a post or event as the profile you're on (yourself, or the page you're acting as). */
 export const addCommentAction = authedAction(
-	async (ctx, input: { parent: CommentTarget; content: string; asPageId?: string | null }) => {
+	async (ctx, input: { parent: CommentTarget; content: string }) => {
 		const kind = input?.parent?.kind;
 		if (kind !== "post" && kind !== "event") throw new DomainError("Invalid comment target");
-		await addComment(await viewerContextFor(ctx), { kind, id: requireId(input.parent.id, kind) }, input);
+		await addComment(await viewerContextFor(ctx), { kind, id: requireId(input.parent.id, kind) }, { content: input.content });
 	},
 	{ rateLimit: { key: "comment-create", maxRequests: 20, windowMs: 60 * 1000 } },
 );

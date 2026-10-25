@@ -24,6 +24,8 @@ type CommentSectionProps = {
 	/** The viewer owns this post/event (author or page manager) — may delete any comment. */
 	isContentOwner: boolean;
 	isLoggedIn: boolean;
+	/** The profiles the viewer can speak as that can see this thread (null = personal), from `voicesThatCanView`. */
+	commentVoices: (string | null)[];
 };
 
 /**
@@ -47,7 +49,7 @@ function throwIfFailed(result: ActionResult<unknown>) {
  * (oldest first, so it reads top to bottom) and hosts the composer or a log-in prompt.
  * Comments inherit the parent's viewability — the server page gates that.
  */
-export function CommentSection({ target, comments, ownerUserId, ownerPageId, isContentOwner, isLoggedIn }: CommentSectionProps) {
+export function CommentSection({ target, comments, ownerUserId, ownerPageId, isContentOwner, isLoggedIn, commentVoices }: CommentSectionProps) {
 	const { currentUser } = useActiveProfile();
 	const { run: add } = useAction(addCommentAction);
 	const { run: edit } = useAction(editCommentAction);
@@ -101,7 +103,11 @@ export function CommentSection({ target, comments, ownerUserId, ownerPageId, isC
 			{/* Below the thread, where a new comment lands (oldest-first reads top to bottom). */}
 			<div className="mt-6">
 				{isLoggedIn ? (
-					<CommentComposer onSubmit={async (content, asPageId) => throwIfFailed(await add({ parent: target, content, asPageId }))} />
+					<CommentComposer
+						onSubmit={async (content) => throwIfFailed(await add({ parent: target, content }))}
+						voices={commentVoices}
+						noun={target.kind}
+					/>
 				) : (
 					<Link
 						href={LOGIN_WITH_CALLBACK(detailUrl)}

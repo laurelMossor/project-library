@@ -25,6 +25,7 @@ import { assignableRoles, isAdminRole } from "@/lib/const/roles";
 import { DomainError } from "./domain-error";
 import type { MembershipStatus } from "@/lib/types/connections";
 import { emitActivity, type EntityRef } from "./activity";
+import { followerColumns, followingColumns } from "./follow-edge";
 import { createSignupInvite } from "./signup-invite";
 import { normalizeEmail, parsePermissionRole, validateEmail } from "@/lib/validations";
 import { EMAIL_INVITE_DAILY_CAP, EMAIL_INVITE_NOTE_MAX } from "@/lib/const/email-invites";
@@ -38,12 +39,7 @@ type Client = typeof prisma | Parameters<Parameters<typeof prisma.$transaction>[
 // Field mappers — turn an EntityRef into the polymorphic columns.
 // ---------------------------------------------------------------------------
 export function followEdgeData(requester: EntityRef, target: EntityRef) {
-  return {
-    followerId: requester.type === "USER" ? requester.id : null,
-    followerPageId: requester.type === "PAGE" ? requester.id : null,
-    followingUserId: target.type === "USER" ? target.id : null,
-    followingPageId: target.type === "PAGE" ? target.id : null,
-  };
+  return { ...followerColumns(requester), ...followingColumns(target) };
 }
 
 function requestWhere(kind: AccessRequestKind, requester: EntityRef, target: EntityRef) {

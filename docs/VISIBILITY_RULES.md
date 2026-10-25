@@ -67,6 +67,23 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    have to be able to see something before you can change it. Build the viewer with `viewerFor` /
    `getViewerContext` — never from a bare user id.
 
+   **The profile you're on is also who speaks.** A new post, event, or comment speaks as the profile
+   the session is on; the server takes the voice from the session, never from a client `asPageId`
+   (`draftPlacement`, `addComment`). Picking a voice — a draft's author, "Commenting as" — switches
+   you to that profile through the same `switchProfile` as the nav, so the nav changes with it. The
+   session's profile changes through **one door**: NextAuth's `update()`, whose `jwt` callback checks
+   the role — never a Server Action writing the cookie, because a render inside that action's request
+   still reads the old cookie and draws the page as the previous profile. A draft's new author is a
+   content write that runs first and doesn't refresh (`changeContentVoice`), then the switch, then
+   one refresh as the new profile. A comment's voice
+   picker greys out, with a reason, any profile that can't see the thread (`voicesThatCanView`); the
+   nav switcher stays open. Acting as a page, "+ Create" shows only on that page.
+
+   **A draft is visible to a profile that may edit it** (`isContentOwner`): as yourself, your own
+   drafts plus page-voiced drafts of pages you edit; acting as a page, only that page's drafts. The
+   normal content gate still applies — the profile that speaks a draft can always see it. The
+   event attendee list follows the same rule.
+
 2. **Content-authoritative enforcement.** Content gates (`canViewPost`/`canViewEvent`) read the
    *content's own* `visibility`. The profile's privacy governs the profile view + the default new
    content inherits — it does **not** re-gate already-created content at runtime.
@@ -150,7 +167,9 @@ where an author-voiced, to-page post also appears. It never changes who can see 
     appears; `authorProfilePlacementWhere` still requires the viewer to be able to see it on that
     page. Following the author is not enough to see a private page's member post. Placement
     (`pageId` / `asPageId` / `showOnAuthorProfile`) can change only while the post is a DRAFT, and
-    a reply copies its parent's placement.
+    a reply copies its parent's placement. The author gets no shortcut either: an author removed
+    from a private page loses sight of their posts there, like any non-member. A page admin can
+    still delete them.
 
 ---
 
@@ -172,6 +191,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | a page's own collection JSON | gate on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
 | a profile's contentVisibility changed | `syncDescendantVisibility(type, id, contentVis, tx)` |
 | "who may see this owned content" | `canViewByOwnerEdge(ownerUserId, pageId, viewer)` (used inside the post/event gates) |
+| gating an already-fetched detail row | `isPostViewable` / `isEventViewable` (draft gate + content gate) |
+| "is this the viewer's own profile?" | `isViewerProfile(viewer, ref)` — your personal profile isn't yours while acting as a page |
+| showing a page's manage controls | `canManageFromProfile(viewer, pageId)` — yourself (by role) or acting as that page |
+| which voices may comment on this item | `voicesThatCanView(userId, object)` — the rest are greyed out |
 | building request context | `getViewerContext()` — call once at the top of a handler. It is the profile the session is on |
 | a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` — the profile the notice was sent to, never the sender's session |
 
@@ -184,7 +207,8 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 
 - [ ] Built `viewer` once via `getViewerContext()` (or `viewerFor` for a notification recipient). Never from a bare user id.
 - [ ] **Profile detail:** gated with `requireViewableProfile` / `resolveProfileAccess`. The stub is identity-only.
-- [ ] **Content detail:** gated with `canViewPost` / `canViewEvent`; not-viewable → **404**. DRAFT content only for whoever `canEditContent` allows: a current editor when it is spoken as a page, otherwise its author.
+- [ ] **Content detail:** gated with `isPostViewable` / `isEventViewable` (or `requireViewable*`); not-viewable → **404**. DRAFT content only for a profile `isContentOwner` allows: acting as a page, that page's own; as yourself, what `canEditContent` allows.
+- [ ] **Create / comment:** the voice is the session's profile (`viewerContextFor(ctx).actingPageId`), never a client `asPageId`.
 - [ ] **Content list:** the visibility clause is a `*ListWhere` / `collectionVisibilityWhere` fragment and nothing widens it.
 - [ ] **Create/PATCH content:** never accept a client `visibility`; derive via the util. Re-parent re-derives.
 - [ ] **Embeds** use the attribution-only selectors.

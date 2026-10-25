@@ -4,7 +4,7 @@
 import { prisma } from "./prisma";
 import { commentWithAuthorFields, type CommentFromQuery } from "./fields";
 import { canModerateContent, canPostAsPage } from "./permission";
-import { requireViewableEvent, requireViewablePost, viewerFor, type ViewerContext } from "./visibility";
+import { requireViewableEvent, requireViewablePost, type ViewerContext } from "./visibility";
 import { validateCommentContent } from "@/lib/validations";
 import { emitActivity, type EntityRef, type ObjectRef } from "./activity";
 import { speakerRef } from "./content-placement";
@@ -254,27 +254,23 @@ async function viewableCommentWithParent(id: string, viewer: ViewerContext) {
 	return { comment, parent };
 }
 
-/** Comment on a viewable post/event, optionally speaking as a page the viewer manages. */
+/**
+ * Comment on a viewable post/event as the profile the viewer is on: the page they're acting as
+ * (`viewerFor` verified ADMIN/EDITOR from the session), or themselves. The voice is never a client
+ * value, and the profile that speaks is the one that must see the thread.
+ */
 export async function addComment(
 	viewer: ViewerContext & { userId: string },
 	parent: CommentTarget,
-	input: { content: string; asPageId?: string | null },
+	input: { content: string },
 ): Promise<void> {
-	const validation = validateCommentContent(input.content);
-	if (!validation.valid) throw new CommentInputError(validation.error ?? "Invalid comment");
-	const asPageId = input.asPageId || null;
-	if (asPageId !== null && typeof asPageId !== "string") throw new CommentInputError("Invalid page");
-	// Commenting "as" a page requires ADMIN/EDITOR, verified from the session, never the client.
-	if (asPageId && !(await canPostAsPage(viewer.userId, asPageId))) {
-		throw new CommentInputError("You don't have permission to comment as this page", "forbidden");
-	}
-	// Seen as the profile that is speaking, not whichever profile the session happens to be on.
-	const speaker = await viewerFor(viewer.userId, asPageId);
-	if (!(await requireViewableParent(parent, speaker))) {
+	if (!(await requireViewableParent(parent, viewer))) {
 		throw new CommentInputError(parent.kind === "post" ? "Post not found" : "Event not found", "not_found");
 	}
+	const validation = validateCommentContent(input.content);
+	if (!validation.valid) throw new CommentInputError(validation.error ?? "Invalid comment");
 	const target = parent.kind === "post" ? { postId: parent.id } : { eventId: parent.id };
-	await createComment(viewer.userId, { ...target, asPageId, content: input.content });
+	await createComment(viewer.userId, { ...target, asPageId: viewer.actingPageId, content: input.content });
 }
 
 /**

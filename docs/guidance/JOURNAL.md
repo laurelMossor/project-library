@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sun 10/25/2026 14:20 PDT
+Reviewed the visibility rework and carried it through to one profile at a time. The profile you're on is now also who speaks, so picking a post's author or a comment voice switches the nav with it. Voices that can't see a post are greyed out with a reason. Switching profile now goes only through the session update, which fixed a stale render that had CI failing and could delete a draft. Updated the v0.5.3 ticket's acceptance criteria to cover the new rule.
+
 #### Entry: Sun 10/25/2026 12:33 PDT
 Visibility now follows the profile you are on. You see that profile's own content, what it follows, and the pages it holds a role on. Pages, comments, RSVP, and notifications all use that one viewer. The Follow button reads the same profile from the server. The invite backfill no longer risks a failed migration, and CI installs Playwright on Ubuntu 24.04.
 

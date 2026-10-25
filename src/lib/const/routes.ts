@@ -117,8 +117,9 @@ export const API_AUTH_SESSION = "/api/auth/session";
 export const API_HANDLE_AVAILABLE = "/api/handles/available"; // GET ?handle= — public, rate-limited
 
 // Current User Context API Routes (all under /api/me/)
-// Profile, handle, setup, account/page delete, notification prefs, and the active-identity
-// switch are Server Actions in src/lib/actions/{profile,account,page,settings,session}.ts.
+// Profile, handle, setup, account/page delete, and notification prefs are Server Actions in
+// src/lib/actions/{profile,account,page,settings}.ts. Switching the active identity goes through
+// NextAuth's session update (ActiveProfileContext.switchProfile; checked in auth.ts's jwt callback).
 export const API_ME_USER = "/api/me/user"; // GET current user profile
 export const API_ME_USER_DELETE_PREVIEW = "/api/me/user/delete-preview"; // GET pages deleted with the account
 export const API_ME_PAGE = "/api/me/page"; // GET current active page profile

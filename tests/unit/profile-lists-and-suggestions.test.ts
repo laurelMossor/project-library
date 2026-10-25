@@ -22,7 +22,6 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", () => ({
 	canEditContent: vi.fn(),
 	getMemberPageIds: vi.fn(),
-	getMemberPageIdsForUsers: vi.fn(),
 	getResourcePermissions: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/follow", async (importOriginal) => {
@@ -176,18 +175,27 @@ describe("suggestions", () => {
 		const pageWhere = p.page.findMany.mock.calls[0][0].where.AND;
 		expect(pageWhere).toContainEqual({ profileVisibility: "PUBLIC" });
 		expect(pageWhere).toContainEqual({ id: { notIn: ["guild"] } });
-		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({ followerId: "alice" });
+		// Follow labels are read for the candidates only, as the personal profile.
+		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({
+			followerId: "alice",
+			followerPageId: null,
+			OR: [{ followingUserId: { in: ["pat"] } }, { followingPageId: { in: ["club"] } }],
+		});
 	});
 
 	test("acting as a page counts that page's follows", async () => {
-		p.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-		p.page.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+		p.user.findMany.mockResolvedValueOnce([{ id: "sam" }]).mockResolvedValueOnce([]);
+		p.page.findMany.mockResolvedValueOnce([{ id: "club" }]).mockResolvedValueOnce([]);
 		p.follow.findMany.mockResolvedValue([]);
 		p.accessRequest.findMany.mockResolvedValue([]);
 
 		await suggestProfiles({ userId: "alice", actingPageId: "guild", memberPageIds: ["guild"] });
 
-		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({ followerPageId: "guild" });
+		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({
+			followerId: null,
+			followerPageId: "guild",
+			OR: [{ followingUserId: { in: ["sam"] } }, { followingPageId: { in: ["club"] } }],
+		});
 		expect(p.user.findMany.mock.calls[0][0].where.AND).not.toContainEqual({ id: { not: "alice" } });
 	});
 
