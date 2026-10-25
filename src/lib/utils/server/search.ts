@@ -249,15 +249,15 @@ export function pickSuggestions(
 
 /**
  * A few people and pages to show before any search: PUBLIC profiles only (`profileSuggestionWhere`),
- * never the viewer or a page they hold a role on, those they don't already follow first. Works for
- * an anonymous viewer (nothing is excluded or followed). `follower` is who the cards' Follow buttons
- * act as (`actingRef`: the page, when acting as one), so "followed" and "requested" come from its edges.
+ * never the viewer's own profile, those they don't already follow first. Works for an anonymous
+ * viewer (nothing is excluded or followed). Follow labels use `profileRef(viewer)`, so acting as a
+ * page counts that page's follows.
  */
 export async function suggestProfiles(
 	viewer: ViewerContext = ANON_VIEWER,
-	follower: EntityRef | null = viewer.userId ? { type: "USER", id: viewer.userId } : null,
 	count = 5,
 ): Promise<SearchResultItem[]> {
+	const follower = profileRef(viewer);
 	const [userIds, pageIds, edges, pending] = await Promise.all([
 		prisma.user.findMany({
 			where: {

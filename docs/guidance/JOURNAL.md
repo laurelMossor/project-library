@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sun 10/25/2026 12:33 PDT
+Visibility now follows the profile you are on. You see that profile's own content, what it follows, and the pages it holds a role on. Pages, comments, RSVP, and notifications all use that one viewer. The Follow button reads the same profile from the server. The invite backfill no longer risks a failed migration, and CI installs Playwright on Ubuntu 24.04.
+
 #### Entry: Wed 10/21/2026 22:01 PDT
 Fixed page invites after people signed up but never showed as joined. Several overlapping bugs hid them behind anonymous email rows and re-sent the invite on every retry. Someone who joins from your invite link now shows as their profile, and repeat invites no longer re-notify. Following while acting as a page now follows as the page. Adding someone to a group message now posts an "added" line, lifts it to the top of their inbox, and emails them. The group-message picker now uses the shared profile picker.
 

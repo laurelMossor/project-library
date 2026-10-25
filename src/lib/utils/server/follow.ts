@@ -156,7 +156,7 @@ export function followStateOf(isFollowing: boolean, requested: boolean): "none" 
 	return "none";
 }
 
-/** `follower`'s follow edge to a target, if any. The follower is a person, or a page acted as (actingRef). */
+/** `follower`'s follow edge to a target, if any. The follower is the profile the viewer is on. */
 export function findFollowEdge(follower: EntityRef, target: EntityRef) {
 	return prisma.follow.findFirst({ where: followEdgeData(follower, target), select: { id: true } });
 }

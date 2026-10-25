@@ -176,6 +176,19 @@ describe("suggestions", () => {
 		const pageWhere = p.page.findMany.mock.calls[0][0].where.AND;
 		expect(pageWhere).toContainEqual({ profileVisibility: "PUBLIC" });
 		expect(pageWhere).toContainEqual({ id: { notIn: ["guild"] } });
+		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({ followerId: "alice" });
+	});
+
+	test("acting as a page counts that page's follows", async () => {
+		p.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+		p.page.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+		p.follow.findMany.mockResolvedValue([]);
+		p.accessRequest.findMany.mockResolvedValue([]);
+
+		await suggestProfiles({ userId: "alice", actingPageId: "guild", memberPageIds: ["guild"] });
+
+		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({ followerPageId: "guild" });
+		expect(p.user.findMany.mock.calls[0][0].where.AND).not.toContainEqual({ id: { not: "alice" } });
 	});
 
 	test("anonymous viewers get suggestions with no exclusions or follow lookup", async () => {
