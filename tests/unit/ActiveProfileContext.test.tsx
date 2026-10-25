@@ -109,6 +109,7 @@ describe("ActiveProfileContext", () => {
     mockSession("page-gone"); // session claims a page, but server couldn't resolve it → prop null
     const { result } = renderWithProps(mockUser, null);
     await waitFor(() => expect(result.current.activeEntity).toEqual(mockUser));
+    expect(result.current.activePageId).toBeNull();
   });
 
   // -- The bug fix: a fresh prop (router.refresh) updates the nav identity ---

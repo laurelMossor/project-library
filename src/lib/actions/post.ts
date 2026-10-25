@@ -27,7 +27,7 @@ export const createDraftPostAction = authedAction(
 export const updatePostAction = authedAction(
 	async (ctx, input: { id: string; data: PostUpdateData }) => {
 		if (!input?.data || typeof input.data !== "object") throw new DomainError("Invalid post update");
-		await updatePost(await viewerContextFor(ctx.userId), requireId(input.id, "post"), input.data);
+		await updatePost(await viewerContextFor(ctx), requireId(input.id, "post"), input.data);
 	},
 );
 
@@ -37,7 +37,7 @@ export const updatePostAction = authedAction(
  */
 export const deletePostAction = authedAction(
 	async (ctx, input: { id: string }) => {
-		await removePost(await viewerContextFor(ctx.userId), requireId(input?.id, "post"));
+		await removePost(await viewerContextFor(ctx), requireId(input?.id, "post"));
 	},
 	{ refresh: false },
 );

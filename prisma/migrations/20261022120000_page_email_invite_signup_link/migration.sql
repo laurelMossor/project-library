@@ -8,31 +8,38 @@ CREATE UNIQUE INDEX "page_email_invites_signupInviteId_key" ON "page_email_invit
 -- AddForeignKey
 ALTER TABLE "page_email_invites" ADD CONSTRAINT "page_email_invites_signupInviteId_fkey" FOREIGN KEY ("signupInviteId") REFERENCES "signup_invites"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
--- Backfill 1: link each existing row to the signup link minted for it. invitePageMembersByEmail
--- writes the row, then mints the link for the same address in the same request, so the link is the
--- first one for that address created within a few seconds after the row.
-UPDATE "page_email_invites" e
-SET "signupInviteId" = s.id
-FROM (
-  SELECT DISTINCT ON (e2.id) e2.id AS invite_id, s2.id
-  FROM "page_email_invites" e2
-  JOIN "signup_invites" s2
-    ON s2.email = e2.email
-   AND s2."createdAt" >= e2."createdAt"
+-- BACKFILL START
+-- Each signup links to one invite: the latest row for that email created at or before the signup,
+-- inside a 10-second window (the send writes the row, then mints the link). If two signups land on
+-- one invite, the earliest signup wins. A cancelled row from a failed mint therefore stays unset
+-- when the resend is the row that actually minted the link.
+WITH candidates AS (
+  SELECT DISTINCT ON (s2.id)
+    s2.id AS signup_id,
+    e2.id AS invite_id,
+    s2."createdAt" AS signup_at
+  FROM "signup_invites" s2
+  JOIN "page_email_invites" e2
+    ON e2.email = s2.email
+   AND e2."createdAt" <= s2."createdAt"
    AND s2."createdAt" < e2."createdAt" + INTERVAL '10 seconds'
-  ORDER BY e2.id, s2."createdAt"
-) s
-WHERE e.id = s.invite_id;
+  ORDER BY s2.id, e2."createdAt" DESC
+),
+one_per_invite AS (
+  SELECT DISTINCT ON (invite_id) signup_id, invite_id
+  FROM candidates
+  ORDER BY invite_id, signup_at
+)
+UPDATE "page_email_invites" e
+SET "signupInviteId" = o.signup_id
+FROM one_per_invite o
+WHERE e.id = o.invite_id;
 
--- Backfill 2: a claimed row whose person signed up through a link this page sent to that address.
+-- Only the row whose own signup link was used, and that was claimed for the new account.
 UPDATE "page_email_invites" e
 SET "joinedFromInvite" = true
-WHERE e."claimedUserId" IS NOT NULL
-  AND EXISTS (
-    SELECT 1
-    FROM "page_email_invites" sent
-    JOIN "signup_invites" s ON s.id = sent."signupInviteId"
-    WHERE sent."pageId" = e."pageId"
-      AND sent.email = e.email
-      AND s."usedAt" IS NOT NULL
-  );
+FROM "signup_invites" s
+WHERE s.id = e."signupInviteId"
+  AND s."usedAt" IS NOT NULL
+  AND e."claimedUserId" IS NOT NULL;
+-- BACKFILL END

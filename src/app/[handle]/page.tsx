@@ -31,7 +31,9 @@ import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
 import { canManagePage, countPageMembers } from "@/lib/utils/server/permission";
 import { canPostToPage } from "@/lib/const/roles";
-import { canViewMemberList, getViewerContext, resolveProfileAccess } from "@/lib/utils/server/visibility";
+import { canViewMemberList, getViewerContext, profileRef, resolveProfileAccess } from "@/lib/utils/server/visibility";
+import { getFollowState } from "@/lib/utils/server/follow";
+import type { FollowState } from "@/lib/actions/follow";
 import { ProfileCollectionSection } from "@/lib/components/collection/ProfileCollectionSection";
 import { CenteredLayout } from "@/lib/components/layout/CenteredLayout";
 import { ProfileBody } from "@/lib/components/profile/ProfileBody";
@@ -71,12 +73,13 @@ export default async function HandleProfilePage({ params }: Props) {
 		}
 
 		const profile: ProfileEntity = { type: "USER", data: user };
+		const isOwnProfile = !viewer.actingPageId && viewerId === user.id;
+		const followState = isOwnProfile ? undefined : await followStateFor(viewer, "USER", user.id);
 
 		// Visibility gate: FULL renders the profile; LOCKED shows the identity-only private stub.
 		const access = await resolveProfileAccess("USER", user, viewer);
-		if (access === "LOCKED") return <LockedProfilePreview profile={profile} />;
+		if (access === "LOCKED") return <LockedProfilePreview profile={profile} followState={followState} />;
 
-		const isOwnProfile = viewerId === user.id;
 		const userDisplayName = getUserDisplayName(user);
 
 		const [events, posts, followCounts] = await Promise.all([
@@ -121,7 +124,7 @@ export default async function HandleProfilePage({ params }: Props) {
 		return (
 			<CenteredLayout maxWidth="6xl">
 				<div className="flex flex-col gap-6 mb-8">
-					<ProfileIdentityBlock profile={profile} />
+					<ProfileIdentityBlock profile={profile} followState={followState} />
 					<ProfileBody profile={profile} stats={stats} />
 				</div>
 
@@ -145,13 +148,14 @@ export default async function HandleProfilePage({ params }: Props) {
 
 		const pageProfile: ProfileEntity = { type: "PAGE", data: page };
 		const membership = await getMembershipStatus(viewerId, page.id);
+		const manages = viewerId ? await canManagePage(viewerId, page.id) : false;
+		// The editor is the profile that can see this page: yourself, or this page while acting as it.
+		const isOwner = manages && (!viewer.actingPageId || viewer.actingPageId === page.id);
+		const followState = isOwner ? undefined : await followStateFor(viewer, "PAGE", page.id);
 
 		// Visibility gate: FULL renders the profile; LOCKED shows the identity-only private stub.
 		const access = await resolveProfileAccess("PAGE", page, viewer);
-		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} />;
-
-		// Admins get the edit chrome. Pin permission is stamped on each item by the collection query.
-		const isOwner = viewerId ? await canManagePage(viewerId, page.id) : false;
+		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} followState={followState} />;
 
 		const [events, posts, followCounts, memberCount] = await Promise.all([
 			getEventsByPage(page.id, { includeDrafts: isOwner, viewer }),
@@ -206,7 +210,7 @@ export default async function HandleProfilePage({ params }: Props) {
 		return (
 			<CenteredLayout maxWidth="6xl">
 				<div className="flex flex-col gap-6 mb-8">
-					<ProfileIdentityBlock profile={pageProfile} membership={membership} />
+					<ProfileIdentityBlock profile={pageProfile} membership={membership} followState={followState} />
 					<ProfileBody profile={pageProfile} stats={stats} />
 				</div>
 
@@ -225,4 +229,15 @@ export default async function HandleProfilePage({ params }: Props) {
 	// Structurally impossible: a Handle row must have either userId or pageId.
 	// Belt-and-suspenders 404 in case of data corruption.
 	notFound();
+}
+
+/** The Follow label for the profile the viewer is on. Hidden on their own profile. */
+async function followStateFor(
+	viewer: Awaited<ReturnType<typeof getViewerContext>>,
+	type: "USER" | "PAGE",
+	id: string,
+): Promise<FollowState | undefined> {
+	const follower = profileRef(viewer);
+	if (!follower || (follower.type === type && follower.id === id)) return undefined;
+	return getFollowState(follower, { type, id });
 }

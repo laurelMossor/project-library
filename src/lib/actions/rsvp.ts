@@ -13,7 +13,7 @@ import type { RsvpCreateInput, RsvpStatus } from "@/lib/types/rsvp";
  */
 export const submitRsvpAction = publicAction(
 	async (ctx, input: { eventId: string; status: RsvpStatus; name?: string; email?: string; guests?: RsvpCreateInput["guests"] }) => {
-		const rsvp = await submitRsvp(ctx?.userId ?? null, requireId(input?.eventId, "event"), input);
+		const rsvp = await submitRsvp(ctx, requireId(input?.eventId, "event"), input);
 		return { status: rsvp.status };
 	},
 	{ rateLimit: { key: "rsvp-create", maxRequests: 10, windowMs: 60 * 1000 } },

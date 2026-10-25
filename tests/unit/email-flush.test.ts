@@ -15,7 +15,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		conversationParticipant: { findMany: vi.fn() },
 		user: { findMany: vi.fn() },
 		page: { findMany: vi.fn() },
-		permission: { findMany: vi.fn() },
+		permission: { findMany: vi.fn(), findUnique: vi.fn(async () => null) },
 	},
 }));
 vi.mock("@/lib/utils/server/notification-preferences", () => {
@@ -39,6 +39,7 @@ vi.mock("@/lib/utils/server/email/emails", () => ({ sendNotificationEmail: vi.fn
 vi.mock("@/lib/utils/server/unsubscribe-token", () => ({ signUnsubscribeToken: () => "tok" }));
 vi.mock("@/lib/utils/server/url", () => ({ absoluteUrl: (p: string) => `https://t${p}` }));
 vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
+vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { flushEmailOutbox } from "@/lib/utils/server/email-flush";
 import { prisma } from "@/lib/utils/server/prisma";

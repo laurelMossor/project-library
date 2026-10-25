@@ -34,7 +34,7 @@ import { prisma } from "@/lib/utils/server/prisma";
 import { requireViewableEvent } from "@/lib/utils/server/visibility";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 
-const patch = (data: Parameters<typeof updateEvent>[2]) => updateEvent({ userId: "member", memberPageIds: [] }, "ev1", data);
+const patch = (data: Parameters<typeof updateEvent>[2]) => updateEvent({ userId: "member", actingPageId: null, memberPageIds: [] }, "ev1", data);
 
 const event = {
   id: "ev1",

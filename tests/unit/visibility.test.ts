@@ -48,10 +48,10 @@ import { prisma } from "@/lib/utils/server/prisma";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
-const ANON: ViewerContext = { userId: null, memberPageIds: [] };
-const VIEWER: ViewerContext = { userId: "viewer-1", memberPageIds: [] };
-const MEMBER: ViewerContext = { userId: "viewer-1", memberPageIds: ["page-1"] };
-const OWNER: ViewerContext = { userId: "owner-1", memberPageIds: [] };
+const ANON: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+const VIEWER: ViewerContext = { userId: "viewer-1", actingPageId: null, memberPageIds: [] };
+const MEMBER: ViewerContext = { userId: "viewer-1", actingPageId: null, memberPageIds: ["page-1"] };
+const OWNER: ViewerContext = { userId: "owner-1", actingPageId: null, memberPageIds: [] };
 
 const followYes = () => vi.mocked(prisma.follow.findFirst).mockResolvedValue({ id: "f1" } as never);
 
@@ -72,9 +72,9 @@ describe("relationship primitives", () => {
   });
 
   test("isFollower follows the follow edge", async () => {
-    expect(await isFollower("viewer-1", "owner-1")).toBe(false);
+    expect(await isFollower(VIEWER, "owner-1")).toBe(false);
     followYes();
-    expect(await isFollower("viewer-1", "owner-1")).toBe(true);
+    expect(await isFollower(VIEWER, "owner-1")).toBe(true);
   });
 });
 
@@ -95,6 +95,21 @@ describe("canViewUser", () => {
     followYes();
     expect(await canViewUser({ id: "owner-1", profileVisibility: ProfileVisibility.PRIVATE }, VIEWER)).toBe(true);
   });
+
+  test("acting as a page uses that page's follow, not the person's", async () => {
+    const acting = { userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] };
+    expect(await canViewUser({ id: "owner-1", profileVisibility: ProfileVisibility.PRIVATE }, acting)).toBe(false);
+    followYes();
+    expect(await canViewUser({ id: "owner-1", profileVisibility: ProfileVisibility.PRIVATE }, acting)).toBe(true);
+    expect(prisma.follow.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ followerId: null, followerPageId: "page-a", followingUserId: "owner-1" }),
+    }));
+  });
+
+  test("a personal private profile stays locked while acting as a page that does not follow it", async () => {
+    const acting = { userId: "owner-1", actingPageId: "page-a", memberPageIds: ["page-a"] };
+    expect(await canViewUser({ id: "owner-1", profileVisibility: ProfileVisibility.PRIVATE }, acting)).toBe(false);
+  });
 });
 
 // ── canViewPage (profileVisibility) ───────────────────────────────────────────
@@ -102,6 +117,21 @@ describe("canViewUser", () => {
 describe("canViewPage", () => {
   test("PUBLIC → visible to anyone", async () => {
     expect(await canViewPage({ id: "page-1", profileVisibility: ProfileVisibility.PUBLIC }, ANON)).toBe(true);
+  });
+
+  test("PRIVATE → visible to a member on their own profile, and to that page while acting as it", async () => {
+    const page = { id: "page-1", profileVisibility: ProfileVisibility.PRIVATE };
+    expect(await canViewPage(page, MEMBER)).toBe(true);
+    expect(await canViewPage(page, { userId: "viewer-1", actingPageId: "page-1", memberPageIds: ["page-1"] })).toBe(true);
+  });
+
+  test("acting as page A does not open private page B the person belongs to", async () => {
+    const actingAsA = { userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] };
+    expect(await canViewPage({ id: "page-b", profileVisibility: ProfileVisibility.PRIVATE }, actingAsA)).toBe(false);
+    expect(await canViewPage({ id: "page-b", profileVisibility: ProfileVisibility.PRIVATE }, MEMBER)).toBe(false);
+    expect(await canViewPage({ id: "page-1", profileVisibility: ProfileVisibility.PRIVATE }, {
+      userId: "viewer-1", actingPageId: null, memberPageIds: ["page-1", "page-b"],
+    })).toBe(true);
   });
 
   test("PRIVATE → not visible to anon / non-member non-follower", async () => {

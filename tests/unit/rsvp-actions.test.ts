@@ -15,7 +15,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
 vi.mock("@/lib/utils/server/visibility", () => ({
-	viewerContextFor: vi.fn(async (userId: string) => ({ userId, memberPageIds: [] })),
+	viewerFor: vi.fn(async (userId: string | null, pageId: string | null) => ({
+		userId,
+		actingPageId: pageId,
+		memberPageIds: pageId ? [pageId] : [],
+	})),
 	requireViewableEvent: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));

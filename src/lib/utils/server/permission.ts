@@ -9,6 +9,7 @@
 //   ADMIN         → management: members, roles, privacy, destructive/config  → canManagePage
 //   ADMIN/EDITOR  → act as the page: author content, message, comment         → canPostAsPage
 //                   (canActAsEntity = that same tier, plus "be the user" for a User entity)
+import { cache } from "react";
 import { prisma } from "./prisma";
 import { PermissionRole, ResourceType, type Page, type Prisma, type User } from "@prisma/client";
 import { ACTING_ROLES, isActingRole } from "@/lib/const/roles";
@@ -36,10 +37,10 @@ export async function canPostAsPage(userId: string, pageId: string): Promise<boo
  * The caller's role on a page when they may act as it (ADMIN or EDITOR).
  * One permission read. Null for a member, or when they have no row.
  */
-export async function getActingRole(userId: string, pageId: string): Promise<PermissionRole | null> {
+export const getActingRole = cache(async (userId: string, pageId: string): Promise<PermissionRole | null> => {
   const role = await getUserPermission(userId, pageId, ResourceType.PAGE);
   return role && isActingRole(role) ? role : null;
-}
+});
 
 type ContentAuthority = { userId: string; asPageId?: string | null; pageId?: string | null };
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useDebounce } from "./useDebounce";
+import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { API_SEARCH_PROFILES } from "@/lib/const/routes";
 import type { SearchResultItem } from "@/lib/types/search";
 
@@ -15,6 +16,7 @@ export const MIN_SEARCH_LENGTH = 2;
  */
 export function useProfileSearch(query: string, type: "user" | "page" | "all" = "all", delay = 300) {
 	const debouncedQuery = useDebounce(query.trim(), delay);
+	const { activePageId } = useActiveProfile();
 	const [results, setResults] = useState<SearchResultItem[]>([]);
 	// The query the current `results` belong to. Compared during render so a just-debounced
 	// query is already "loading" before the fetch effect runs — otherwise one frame paints
@@ -34,7 +36,7 @@ export function useProfileSearch(query: string, type: "user" | "page" | "all" = 
 			.catch(() => { if (!cancelled) setResults([]); })
 			.finally(() => { if (!cancelled) setSettledQuery(debouncedQuery); });
 		return () => { cancelled = true; };
-	}, [debouncedQuery, type]);
+	}, [debouncedQuery, type, activePageId]);
 
 	const loading = debouncedQuery.length >= MIN_SEARCH_LENGTH && settledQuery !== debouncedQuery;
 	return { results, loading, debouncedQuery };

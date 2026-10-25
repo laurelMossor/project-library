@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from "react";
 import { useSession } from "next-auth/react";
 import { CardEntity, CardUser, CardPage, CardPageWithRole } from "@/lib/types/card";
 import { API_ME_PAGE, API_ME_PAGES } from "@/lib/const/routes";
@@ -64,9 +64,15 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 	// server identity in that case so the nav tag doesn't blank. A real logout re-renders with
 	// no initial user, and the effect below clears.
 	const clientUserId = session?.user?.id ?? null;
-	const activePageId = clientUserId
-		? (session?.user?.activePageId ?? null)
-		: (initialActivePage?.id ?? null);
+	const sessionPageId = clientUserId ? (session?.user?.activePageId ?? null) : null;
+	// Set while a switch hasn't been confirmed by the layout yet, so the nav doesn't snap back.
+	const pendingPageId = useRef<string | null>(null);
+	const serverPageId = initialActivePage?.id ?? null;
+	// The layout only sends a page the person may still act as. A session page it didn't send
+	// (the role is gone) is not the active profile.
+	const activePageId = sessionPageId && (sessionPageId === serverPageId || sessionPageId === pendingPageId.current)
+		? sessionPageId
+		: null;
 
 	const [currentUser, setCurrentUser] = useState<CardUser | null>(initialCurrentUser);
 	// Seed from the server props so the acting-identity tag paints correctly on the first
@@ -146,6 +152,7 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 		// viewer-dependent server page re-render as the new identity.
 		const result = await run({ pageId });
 		if (!result.ok) return false;
+		pendingPageId.current = pageId;
 
 		try {
 			// Re-read the session so the client's `useSession` sees the new activePageId.

@@ -149,9 +149,6 @@ export const API_TELEGRAM_WEBHOOK = "/api/telegram/webhook";
 // Membership, invites, and access requests are Server Actions in src/lib/actions/membership.ts.
 // Their lists are read on the server page (connections.ts), not through GET routes.
 
-// Follow API Routes
-export const API_FOLLOW = (targetId: string) => `/api/follows/${targetId}`;
-
 // Message API Routes (reads only — sends, DM resolve, and group create/edit/leave are Server
 // Actions in src/lib/actions/message.ts)
 export const API_SEARCH_PROFILES = (q: string, type: "user" | "page" | "all" = "all") =>

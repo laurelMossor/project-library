@@ -1,4 +1,5 @@
 // ⚠️ SERVER-ONLY: Session utility functions
+import { cache } from "react";
 import type { Session } from "next-auth";
 import { auth } from "@/lib/auth";
 import { prisma } from "./prisma";
@@ -88,7 +89,7 @@ export async function getActivePageId(): Promise<string | null> {
  * after a password reset, re-seed, or deletion), so a session with a `user.id`
  * here is trustworthy — no extra DB round-trip needed.
  */
-export async function getSessionContext(): Promise<SessionContext | null> {
+export const getSessionContext = cache(async (): Promise<SessionContext | null> => {
   const session = await auth();
   if (!session?.user?.id) return null;
 
@@ -96,7 +97,7 @@ export async function getSessionContext(): Promise<SessionContext | null> {
     userId: session.user.id,
     activePageId: session.user.activePageId ?? null,
   };
-}
+});
 
 /** Validate that a user can set a specific page as active */
 export async function canSetActivePage(userId: string, pageId: string): Promise<boolean> {

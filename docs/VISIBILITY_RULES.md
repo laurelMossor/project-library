@@ -56,6 +56,17 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 1. **One layer, no scattered checks.** Visibility decisions come from `visibility.ts` helpers. A
    route must never re-implement "is this PRIVATE and am I a follower" inline.
 
+1a. **You see what the profile you're on can see: its own content, what it follows, and the pages it holds a role on.**
+   On your personal profile that is your own content, the people and pages you follow, and every page
+   you are an admin, editor, or member of. Acting as a page, it is that page's own content and what
+   that page follows. Pages hold no roles, so another page you belong to is not visible until you
+   switch back to yourself. A notification is read as the profile it was sent to (`contextPageId`),
+   never as whoever triggered it. Laurel admins Page A and is a member of private Page C: as Laurel
+   she sees both; acting as Page A she sees Page A and what Page A follows, and Page C comes back
+   when she switches to herself. Editing, deleting, and pinning still come from your roles, and you
+   have to be able to see something before you can change it. Build the viewer with `viewerFor` /
+   `getViewerContext` — never from a bare user id.
+
 2. **Content-authoritative enforcement.** Content gates (`canViewPost`/`canViewEvent`) read the
    *content's own* `visibility`. The profile's privacy governs the profile view + the default new
    content inherits — it does **not** re-gate already-created content at runtime.
@@ -161,7 +172,8 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | a page's own collection JSON | gate on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
 | a profile's contentVisibility changed | `syncDescendantVisibility(type, id, contentVis, tx)` |
 | "who may see this owned content" | `canViewByOwnerEdge(ownerUserId, pageId, viewer)` (used inside the post/event gates) |
-| building request context | `getViewerContext()` — call once at the top of a handler |
+| building request context | `getViewerContext()` — call once at the top of a handler. It is the profile the session is on |
+| a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` — the profile the notice was sent to, never the sender's session |
 
 Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the single source for
 "what's in feeds" / "what's on a profile" — reference them, don't inline literal enum sets.
@@ -170,7 +182,7 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 
 ## 3. Checklist for adding or changing a data route
 
-- [ ] Built `viewer` once via `getViewerContext()`.
+- [ ] Built `viewer` once via `getViewerContext()` (or `viewerFor` for a notification recipient). Never from a bare user id.
 - [ ] **Profile detail:** gated with `requireViewableProfile` / `resolveProfileAccess`. The stub is identity-only.
 - [ ] **Content detail:** gated with `canViewPost` / `canViewEvent`; not-viewable → **404**. DRAFT content only for whoever `canEditContent` allows: a current editor when it is spoken as a page, otherwise its author.
 - [ ] **Content list:** the visibility clause is a `*ListWhere` / `collectionVisibilityWhere` fragment and nothing widens it.

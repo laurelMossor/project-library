@@ -24,9 +24,9 @@ import { requireViewableEvent, requireViewablePost } from "@/lib/utils/server/vi
 import { prisma } from "@/lib/utils/server/prisma";
 import { canEditContent } from "@/lib/utils/server/permission";
 
-const ANON: ViewerContext = { userId: null, memberPageIds: [] };
-const AUTHOR: ViewerContext = { userId: "owner-1", memberPageIds: [] };
-const STRANGER: ViewerContext = { userId: "viewer-9", memberPageIds: [] };
+const ANON: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+const AUTHOR: ViewerContext = { userId: "owner-1", actingPageId: null, memberPageIds: [] };
+const STRANGER: ViewerContext = { userId: "viewer-9", actingPageId: null, memberPageIds: [] };
 
 beforeEach(() => {
   vi.clearAllMocks();

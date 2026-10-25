@@ -5,7 +5,7 @@ import { prisma } from "./prisma";
 import type { EntityRef } from "./activity";
 import type { FollowCounts } from "@/lib/types/profile";
 import type { ConnectionItem } from "@/lib/types/connections";
-import { cancelFollowRequest, followEdgeData, requestOrCreateFollow } from "./requests";
+import { cancelFollowRequest, followEdgeData, hasPendingFollowRequest, requestOrCreateFollow } from "./requests";
 import { assertCanManagePage } from "./permission";
 import { DomainError } from "./domain-error";
 
@@ -143,6 +143,13 @@ export async function getFollowCounts(target: EntityRef): Promise<FollowCounts> 
  * What the Follow button shows. A follow edge wins over a pending request; otherwise there is
  * nothing. The follow GET route and the suggestion cards both go through this so the order can't drift.
  */
+/** Whether `follower` follows `target`, has a pending request, or neither. */
+export async function getFollowState(follower: EntityRef, target: EntityRef): Promise<"none" | "following" | "requested"> {
+	const edge = await findFollowEdge(follower, target);
+	const requested = edge ? false : await hasPendingFollowRequest(follower, target);
+	return followStateOf(!!edge, requested);
+}
+
 export function followStateOf(isFollowing: boolean, requested: boolean): "none" | "following" | "requested" {
 	if (isFollowing) return "following";
 	if (requested) return "requested";

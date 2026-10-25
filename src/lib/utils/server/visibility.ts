@@ -19,10 +19,11 @@
 //
 // Do NOT scatter visibility checks into individual route handlers — add them here.
 
+import { cache } from "react";
 import { ContentVisibility, ProfileVisibility } from "@prisma/client";
 import { prisma } from "./prisma";
-import { getSessionContext } from "./session";
-import { canEditContent, getMemberPageIds, getMemberPageIdsForUsers } from "./permission";
+import { getSessionContext, type SessionContext } from "./session";
+import { canEditContent, getActingRole, getMemberPageIds } from "./permission";
 
 type ProfileKind = "USER" | "PAGE";
 
@@ -39,40 +40,87 @@ export const PROFILE_COLLECTION_VISIBILITY: ContentVisibility[] = [
 // ---------------------------------------------------------------------------
 
 export type ViewerContext = {
+  /** The signed-in person. Editing authority stays theirs; what they see does not. */
   userId: string | null;
-  /** pageIds where the viewer holds any Permission row (ADMIN/EDITOR/MEMBER) */
+  /**
+   * The page they are acting as, already checked (admin or editor). Null means the personal
+   * profile. Required so a viewer built without it fails to compile.
+   */
+  actingPageId: string | null;
+  /**
+   * Pages whose private content this profile sees because it holds a role there.
+   * Personal: every page the person belongs to. Acting as a page: that page only.
+   */
   memberPageIds: string[];
 };
 
-/** Build the viewer context for the current request. Call once at the top of a route handler. */
-export async function getViewerContext(): Promise<ViewerContext> {
-  const session = await getSessionContext();
-  if (!session) return { userId: null, memberPageIds: [] };
-  return viewerContextFor(session.userId);
+const ANONYMOUS: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+
+/**
+ * The one viewer. `pageId` is kept only when this person may act as that page (admin or editor);
+ * otherwise the viewer is the person, with all of their roles. A page sees its own content because
+ * it is the only entry in `memberPageIds`.
+ */
+export const viewerFor = cache(async (userId: string | null, pageId: string | null): Promise<ViewerContext> => {
+  if (!userId) return ANONYMOUS;
+  if (pageId && (await getActingRole(userId, pageId))) {
+    return { userId, actingPageId: pageId, memberPageIds: [pageId] };
+  }
+  return { userId, actingPageId: null, memberPageIds: await getMemberPageIds(userId) };
+});
+
+/** The profile this viewer is: the page they're acting as, or the person. */
+export function profileRef(viewer: ViewerContext): { type: "USER" | "PAGE"; id: string } | null {
+  if (!viewer.userId) return null;
+  return viewer.actingPageId ? { type: "PAGE", id: viewer.actingPageId } : { type: "USER", id: viewer.userId };
 }
 
-/** Viewer context for a known signed-in user — for Server Actions, which already hold the session. */
-export async function viewerContextFor(userId: string): Promise<ViewerContext & { userId: string }> {
-  return { userId, memberPageIds: await getMemberPageIds(userId) };
+/** A personal item belongs to this viewer only while they are on their own profile. */
+function ownsPersonally(viewer: ViewerContext, userId: string): boolean {
+  return !viewer.actingPageId && viewer.userId === userId;
+}
+
+/** Build the viewer context for the current request. Call once at the top of a route handler. */
+export const getViewerContext = cache(async (): Promise<ViewerContext> => {
+  const session = await getSessionContext();
+  if (!session) return ANONYMOUS;
+  return viewerFor(session.userId, session.activePageId);
+});
+
+/** Viewer for a Server Action, which already holds the session. */
+export async function viewerContextFor(ctx: SessionContext): Promise<ViewerContext & { userId: string }> {
+  const viewer = await viewerFor(ctx.userId, ctx.activePageId);
+  return viewer as ViewerContext & { userId: string };
 }
 
 // ---------------------------------------------------------------------------
 // Relationship primitives — the single source of truth for "who is related"
 // ---------------------------------------------------------------------------
 
-/** Does `viewerId` follow user `userId`? */
-export async function isFollower(viewerId: string, userId: string): Promise<boolean> {
+/** The follow-edge columns for the profile this viewer is on. */
+function followerColumns(viewer: ViewerContext): { followerId: string | null; followerPageId: string | null } | null {
+  if (!viewer.userId) return null;
+  if (viewer.actingPageId) return { followerId: null, followerPageId: viewer.actingPageId };
+  return { followerId: viewer.userId, followerPageId: null };
+}
+
+/** Does this viewer's profile follow user `userId`? */
+export async function isFollower(viewer: ViewerContext, userId: string): Promise<boolean> {
+  const follower = followerColumns(viewer);
+  if (!follower) return false;
   const follow = await prisma.follow.findFirst({
-    where: { followerId: viewerId, followingUserId: userId },
+    where: { ...follower, followingUserId: userId },
     select: { id: true },
   });
   return follow !== null;
 }
 
-/** Does `viewerId` follow page `pageId`? */
-export async function isFollowingPage(viewerId: string, pageId: string): Promise<boolean> {
+/** Does this viewer's profile follow page `pageId`? */
+export async function isFollowingPage(viewer: ViewerContext, pageId: string): Promise<boolean> {
+  const follower = followerColumns(viewer);
+  if (!follower) return false;
   const follow = await prisma.follow.findFirst({
-    where: { followerId: viewerId, followingPageId: pageId },
+    where: { ...follower, followingPageId: pageId },
     select: { id: true },
   });
   return follow !== null;
@@ -94,12 +142,12 @@ async function canViewByOwnerEdge(
   viewer: ViewerContext,
 ): Promise<boolean> {
   if (!viewer.userId) return false;
-  if (viewer.userId === ownerUserId) return true;
   if (pageId) {
     if (isMember(viewer, pageId)) return true;
-    return isFollowingPage(viewer.userId, pageId);
+    return isFollowingPage(viewer, pageId);
   }
-  return isFollower(viewer.userId, ownerUserId);
+  if (ownsPersonally(viewer, ownerUserId)) return true;
+  return isFollower(viewer, ownerUserId);
 }
 
 // ---------------------------------------------------------------------------
@@ -115,12 +163,12 @@ export async function canViewProfile(
   if (entity.profileVisibility !== ProfileVisibility.PRIVATE) return true;
   if (!viewer.userId) return false;
   if (kind === "USER") {
-    if (viewer.userId === entity.id) return true;
-    return isFollower(viewer.userId, entity.id);
+    if (ownsPersonally(viewer, entity.id)) return true;
+    return isFollower(viewer, entity.id);
   }
-  // PAGE — membership or a follow edge grants access
+  // PAGE — a role on it (this profile's), or a follow edge from this profile
   if (isMember(viewer, entity.id)) return true;
-  return isFollowingPage(viewer.userId, entity.id);
+  return isFollowingPage(viewer, entity.id);
 }
 
 /** Thin wrapper — see canViewProfile. */
@@ -343,23 +391,27 @@ async function isPostViewable(post: ViewablePost, viewer: ViewerContext): Promis
  * checked per viewer. For notifying someone other than the owner (a comment @-mention): a recipient
  * who'd 404 on the object must not be told it exists.
  */
+/**
+ * Which recipients may see this post/event, each checked as the profile the notice was sent to
+ * (`contextPageId`, or their personal profile when null). The key is `userId:contextPageId` so two
+ * notices for one person — a personal bell and a page bell — are decided separately.
+ */
 export async function filterUsersWhoCanView(
   object: { type: "POST" | "EVENT"; id: string },
-  userIds: string[],
+  recipients: { userId: string; contextPageId: string | null }[],
 ): Promise<Set<string>> {
-  const unique = [...new Set(userIds)];
+  const unique = [...new Map(recipients.map((r) => [`${r.userId}:${r.contextPageId ?? ""}`, r])).values()];
   if (unique.length === 0) return new Set();
-  const [memberPageIds, post, event] = await Promise.all([
-    getMemberPageIdsForUsers(unique),
+  const [post, event] = await Promise.all([
     object.type === "POST" ? fetchViewablePost(object.id) : null,
     object.type === "EVENT" ? fetchViewableEvent(object.id) : null,
   ]);
   if (!post && !event) return new Set();
   const checks = await Promise.all(
-    unique.map(async (userId) => {
-      const viewer: ViewerContext = { userId, memberPageIds: memberPageIds.get(userId) ?? [] };
+    unique.map(async (r) => {
+      const viewer = await viewerFor(r.userId, r.contextPageId);
       const viewable = post ? await isPostViewable(post, viewer) : await isEventViewable(event!, viewer);
-      return viewable ? userId : null;
+      return viewable ? `${r.userId}:${r.contextPageId ?? ""}` : null;
     }),
   );
   return new Set(checks.filter((id): id is string => id !== null));
@@ -422,9 +474,9 @@ async function maySeePrivateOf(
 ): Promise<boolean> {
   if (!viewer?.userId) return false;
   if (kind === "USER") {
-    return viewer.userId === id || isFollower(viewer.userId, id);
+    return ownsPersonally(viewer, id) || isFollower(viewer, id);
   }
-  return isMember(viewer, id) || isFollowingPage(viewer.userId, id);
+  return isMember(viewer, id) || isFollowingPage(viewer, id);
 }
 
 /**
@@ -443,13 +495,13 @@ export async function collectionVisibilityWhere(
 /**
  * Where-clause for a to-page post that also lists on its author's profile.
  * The post is never wider here than on its page: a public page with non-PRIVATE
- * content, or a page the viewer belongs to or follows. Loads followed pages
- * itself so ViewerContext stays unchanged.
+ * content, or a page this viewer's profile belongs to or follows.
  */
 export async function authorProfilePlacementWhere(viewer?: ViewerContext): Promise<object> {
-  const followed = viewer?.userId
+  const follower = viewer ? followerColumns(viewer) : null;
+  const followed = follower
     ? await prisma.follow.findMany({
-        where: { followerId: viewer.userId, followingPageId: { not: null } },
+        where: { ...follower, followingPageId: { not: null } },
         select: { followingPageId: true },
       })
     : [];

@@ -20,8 +20,7 @@ import { resolveCardIdentity } from "@/lib/types/card";
 import { truncateText } from "@/lib/utils/text";
 import { participantAddedEmailText } from "@/lib/utils/participant-added-text";
 import { logAction } from "./log";
-import { getMemberPageIdsForUsers } from "./permission";
-import type { ViewerContext } from "./visibility";
+import { viewerFor } from "./visibility";
 import { isMessageReadBy, loadReadMarkers, readMarkerKey } from "./message";
 import { participantIdentity } from "@/lib/const/messaging";
 
@@ -132,7 +131,7 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 		kept.map((r) => (r.sourceType === "MESSAGE" ? msgMap.get(r.sourceId)?.asPageId : null)).filter((id): id is string => !!id),
 	)];
 
-	const [recipients, pages, memberPageIds, senderUsers] = await Promise.all([
+	const [recipients, pages, senderUsers] = await Promise.all([
 		prisma.user.findMany({
 			where: { id: { in: recipientUserIds } },
 			select: { id: true, email: true, handle: true, firstName: true, lastName: true, displayName: true, avatarImageId: true, avatarImage: { select: { url: true } } },
@@ -140,7 +139,6 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 		[...new Set([...sectionPageIds, ...senderPageIds])].length
 			? prisma.page.findMany({ where: { id: { in: [...new Set([...sectionPageIds, ...senderPageIds])] } }, select: publicPageEmbedFields })
 			: Promise.resolve([]),
-		getMemberPageIdsForUsers(recipientUserIds),
 		senderUserIds.length
 			? prisma.user.findMany({ where: { id: { in: senderUserIds } }, select: publicUserEmbedFields })
 			: Promise.resolve([]),
@@ -160,11 +158,10 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 			await resetClaims(recipientRows, "SUPPRESSED_NO_EMAIL", now);
 			continue;
 		}
-		const viewer: ViewerContext = { userId: recipientUserId, memberPageIds: memberPageIds.get(recipientUserId) ?? [] };
-
 		const sections: EmailProfileSection[] = [];
 		for (const [contextKey, sectionRows] of groupBy(recipientRows, (r) => r.contextPageId ?? "")) {
 			const contextPageId = contextKey || null;
+			const viewer = await viewerFor(recipientUserId, contextPageId);
 			const profile = contextPageId ? pageMap.get(contextPageId) : user;
 			if (!profile) continue;
 			const identity = resolveCardIdentity(profile as never);

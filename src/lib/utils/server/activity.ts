@@ -141,9 +141,9 @@ async function resolveRecipients(
 		if (!object || "role" in object || object.type === NotificationObject.PAGE) return [];
 		const viewers = await filterUsersWhoCanView(
 			{ type: object.type, id: object.id },
-			recipients.map((r) => r.recipientUserId),
+			recipients.map((r) => ({ userId: r.recipientUserId, contextPageId: r.contextPageId })),
 		);
-		recipients = recipients.filter((r) => viewers.has(r.recipientUserId));
+		recipients = recipients.filter((r) => viewers.has(`${r.recipientUserId}:${r.contextPageId ?? ""}`));
 	}
 
 	return recipients.map((r) => ({ ...base, ...r }));

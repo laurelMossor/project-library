@@ -26,7 +26,7 @@ vi.mock("@/lib/utils/server/prisma", () => {
 			event: { findMany: vi.fn() },
 			rsvp: { findUnique: vi.fn(), groupBy: vi.fn(), findMany: vi.fn() },
 			rsvpGuest: { count: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
-			permission: { findMany: vi.fn() },
+			permission: { findMany: vi.fn(), findUnique: vi.fn() },
 			follow: { findFirst: vi.fn() },
 			$transaction: vi.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
 			__tx: tx,
@@ -63,6 +63,7 @@ beforeEach(() => {
 	notif.updateMany.mockResolvedValue({ count: 0 } as never);
 	// getViewerContext → no managed pages; follow edges → none, unless a test overrides.
 	vi.mocked(prisma.permission.findMany).mockResolvedValue([] as never);
+	vi.mocked(prisma.permission.findUnique).mockResolvedValue(null as never);
 	vi.mocked(prisma.follow.findFirst).mockResolvedValue(null as never);
 	vi.mocked(prisma.event.findMany).mockResolvedValue([] as never);
 });
@@ -107,7 +108,7 @@ describe("notification routes — auth + scoping", () => {
 
 describe("getNotificationsForUser — object-title visibility gate", () => {
 	test("drops the title of an object the recipient can't view; passes a viewable one", async () => {
-		const viewer = { userId: "me", memberPageIds: [] };
+		const viewer = { userId: "me", actingPageId: null, memberPageIds: [] };
 		const row = (id: string, objectId: string) => ({
 			id, createdAt: new Date(), readAt: null, type: "COMMENT",
 			actorUserId: null, actorPageId: null, actorName: "x", objectType: "POST", objectId,

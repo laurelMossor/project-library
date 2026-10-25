@@ -20,7 +20,7 @@ beforeEach(() => {
 
 describe("authorProfilePlacementWhere", () => {
   test("a follower of the author, not of the page, only gets the public-page branch", async () => {
-    const viewer: ViewerContext = { userId: "follower", memberPageIds: [] };
+    const viewer: ViewerContext = { userId: "follower", actingPageId: null, memberPageIds: [] };
     const where = await authorProfilePlacementWhere(viewer) as {
       asPageId: null;
       showOnAuthorProfile: boolean;
@@ -39,8 +39,15 @@ describe("authorProfilePlacementWhere", () => {
     ]);
   });
 
+  test("acting as a page queries that page's follows", async () => {
+    await authorProfilePlacementWhere({ userId: "admin", actingPageId: "page-a", memberPageIds: ["page-a"] });
+    expect(prisma.follow.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ followerId: null, followerPageId: "page-a" }),
+    }));
+  });
+
   test("a page member can see that page's member posts on the author's profile", async () => {
-    const viewer: ViewerContext = { userId: "member", memberPageIds: ["secret"] };
+    const viewer: ViewerContext = { userId: "member", actingPageId: null, memberPageIds: ["secret"] };
     const where = await authorProfilePlacementWhere(viewer) as { OR: Array<Record<string, unknown>> };
     expect(where.OR).toContainEqual({ pageId: { in: ["secret"] } });
   });
@@ -48,7 +55,7 @@ describe("authorProfilePlacementWhere", () => {
 
 describe("draftsOnPageWhere", () => {
   test("a page admin's draft query keeps page-spoken drafts and their own, not another member's", () => {
-    const viewer: ViewerContext = { userId: "admin", memberPageIds: ["page-1"] };
+    const viewer: ViewerContext = { userId: "admin", actingPageId: null, memberPageIds: ["page-1"] };
     expect(draftsOnPageWhere(true, viewer)).toEqual({
       OR: [
         { status: "PUBLISHED" },
@@ -59,7 +66,7 @@ describe("draftsOnPageWhere", () => {
   });
 
   test("without drafts, only published rows", () => {
-    expect(draftsOnPageWhere(false, { userId: "admin", memberPageIds: [] })).toEqual({
+    expect(draftsOnPageWhere(false, { userId: "admin", actingPageId: null, memberPageIds: [] })).toEqual({
       status: "PUBLISHED",
     });
   });

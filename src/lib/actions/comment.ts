@@ -16,7 +16,7 @@ export const addCommentAction = authedAction(
 	async (ctx, input: { parent: CommentTarget; content: string; asPageId?: string | null }) => {
 		const kind = input?.parent?.kind;
 		if (kind !== "post" && kind !== "event") throw new DomainError("Invalid comment target");
-		await addComment(await viewerContextFor(ctx.userId), { kind, id: requireId(input.parent.id, kind) }, input);
+		await addComment(await viewerContextFor(ctx), { kind, id: requireId(input.parent.id, kind) }, input);
 	},
 	{ rateLimit: { key: "comment-create", maxRequests: 20, windowMs: 60 * 1000 } },
 );
@@ -24,7 +24,7 @@ export const addCommentAction = authedAction(
 /** Edit your own comment. */
 export const editCommentAction = authedAction(
 	async (ctx, input: { id: string; content: string }) => {
-		await editComment(await viewerContextFor(ctx.userId), requireId(input?.id, "comment"), input.content);
+		await editComment(await viewerContextFor(ctx), requireId(input?.id, "comment"), input.content);
 	},
 	{ rateLimit: MUTATE_LIMIT },
 );
@@ -32,7 +32,7 @@ export const editCommentAction = authedAction(
 /** Delete a comment (author, content owner, or page manager). */
 export const deleteCommentAction = authedAction(
 	async (ctx, input: { id: string }) => {
-		await removeComment(await viewerContextFor(ctx.userId), requireId(input?.id, "comment"));
+		await removeComment(await viewerContextFor(ctx), requireId(input?.id, "comment"));
 	},
 	{ rateLimit: MUTATE_LIMIT },
 );

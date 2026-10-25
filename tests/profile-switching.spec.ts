@@ -58,7 +58,6 @@ test.describe("Profile switching", () => {
 
     // As the guild, which doesn't follow sam, the same button says Follow.
     await switchToPage(page, "Portland Makers Guild", "admin");
-    await page.goto("/sam.example");
     const follow = page.getByRole("button", { name: "Follow", exact: true });
     await expect(follow).toBeVisible({ timeout: 10_000 });
     await follow.click();

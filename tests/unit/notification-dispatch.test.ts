@@ -8,7 +8,7 @@ import { describe, test, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: {
-		permission: { findMany: vi.fn() },
+		permission: { findMany: vi.fn(), findUnique: vi.fn(async () => null) },
 		notification: { createManyAndReturn: vi.fn() },
 		// Read only by the MENTION visibility gate (the real visibility layer runs).
 		post: { findUnique: vi.fn() },
@@ -148,6 +148,18 @@ describe("comment.mentioned — only recipients who can see the post", () => {
 		vi.mocked(prisma.follow.findFirst).mockResolvedValue({ id: "f1" } as never);
 		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "USER", id: "sam" }, object);
 		expect(writtenRows().map((r) => r.recipientUserId)).toEqual(["sam"]);
+	});
+
+	test("a page @-mention reaches managers when only the page follows the private author", async () => {
+		post("PRIVATE");
+		pageManagers([{ userId: "admin", role: "ADMIN", resourceId: "pageY" }]);
+		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "ADMIN" } as never);
+		vi.mocked(prisma.follow.findFirst).mockResolvedValue({ id: "f1" } as never);
+		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "PAGE", id: "pageY" }, object);
+		expect(writtenRows().map((r) => r.recipientUserId)).toEqual(["admin"]);
+		expect(prisma.follow.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+			where: expect.objectContaining({ followerId: null, followerPageId: "pageY" }),
+		}));
 	});
 
 	test("tagging a page fans out to its ADMIN + EDITOR", async () => {

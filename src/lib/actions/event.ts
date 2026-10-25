@@ -20,7 +20,7 @@ export const createEventAction = authedAction(
 export const updateEventAction = authedAction(
 	async (ctx, input: { id: string; data: EventUpdateData }) => {
 		if (!input?.data || typeof input.data !== "object") throw new DomainError("Invalid event update");
-		await updateEvent(await viewerContextFor(ctx.userId), requireId(input.id, "event"), input.data);
+		await updateEvent(await viewerContextFor(ctx), requireId(input.id, "event"), input.data);
 	},
 );
 
@@ -30,7 +30,7 @@ export const updateEventAction = authedAction(
  */
 export const deleteEventAction = authedAction(
 	async (ctx, input: { id: string }) => {
-		await removeEvent(await viewerContextFor(ctx.userId), requireId(input?.id, "event"));
+		await removeEvent(await viewerContextFor(ctx), requireId(input?.id, "event"));
 	},
 	{ refresh: false },
 );

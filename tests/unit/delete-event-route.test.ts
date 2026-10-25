@@ -25,7 +25,7 @@ import { requireViewableEvent } from "@/lib/utils/server/visibility";
 import { canModerateContent } from "@/lib/utils/server/permission";
 import { removeStoragePaths } from "@/lib/utils/server/storage";
 
-const viewer = { userId: "u1", memberPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, memberPageIds: [] };
 
 beforeEach(() => vi.clearAllMocks());
 

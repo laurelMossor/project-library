@@ -7,25 +7,27 @@ import { MessageIcon } from "@/lib/components/icons/icons";
 import { MESSAGE_CONVERSATION } from "@/lib/const/routes";
 import { FollowButton } from "./FollowButton";
 import type { ProfileVisibility } from "@prisma/client";
+import type { FollowState } from "@/lib/actions/follow";
 
 type ProfileButtonsProps = {
 	entityId: string;
 	entityType: "user" | "page";
 	/** The viewed entity's profile visibility. PRIVATE means Follow opens a pending request. */
 	profileVisibility?: ProfileVisibility;
+	followState?: FollowState;
 };
 
 /**
  * Follow/Request + Message action buttons for public User and Page profiles.
  * Omitted entirely when the viewer's active profile is the entity being viewed.
  */
-export function ProfileButtons({ entityId, entityType, profileVisibility }: ProfileButtonsProps) {
+export function ProfileButtons({ entityId, entityType, profileVisibility, followState }: ProfileButtonsProps) {
 	const { currentUser } = useActiveProfile();
 	if (useIsOwnProfile(entityId, entityType)) return null;
 
 	return (
 		<div className="flex flex-col gap-2 w-full">
-			<FollowButton entityId={entityId} entityType={entityType} profileVisibility={profileVisibility} />
+			<FollowButton entityId={entityId} entityType={entityType} profileVisibility={profileVisibility} followState={followState} />
 			{currentUser ? (
 				<TransparentCTAButton
 					label="Message"

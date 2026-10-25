@@ -4,7 +4,7 @@
 import { prisma } from "./prisma";
 import { commentWithAuthorFields, type CommentFromQuery } from "./fields";
 import { canModerateContent, canPostAsPage } from "./permission";
-import { requireViewableEvent, requireViewablePost, type ViewerContext } from "./visibility";
+import { requireViewableEvent, requireViewablePost, viewerFor, type ViewerContext } from "./visibility";
 import { validateCommentContent } from "@/lib/validations";
 import { emitActivity, type EntityRef, type ObjectRef } from "./activity";
 import { speakerRef } from "./content-placement";
@@ -260,9 +260,6 @@ export async function addComment(
 	parent: CommentTarget,
 	input: { content: string; asPageId?: string | null },
 ): Promise<void> {
-	if (!(await requireViewableParent(parent, viewer))) {
-		throw new CommentInputError(parent.kind === "post" ? "Post not found" : "Event not found", "not_found");
-	}
 	const validation = validateCommentContent(input.content);
 	if (!validation.valid) throw new CommentInputError(validation.error ?? "Invalid comment");
 	const asPageId = input.asPageId || null;
@@ -270,6 +267,11 @@ export async function addComment(
 	// Commenting "as" a page requires ADMIN/EDITOR, verified from the session, never the client.
 	if (asPageId && !(await canPostAsPage(viewer.userId, asPageId))) {
 		throw new CommentInputError("You don't have permission to comment as this page", "forbidden");
+	}
+	// Seen as the profile that is speaking, not whichever profile the session happens to be on.
+	const speaker = await viewerFor(viewer.userId, asPageId);
+	if (!(await requireViewableParent(parent, speaker))) {
+		throw new CommentInputError(parent.kind === "post" ? "Post not found" : "Event not found", "not_found");
 	}
 	const target = parent.kind === "post" ? { postId: parent.id } : { eventId: parent.id };
 	await createComment(viewer.userId, { ...target, asPageId, content: input.content });

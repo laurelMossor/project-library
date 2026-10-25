@@ -44,9 +44,9 @@ import { listProfileConnections } from "@/lib/utils/server/profile-lists";
 import { pickSuggestions, suggestProfiles } from "@/lib/utils/server/search";
 
 const p = prisma as any;
-const ANON: ViewerContext = { userId: null, memberPageIds: [] };
-const MEMBER: ViewerContext = { userId: "alice", memberPageIds: ["guild"] };
-const STRANGER: ViewerContext = { userId: "sam", memberPageIds: [] };
+const ANON: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+const MEMBER: ViewerContext = { userId: "alice", actingPageId: null, memberPageIds: ["guild"] };
+const STRANGER: ViewerContext = { userId: "sam", actingPageId: null, memberPageIds: [] };
 
 beforeEach(() => {
 	vi.clearAllMocks();

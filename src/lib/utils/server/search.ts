@@ -5,9 +5,9 @@ import type { SearchResultItem } from "@/lib/types/search";
 import { followStateOf } from "./follow";
 import { listPendingFollowTargets } from "./requests";
 import type { EntityRef } from "./activity";
-import { profileListWhere, profileSuggestionWhere, type ViewerContext } from "./visibility";
+import { profileListWhere, profileRef, profileSuggestionWhere, type ViewerContext } from "./visibility";
 
-const ANON_VIEWER: ViewerContext = { userId: null, memberPageIds: [] };
+const ANON_VIEWER: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
 
 // PRIVATE profiles are discoverable in search but render as identity-only stubs — their
 // headline/interests must not ride along. (See the LOCKED profile stub.)
@@ -126,7 +126,42 @@ export async function searchProfiles(
 		results.push(...pages.map(toPageResult));
 	}
 
-	return results.slice(0, limit);
+	return withFollowState(profileRef(viewer), results.slice(0, limit));
+}
+
+/** Each card's Follow label is the searching profile's, so the button doesn't ask again. */
+async function withFollowState(
+	follower: EntityRef | null,
+	items: SearchResultItem[],
+): Promise<SearchResultItem[]> {
+	if (!follower || items.length === 0) return items;
+	const userIds = items.filter((i) => i.type === "user").map((i) => i.id);
+	const pageIds = items.filter((i) => i.type === "page").map((i) => i.id);
+	const followerWhere = follower.type === "USER"
+		? { followerId: follower.id, followerPageId: null }
+		: { followerId: null, followerPageId: follower.id };
+	const [edges, pending] = await Promise.all([
+		prisma.follow.findMany({
+			where: {
+				...followerWhere,
+				OR: [
+					...(userIds.length ? [{ followingUserId: { in: userIds } }] : []),
+					...(pageIds.length ? [{ followingPageId: { in: pageIds } }] : []),
+				],
+			},
+			select: { followingUserId: true, followingPageId: true },
+		}),
+		listPendingFollowTargets(follower),
+	]);
+	const followedUsers = new Set(edges.flatMap((e) => (e.followingUserId ? [e.followingUserId] : [])));
+	const followedPages = new Set(edges.flatMap((e) => (e.followingPageId ? [e.followingPageId] : [])));
+	const requestedUsers = new Set(pending.userIds);
+	const requestedPages = new Set(pending.pageIds);
+	return items.map((item) => {
+		const followed = item.type === "user" ? followedUsers.has(item.id) : followedPages.has(item.id);
+		const requested = item.type === "user" ? requestedUsers.has(item.id) : requestedPages.has(item.id);
+		return { ...item, followState: followStateOf(followed, requested) };
+	});
 }
 
 /**
@@ -229,7 +264,7 @@ export async function suggestProfiles(
 				AND: [
 					profileSuggestionWhere("USER"),
 					{ setupCompletedAt: { not: null } },
-					viewer.userId ? { id: { not: viewer.userId } } : {},
+					profileRef(viewer)?.type === "USER" ? { id: { not: viewer.userId! } } : {},
 				],
 			},
 			select: { id: true },
