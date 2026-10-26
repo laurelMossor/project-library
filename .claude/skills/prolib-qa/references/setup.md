@@ -80,7 +80,7 @@ where posts/events surface).
 |---|---|---|---|---|---|
 | Portland Makers Guild | `portland-makers-guild` | PUBLIC / LISTED | alice (editor: sam) | ✅ as alice/sam | avatar image, 1 published post, 1 published event — **the go-to page for page-edit / page-authorship / page-avatar tests** |
 | Unlisted Zine | `unlisted-zine` | PUBLIC / UNLISTED | alice | ✅ as alice | use for "unlisted content" checks (on the profile, never in Explore/feeds) |
-| Secret Workshop | `secret-workshop` | PRIVATE / PRIVATE | sam | ✅ as sam | use for PRIVATE checks: non-follower viewers (anon *and* logged-in) get the **identity-only locked stub** with a request-to-follow affordance — not a 404; the page's JSON collection routes (`/api/pages/[id]/posts`, `/events`) do 404 |
+| Secret Workshop | `secret-workshop` | PRIVATE / PRIVATE | sam | ✅ as sam | use for PRIVATE checks: non-follower viewers (anon *and* logged-in) get the **identity-only locked stub** with a request-to-follow affordance — not a 404 (a page's collection has no JSON route; it is served only by the profile page) |
 | Spats Improv | `spatsimprov` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |
 | Baywatch Events | `baywatch` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |
 | The Project Library | `theprojectlibrary` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |

@@ -82,7 +82,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    **A draft is visible to a profile that may edit it** (`isContentOwner`): as yourself, your own
    drafts plus page-voiced drafts of pages you edit; acting as a page, only that page's drafts. The
    normal content gate still applies — the profile that speaks a draft can always see it. The
-   event attendee list follows the same rule.
+   event attendee list follows the same rule, and so does a page's collection: it lists exactly the
+   drafts this profile could open (`draftsOnPageWhere`, through the same `canEditPageVoice`), so an
+   editor sees the page's drafts and a member sees their own to-page draft. An event's updates
+   copy its placement the way a post's replies do (`copyPlacementToDescendants`).
 
 2. **Content-authoritative enforcement.** Content gates (`canViewPost`/`canViewEvent`) read the
    *content's own* `visibility`. The profile's privacy governs the profile view + the default new
@@ -125,9 +128,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    (PATCH/DELETE): gate viewability first (→ 404), then authorize the edit (→ 403 only for
    viewable-but-not-editable). Use `requireViewableEvent` / `requireViewablePost`.
 
-7a. **A LOCKED profile hides its collection everywhere.** A PRIVATE-profile page's JSON collection
-   routes (`/api/pages/[id]/posts`, `/events`) gate on `requireViewableProfile` and 404 for
-   non-edge viewers, matching the SSR stub — the JSON API must not serve what the page view hides.
+7a. **A LOCKED profile hides its collection everywhere.** A page's collection is served only by its
+   profile page, which renders the LOCKED stub for non-edge viewers. There is no JSON collection
+   route; if one is ever added, it must gate on `requireViewableProfile` (404 for non-edge viewers)
+   and use the same getters — an API must not serve what the page view hides.
 
 8. **Embeds carry only attribution fields.** Nested selects on another entity ship
    `publicUserEmbedFields` / `publicPageEmbedFields` (id/handle/name/avatar) — never bio, location,
@@ -188,7 +192,8 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | one entity's OWN collection | `collectionVisibilityWhere(kind, id, viewer)` (LISTED+UNLISTED, +PRIVATE if edge) |
 | an author's profile, including posts they wrote to a page | `authorProfilePlacementWhere(viewer)` OR'd with the personal-post clause. Never use `collectionVisibilityWhere("USER")` alone for that — it returns `{}` to the author's followers and would leak a private page's posts |
 | a new child's visibility | `resolveParentVisibility(userId, pageId?, eventId?, parentPostId?)` |
-| a page's own collection JSON | gate on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
+| a page's own collection | `getPostsByPage` / `getEventsByPage` with the viewer (drafts via `draftsOnPageWhere`); gate any API on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
+| "may this profile edit what a page speaks?" | `canEditPageVoice(viewer, pageId)` — the one owner behind `isContentOwner` and `draftsOnPageWhere` |
 | a profile's contentVisibility changed | `syncDescendantVisibility(type, id, contentVis, tx)` |
 | "who may see this owned content" | `canViewByOwnerEdge(ownerUserId, pageId, viewer)` (used inside the post/event gates) |
 | gating an already-fetched detail row | `isPostViewable` / `isEventViewable` (draft gate + content gate) |

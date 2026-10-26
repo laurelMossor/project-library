@@ -385,11 +385,11 @@ describe("syncDescendantVisibility", () => {
   test("EVENT → cascades to event posts and replies to them", async () => {
     await syncDescendantVisibility("EVENT", "event-1", ContentVisibility.UNLISTED);
     expect(prisma.post.updateMany).toHaveBeenCalledWith({
-      where: { eventId: "event-1" },
+      where: { eventId: { in: ["event-1"] } },
       data: { contentVisibility: ContentVisibility.UNLISTED },
     });
     expect(prisma.post.updateMany).toHaveBeenCalledWith({
-      where: { parentPost: { eventId: "event-1" } },
+      where: { parentPost: { eventId: { in: ["event-1"] } } },
       data: { contentVisibility: ContentVisibility.UNLISTED },
     });
     expect(prisma.event.updateMany).not.toHaveBeenCalled();

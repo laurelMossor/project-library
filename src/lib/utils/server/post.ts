@@ -7,10 +7,10 @@ import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fi
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
-import { authorProfilePlacementWhere, collectionVisibilityWhere, draftsOnPageWhere, resolveParentVisibility, canViewEvent, canViewPost, isContentOwner, PROFILE_COLLECTION_VISIBILITY, requireViewablePost, syncDescendantVisibility } from "./visibility";
+import { authorProfilePlacementWhere, canEditPageVoice, collectionVisibilityWhere, draftsOnPageWhere, resolveParentVisibility, canViewEvent, canViewPost, isContentOwner, PROFILE_COLLECTION_VISIBILITY, requireViewablePost, syncDescendantVisibility } from "./visibility";
 import { canEditContent, canModerateContent } from "./permission";
 import { assertPinChange, canPinContent, withCanPin } from "./pin";
-import { PlacementError, PlacementForbiddenError, resolveContentPlacement } from "./content-placement";
+import { copyPlacementToDescendants, PlacementError, PlacementForbiddenError, resolveContentPlacement } from "./content-placement";
 import { AttachmentTarget, ContentVisibility, NotificationObject, type Prisma } from "@prisma/client";
 import { assertStatusTransition } from "./content-status";
 import { notifyPageActivity } from "./content-activity";
@@ -115,20 +115,21 @@ export async function getPostsByUser(
 }
 
 /**
- * Fetch a page's top-level published posts for public views.
- * Pass `includeDrafts: true` to also return page-spoken drafts and the viewer's own.
+ * Fetch a page's top-level posts for the viewer: published ones, plus the drafts this profile could
+ * open (draftsOnPageWhere). There is no includeDrafts switch, so no caller can widen it.
  * Pass `viewer` to apply visibility filtering (omit only when caller already knows viewer is a member).
  */
 export async function getPostsByPage(
 	pageId: string,
-	{ includeDrafts = false, viewer }: { includeDrafts?: boolean; viewer?: ViewerContext } = {}
+	{ viewer }: { viewer?: ViewerContext } = {}
 ): Promise<PostCollectionItem[]> {
+	const mayEditPageVoice = viewer ? await canEditPageVoice(viewer, pageId) : false;
 	const posts = await prisma.post.findMany({
 		where: {
 			pageId,
 			parentPostId: null,
 			eventId: null,
-			...draftsOnPageWhere(includeDrafts, viewer),
+			...draftsOnPageWhere(pageId, viewer, mayEditPageVoice),
 			...(await collectionVisibilityWhere("PAGE", pageId, viewer)),
 		},
 		select: postCollectionFields,
@@ -352,13 +353,7 @@ export async function updatePost(viewer: ViewerContext & { userId: string }, id:
 	await prisma.$transaction(async (tx) => {
 		await tx.post.update({ where: { id }, data: updateData });
 		if (placement) {
-			// Replies copy the parent's placement even when the page stays put, so a
-			// draft that switches from "as the page" to "to the page" does not leave
-			// replies speaking as the page. Visibility changes only with the audience.
-			await tx.post.updateMany({
-				where: { parentPostId: id },
-				data: { pageId: placement.pageId, asPageId: placement.asPageId, showOnAuthorProfile: placement.showOnAuthorProfile },
-			});
+			await copyPlacementToDescendants(tx, { type: "POST", id }, placement);
 			if (reparentedVisibility !== undefined) {
 				await syncDescendantVisibility("POST", id, reparentedVisibility, tx);
 			}

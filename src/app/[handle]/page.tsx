@@ -157,8 +157,8 @@ export default async function HandleProfilePage({ params }: Props) {
 		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} followState={followState} />;
 
 		const [events, posts, followCounts, memberCount] = await Promise.all([
-			getEventsByPage(page.id, { includeDrafts: isOwner, viewer }),
-			getPostsByPage(page.id, { includeDrafts: isOwner, viewer }),
+			getEventsByPage(page.id, { viewer }),
+			getPostsByPage(page.id, { viewer }),
 			getFollowCounts({ type: "PAGE", id: page.id }),
 			countPageMembers(page.id),
 		]);

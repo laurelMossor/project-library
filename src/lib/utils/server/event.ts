@@ -8,7 +8,7 @@ import { prisma } from "./prisma";
 import { EventItem, type EventCreateData, type EventUpdateData } from "../../types/event";
 import { DomainError } from "./domain-error";
 import { canEditContent, canModerateContent } from "./permission";
-import { resolveContentPlacement } from "./content-placement";
+import { copyPlacementToDescendants, resolveContentPlacement } from "./content-placement";
 import { removeStoragePaths } from "./storage";
 import { isValidCoordinate, validateEventData, validateEventPublishable, validateEventUpdateData } from "@/lib/validations";
 import { logAction } from "./log";
@@ -17,7 +17,7 @@ import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } fro
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { authorProfilePlacementWhere, collectionVisibilityWhere, draftsOnPageWhere, requireViewableEvent, resolveParentVisibility, syncDescendantVisibility } from "./visibility";
+import { authorProfilePlacementWhere, canEditPageVoice, collectionVisibilityWhere, draftsOnPageWhere, requireViewableEvent, resolveParentVisibility, syncDescendantVisibility } from "./visibility";
 import { assertPinChange, canPinContent, withCanPin } from "./pin";
 
 /** Transform Prisma query result to EventItem */
@@ -67,15 +67,19 @@ export async function getEventsByUser(
 	})), viewer?.userId ?? null, { userId });
 }
 
-// Fetch all events for a page
+/**
+ * Fetch a page's events for the viewer: published ones, plus the drafts this profile could open
+ * (draftsOnPageWhere). There is no includeDrafts switch, so no caller can widen it.
+ */
 export async function getEventsByPage(
 	pageId: string,
-	{ includeDrafts = false, viewer }: { includeDrafts?: boolean; viewer?: ViewerContext } = {}
+	{ viewer }: { viewer?: ViewerContext } = {}
 ): Promise<EventItem[]> {
+	const mayEditPageVoice = viewer ? await canEditPageVoice(viewer, pageId) : false;
 	const events = await prisma.event.findMany({
 		where: {
 			pageId,
-			...draftsOnPageWhere(includeDrafts, viewer),
+			...draftsOnPageWhere(pageId, viewer, mayEditPageVoice),
 			...(await collectionVisibilityWhere("PAGE", pageId, viewer)),
 		},
 		select: eventCollectionFields,
@@ -268,8 +272,12 @@ export async function updateEvent(viewer: ViewerContext & { userId: string }, id
 
 	await prisma.$transaction(async (tx) => {
 		await tx.event.update({ where: { id }, data: updateData });
-		if (reparentedVisibility !== undefined) {
-			await syncDescendantVisibility("EVENT", id, reparentedVisibility, tx);
+		if (placement) {
+			// The event's updates and their replies follow it, the way a post's replies do.
+			await copyPlacementToDescendants(tx, { type: "EVENT", id }, placement);
+			if (reparentedVisibility !== undefined) {
+				await syncDescendantVisibility("EVENT", id, reparentedVisibility, tx);
+			}
 		}
 	});
 

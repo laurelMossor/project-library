@@ -23,8 +23,9 @@ import { cache } from "react";
 import { ContentVisibility, ProfileVisibility } from "@prisma/client";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
-import { canEditContent, canManagePage, getActingRole, getManagedPageIds, getMemberPageIds } from "./permission";
+import { canManagePage, canPostAsPage, getActingRole, getManagedPageIds, getMemberPageIds } from "./permission";
 import { followerColumns } from "./follow-edge";
+import { descendantPostsWhere } from "./content-tree";
 
 type ProfileKind = "USER" | "PAGE";
 
@@ -294,33 +295,44 @@ export async function requireViewableProfile(
 }
 
 /**
+ * May the profile this viewer is on edit what `pageId` speaks? Acting as that page: yes
+ * (`viewerFor` already checked the role, and it is the only place that sets `actingPageId`).
+ * Acting as a different page: no, with no role lookup. On the personal profile: an admin or
+ * editor of the page (`canPostAsPage`). The one owner of the page-voice half of the draft rule:
+ * opening a draft (isContentOwner) and listing drafts (draftsOnPageWhere) both go through it.
+ */
+export async function canEditPageVoice(viewer: ViewerContext, pageId: string): Promise<boolean> {
+  if (!viewer.userId) return false;
+  if (viewer.actingPageId) return viewer.actingPageId === pageId;
+  return canPostAsPage(viewer.userId, pageId);
+}
+
+/**
  * May the profile this viewer is on edit this content — and so see it while it is a DRAFT?
- * Acting as a page: only what that page speaks (`viewerFor` already checked the role, and it is
- * the only place that sets `actingPageId`). On the personal profile: `canEditContent` — a current
- * editor when it is spoken as a page, otherwise the author. A page editor does not see a member's
- * draft posted to the page. `asPageId` must be loaded — without it, only the author matches.
+ * Spoken as a page: canEditPageVoice. In the author's own voice: the author, on their personal
+ * profile. So a page editor does not see a member's draft posted to the page, and a member does not
+ * see a page-voiced draft. `asPageId` must be loaded — without it, only the author matches.
  */
 export async function isContentOwner(
   viewer: ViewerContext,
   content: { userId: string; asPageId?: string | null },
 ): Promise<boolean> {
   if (!viewer.userId) return false;
-  if (viewer.actingPageId) return content.asPageId === viewer.actingPageId;
-  return canEditContent(viewer.userId, content);
+  if (content.asPageId) return canEditPageVoice(viewer, content.asPageId);
+  return !viewer.actingPageId && viewer.userId === content.userId;
 }
 
 /**
- * Page-collection draft filter. Published rows always stay. When drafts are
- * included, a draft is kept only if the page is speaking (`asPageId` set) or
- * the viewer wrote it in their own voice from their personal profile. Another
- * member's unpublished post stays out of the payload.
+ * Page-collection draft filter: the drafts on `pageId` this profile could open (isContentOwner), and
+ * no others. Published rows always stay. A draft spoken as the page only when `mayEditPageVoice`
+ * (the caller's canEditPageVoice for this page). A draft in the viewer's own voice only on their
+ * personal profile. Another member's unpublished post stays out of the payload.
  */
-export function draftsOnPageWhere(includeDrafts: boolean, viewer?: ViewerContext): object {
-  if (!includeDrafts) return { status: "PUBLISHED" };
+export function draftsOnPageWhere(pageId: string, viewer: ViewerContext | undefined, mayEditPageVoice: boolean): object {
   return {
     OR: [
       { status: "PUBLISHED" },
-      { asPageId: { not: null } },
+      ...(mayEditPageVoice ? [{ asPageId: pageId }] : []),
       ...(viewer?.userId && !viewer.actingPageId ? [{ userId: viewer.userId, asPageId: null }] : []),
     ],
   };
@@ -620,6 +632,11 @@ export async function syncDescendantVisibility(
 ): Promise<void> {
   const client = (tx ?? prisma) as typeof prisma;
   const data = { contentVisibility: newVisibility };
+  // The posts under events or a post come from descendantPostsWhere, the one definition the
+  // placement cascade (copyPlacementToDescendants) shares.
+  const syncPosts = async (parent: Parameters<typeof descendantPostsWhere>[0]) => {
+    for (const where of descendantPostsWhere(parent)) await client.post.updateMany({ where, data });
+  };
 
   switch (parentType) {
     case "PAGE": {
@@ -630,12 +647,7 @@ export async function syncDescendantVisibility(
         select: { id: true },
       });
       await client.event.updateMany({ where: { pageId: parentId }, data });
-      if (events.length > 0) {
-        const eventIds = events.map((e) => e.id);
-        // Posts attached to the page's events, plus replies to those posts (pageId null).
-        await client.post.updateMany({ where: { eventId: { in: eventIds } }, data });
-        await client.post.updateMany({ where: { parentPost: { eventId: { in: eventIds } } }, data });
-      }
+      await syncPosts({ type: "EVENT", ids: events.map((e) => e.id) });
       break;
     }
     case "USER": {
@@ -656,21 +668,14 @@ export async function syncDescendantVisibility(
         select: { id: true },
       });
       await client.event.updateMany({ where: { userId: parentId, pageId: null }, data });
-      if (events.length > 0) {
-        const eventIds = events.map((e) => e.id);
-        await client.post.updateMany({ where: { eventId: { in: eventIds } }, data });
-        await client.post.updateMany({ where: { parentPost: { eventId: { in: eventIds } } }, data });
-      }
+      await syncPosts({ type: "EVENT", ids: events.map((e) => e.id) });
       break;
     }
     case "EVENT":
-      // Posts on the event, plus replies to those posts.
-      await client.post.updateMany({ where: { eventId: parentId }, data });
-      await client.post.updateMany({ where: { parentPost: { eventId: parentId } }, data });
+      await syncPosts({ type: "EVENT", ids: [parentId] });
       break;
     case "POST":
-      // Replies to a single post (updates cannot nest, so one level is complete).
-      await client.post.updateMany({ where: { parentPostId: parentId }, data });
+      await syncPosts({ type: "POST", id: parentId });
       break;
   }
 }
