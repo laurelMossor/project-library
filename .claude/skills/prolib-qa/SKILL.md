@@ -92,13 +92,20 @@ body (where the repro steps live), fetch its block children — see
 
 Most tickets arrive with **no** criteria, so this step is the rule, not the exception.
 
-- **If the ticket already has criteria** (a checklist or an "Acceptance Criteria"
+- **If the ticket already has granular criteria** (a checklist or an "Acceptance Criteria"
   section), don't just adopt them — they're often **test/route-oriented**, written from the
   diff ("`GET /api/x` → 404", "unit covers the fan-out"). **Reframe each into an observable
   app scenario a user drives,** and **add the edge cases the author didn't list** — the
   empty/duplicate/over-limit input, the non-owner, the second identity, the anon viewer, the
   after-reload state. That reframe is where the real findings come from: a route-level "pass"
   hides the mislabeled button and the badge that won't refresh.
+- **If the ticket has "Product criteria"** (from `/prolib-pm`'s Mapping track), those are
+  Laurel's high-level requirements: what the ticket has to achieve. Leave them as written
+  and draft granular scenarios from them under "Acceptance Criteria". Every product
+  criterion needs at least one scenario, plus the edge cases. If one is ambiguous or
+  contradicts the rest of the ticket, flag it instead of reinterpreting it. They are plain
+  bullets, so there's nothing to check off; a failed scenario means its product
+  criterion isn't met, an untested one means it isn't confirmed, and the report says which.
 - **Otherwise, draft them from the ticket body.** The bodies are usually rich — a
   prose repro, the offending route, often a developer hypothesis about the cause.
   Extract, don't invent:

@@ -11,6 +11,11 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sat 11/28/2026 13:17 PST
+QA'd v0.5.3 live and it failed. The ticket has the results and is back in progress. The worst bug is that a stale tab can post publicly as a page while showing your name. Not found also sticks after switching back to a draft, and Follow labels lag behind the nav. A local rehearsal of the invite backfill turned all seven past invitees into profiles.
+
+Traced the old switch action's failure to how NextAuth reads its cookie. Wrote and reviewed a fix plan that makes the server the one owner of the profile you're on. No code has changed.
+
 #### Entry: Sun 10/25/2026 14:20 PDT
 Reviewed the visibility rework and carried it through to one profile at a time. The profile you're on is now also who speaks, so picking a post's author or a comment voice switches the nav with it. Voices that can't see a post are greyed out with a reason. Switching profile now goes only through the session update, which fixed a stale render that had CI failing and could delete a draft. Updated the v0.5.3 ticket's acceptance criteria to cover the new rule.
 
