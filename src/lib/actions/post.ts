@@ -1,6 +1,6 @@
 "use server";
 
-import { authedAction, requireId } from "@/lib/utils/server/action";
+import { authedAction, speakingAction, requireId } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { createPost, removePost, updatePost } from "@/lib/utils/server/post";
 import type { PostUpdateData } from "@/lib/types/post";
@@ -12,13 +12,13 @@ import { draftPlacement, type DraftTarget } from "@/lib/utils/draft-placement";
  * Start an empty draft — the /posts/new entry point. Returns its id. It speaks as the profile the
  * session is on; `to` places it (see draftPlacement), and createPost checks the placement.
  */
-export const createDraftPostAction = authedAction(
-	async (ctx, input: DraftTarget): Promise<string> => {
+export const createDraftPostAction = speakingAction(
+	async (viewer, input: DraftTarget & { as: string | null }): Promise<string> => {
 		const to = typeof input?.to === "string" ? input.to : null;
-		const placement = draftPlacement(to, (await viewerContextFor(ctx)).actingPageId);
+		const placement = draftPlacement(to, viewer.actingPageId);
 		if (!placement) throw new DomainError("Switch to yourself to post there.", "forbidden");
-		const post = await createPost(ctx.userId, { content: "", ...placement, isDraft: true });
-		logAction("post.created", ctx.userId, { postId: post.id, pageId: post.pageId ?? undefined, isReply: false });
+		const post = await createPost(viewer.userId, { content: "", ...placement, isDraft: true });
+		logAction("post.created", viewer.userId, { postId: post.id, pageId: post.pageId ?? undefined, isReply: false });
 		return post.id;
 	},
 	// The caller navigates to the new draft, so there is nothing on screen to refresh.

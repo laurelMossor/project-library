@@ -1,9 +1,9 @@
 "use server";
 
-import { authedAction, requireId } from "@/lib/utils/server/action";
+import { authedAction, speakingAction, requireId } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { followTarget, removeFollower, unfollowEdge, unfollowTarget } from "@/lib/utils/server/follow";
-import { profileRef, viewerContextFor } from "@/lib/utils/server/visibility";
+import { profileRef } from "@/lib/utils/server/visibility";
 import type { EntityRef } from "@/lib/utils/server/activity";
 
 export type FollowState = "none" | "following" | "requested";
@@ -22,11 +22,11 @@ function toEntityRef(target: FollowTargetInput | undefined): EntityRef {
  * Follow (`follow: true`) or unfollow / cancel a request (`follow: false`) a user or page, as the
  * profile the viewer is on. The wrapper refreshes the page, so server-rendered follower counts update.
  */
-export const setFollow = authedAction(
-	async (ctx, input: { target: FollowTargetInput; follow: boolean }): Promise<FollowState> => {
+export const setFollow = speakingAction(
+	async (viewer, input: { target: FollowTargetInput; follow: boolean; as: string | null }): Promise<FollowState> => {
 		const { target, follow } = input ?? {};
 		const ref = toEntityRef(target);
-		const follower = profileRef(await viewerContextFor(ctx));
+		const follower = profileRef(viewer);
 		if (!follower) throw new DomainError("Please log in to continue.", "unauthorized");
 
 		if (!follow) {

@@ -279,6 +279,42 @@ export type EmailInviteResult =
   | { ok: false; reason: "not_found" | "invalid_role" | "no_emails" | "invalid_emails" }
   | { ok: false; reason: "over_cap"; remaining: number };
 
+/**
+ * Addresses that already belong to a profile on this page, so a new email must not
+ * replace that profile row. (a) a pending profile invite and no live email row claimed
+ * by them, or (b) they joined from this page's link.
+ */
+async function emailsListedAsProfile(
+	pageId: string,
+	userIdByEmail: Map<string, string>,
+	emails: string[],
+): Promise<Set<string>> {
+	const withAccount = emails.filter((email) => userIdByEmail.has(email));
+	if (withAccount.length === 0) return new Set();
+	const userIds = [...new Set(withAccount.map((email) => userIdByEmail.get(email)!))];
+	const [pending, rows] = await Promise.all([
+		prisma.accessRequest.findMany({
+			where: { requesterPageId: pageId, kind: AccessRequestKind.INVITE, targetUserId: { in: userIds } },
+			select: { targetUserId: true },
+		}),
+		prisma.pageEmailInvite.findMany({
+			where: { pageId, email: { in: withAccount } },
+			select: { email: true, claimedUserId: true, joinedFromInvite: true, cancelledAt: true },
+		}),
+	]);
+	const pendingIds = new Set(pending.map((row) => row.targetUserId).filter((id): id is string => !!id));
+	const listed = new Set<string>();
+	for (const email of withAccount) {
+		const userId = userIdByEmail.get(email)!;
+		const mine = rows.filter((row) => row.email === email);
+		const liveEmailRow = mine.some((row) => row.cancelledAt == null && !row.joinedFromInvite && row.claimedUserId === userId);
+		const pendingProfile = pendingIds.has(userId) && !liveEmailRow;
+		const joined = mine.some((row) => row.joinedFromInvite && row.claimedUserId === userId);
+		if (pendingProfile || joined) listed.add(email);
+	}
+	return listed;
+}
+
 export async function invitePageMembersByEmail(args: {
   pageId: string;
   inviterId: string;
@@ -323,6 +359,8 @@ export async function invitePageMembersByEmail(args: {
     return { ok: true, sent: 0, signupInvites: [], alreadyMembers, page: pageInfo };
   }
 
+  const listedAsProfile = await emailsListedAsProfile(page.id, userIdByEmail, toInvite);
+
   // Cap check + rows in one transaction (DB writes only — no notifications in here, so a
   // rollback can't leave a stray bell). Two concurrent batches can overshoot slightly under
   // READ COMMITTED; acceptable for an anti-spam cap.
@@ -333,10 +371,13 @@ export async function invitePageMembersByEmail(args: {
     if (used + toInvite.length > EMAIL_INVITE_DAILY_CAP) {
       return { remaining: Math.max(0, EMAIL_INVITE_DAILY_CAP - used) };
     }
-    // A newer send to the same address supersedes the older row (one email row per page+address).
-    await cancelLiveEmailInvites(page.id, { email: { in: toInvite } }, tx);
-    return tx.pageEmailInvite.createManyAndReturn({
-      data: toInvite.map((email) => ({
+    const byEmail = toInvite.filter((email) => !listedAsProfile.has(email));
+    const asProfile = toInvite.filter((email) => listedAsProfile.has(email));
+    // A newer send supersedes the older row, except an address that stays a profile:
+    // cancelling that row is what used to hide the person behind an email.
+    if (byEmail.length > 0) await cancelLiveEmailInvites(page.id, { email: { in: byEmail } }, tx);
+    const live = byEmail.length === 0 ? [] : await tx.pageEmailInvite.createManyAndReturn({
+      data: byEmail.map((email) => ({
         pageId: page.id,
         invitedById: args.inviterId,
         email,
@@ -345,11 +386,33 @@ export async function invitePageMembersByEmail(args: {
       })),
       select: { id: true, pageId: true, email: true, role: true, note: true },
     });
+    // Still in the send log and the daily cap, never on the pending list.
+    if (asProfile.length > 0) {
+      await tx.pageEmailInvite.createMany({
+        data: asProfile.map((email) => ({
+          pageId: page.id,
+          invitedById: args.inviterId,
+          email,
+          role: args.role,
+          note,
+          cancelledAt: new Date(),
+        })),
+      });
+    }
+    return live;
   });
   if (!Array.isArray(rows)) return { ok: false, reason: "over_cap", remaining: rows.remaining };
 
   const signupInvites: { email: string; rawToken: string }[] = [];
   let sent = 0;
+  for (const email of toInvite) {
+    if (!listedAsProfile.has(email)) continue;
+    const userId = userIdByEmail.get(email);
+    if (!userId) continue;
+    const outcome = await invitePageMember(page.id, userId, args.role, note);
+    if (!outcome.ok && outcome.reason === "already_member") alreadyMembers.push(email);
+    else if (outcome.ok) sent += 1;
+  }
   for (const row of rows) {
     const userId = userIdByEmail.get(row.email);
     if (userId) {

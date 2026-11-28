@@ -73,7 +73,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 	// updates this prop (SessionRecheck refreshes when the session read confirms it).
 	const isLoggedIn = hasSession(sessionProp);
 
-	const { activeEntity, activePageId, activeRole, currentUser, pages, switchProfile, fetchPages, loading } = useActiveProfile();
+	const { activeEntity, activePageId, activeRole, currentUser, pages, switchProfile, fetchPages, loading, error } = useActiveProfile();
 	const { unreadData } = useUnreadCount();
 	const { data: notifData } = useNotificationCount();
 
@@ -113,7 +113,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 		<DropdownMenu
 			isOpen={isOpen}
 			onClose={handleToggle}
-			triggerClassName="cursor-pointer rounded transition-opacity hover:opacity-80"
+			triggerClassName={`cursor-pointer rounded transition-opacity hover:opacity-80 ${loading ? "opacity-50" : ""}`}
 			triggerAriaLabel="Profile menu"
 			containerClassName="w-[260px]"
 			trigger={
@@ -131,6 +131,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 			<div className="px-3 pb-2 mb-1 border-b border-soft-grey">
 				<p className="text-xs text-dusty-grey px-1 pb-1">Acting as</p>
 				<ProfileTag entity={activeEntity} size="md" asLink={false} variant="compact" badge={activeBadge} className="w-full" />
+				{error && <p className="px-1 pt-1 text-xs text-novel-red">{error}</p>}
 			</div>
 
 			<MenuItem

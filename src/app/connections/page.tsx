@@ -23,7 +23,7 @@ export default async function ConnectionsPage({
 
 	// The screen belongs to the identity the viewer is acting as: a page they act as, else themselves.
 	// getActingIdentity re-checks the page role, so a stale activePageId falls back to personal.
-	const { currentUser, activePage } = await getActingIdentity(session);
+	const { currentUser, activePage } = await getActingIdentity();
 	if (!currentUser) redirect(LOGIN_WITH_CALLBACK(CONNECTIONS));
 	const entity = activePage ?? currentUser;
 	const data = await getConnectionsData(

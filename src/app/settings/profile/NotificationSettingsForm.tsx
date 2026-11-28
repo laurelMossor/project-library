@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { NotificationCategory } from "@prisma/client";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { resolveCardIdentity } from "@/lib/types/card";
@@ -35,6 +36,7 @@ const FREQUENCY_COMING_SOON = true;
 
 export function NotificationSettingsForm() {
 	const { activeEntity, activePageId } = useActiveProfile();
+	const router = useRouter();
 	const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -62,11 +64,12 @@ export function NotificationSettingsForm() {
 
 	const save = useCallback(
 		async (patch: NotificationPrefsPatch) => {
-			const result = await run(patch);
+			const result = await run({ ...patch, as: activePageId });
 			if (result.ok) setPrefs(result.data);
+			else if (result.error === "conflict") router.refresh();
 			else await load(); // revert the optimistic toggle to what's stored
 		},
-		[run, load],
+		[run, load, activePageId, router],
 	);
 
 	const whose = activePageId && activeEntity ? resolveCardIdentity(activeEntity).name : "your personal profile";

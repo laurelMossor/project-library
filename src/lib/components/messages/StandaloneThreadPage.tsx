@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { Breadcrumb } from "@/lib/components/layout/Breadcrumb";
@@ -16,33 +16,31 @@ type Target =
 
 /**
  * Full-page thread for deep links: /messages/c/:conversationId (email links) and /messages/u|p/:id
- * (profile "Message" button). A link may carry ?asPageId=<page> so a page manager lands under the page
- * identity (their session default is personal). It's consumed exactly once: switch the session identity
- * — session stays the source of truth — then strip the param. The server re-checks canPostAsPage on the
- * switch and every request, so an unmanaged page just fails to switch and the thread 404s.
+ * (profile "Message" button). A link may carry ?asPageId=<page> so a page manager lands under the page.
+ * The thread waits until the server has rendered that profile, then the param is stripped. Stripping
+ * it any sooner can discard the switch and open the conversation as you.
  */
 export function StandaloneThreadPage({ target }: { target: Target }) {
 	const searchParams = useSearchParams();
 	const router = useRouter();
 	const pathname = usePathname();
 	const { activePageId, switchProfile } = useActiveProfile();
-
 	const linkAsPageId = searchParams.get("asPageId");
-	const consumedRef = useRef(false);
-	const [preparing, setPreparing] = useState(!!linkAsPageId);
+	const [refused, setRefused] = useState(false);
+	const preparing = !!linkAsPageId && activePageId !== linkAsPageId && !refused;
 
 	useEffect(() => {
-		if (consumedRef.current) return;
-		consumedRef.current = true;
-		if (!linkAsPageId) return;
-		(async () => {
-			if (linkAsPageId !== activePageId) await switchProfile(linkAsPageId);
-			router.replace(pathname);
-			setPreparing(false);
-		})();
-		// One-shot on mount; the ref guards against re-runs. Intentionally not reactive to deps.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+		if (!linkAsPageId || activePageId === linkAsPageId || refused) return;
+		let cancelled = false;
+		switchProfile(linkAsPageId).then((ok) => {
+			if (!cancelled && !ok) setRefused(true);
+		});
+		return () => { cancelled = true; };
+	}, [linkAsPageId, activePageId, refused, switchProfile]);
+
+	useEffect(() => {
+		if (linkAsPageId && activePageId === linkAsPageId) router.replace(pathname);
+	}, [linkAsPageId, activePageId, pathname, router]);
 
 	const conversationId = useResolvedConversationId(target, activePageId, preparing);
 
@@ -82,8 +80,6 @@ function useResolvedConversationId(target: Target, activePageId: string | null, 
 	useEffect(() => {
 		if (direct || paused || !dmType || !dmId) return;
 		let cancelled = false;
-		// Called directly (not through useAction): this resolves on mount, and any failure
-		// (including a signed-out session) renders as "not available" rather than an error.
 		resolveDirectConversationAction({ target: { type: dmType, id: dmId }, asPageId: activePageId })
 			.then((r) => { if (!cancelled) setResolved({ key, id: r.ok ? r.data : null }); })
 			.catch(() => { if (!cancelled) setResolved({ key, id: null }); });

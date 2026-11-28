@@ -36,32 +36,32 @@ beforeEach(() => {
 describe("createDraftPostAction", () => {
 	test("on your own profile → you speak, on your profile", async () => {
 		onProfile(null);
-		expect(await createDraftPostAction({ to: null })).toEqual({ ok: true, data: "p1" });
+		expect(await createDraftPostAction({ to: null, as: null })).toEqual({ ok: true, data: "p1" });
 		expect(createPost).toHaveBeenCalledWith("laurel", { content: "", asPageId: null, pageId: null, isDraft: true });
 	});
 
 	test("on your own profile, started from a page → your voice, placed on that page", async () => {
 		onProfile(null);
-		await createDraftPostAction({ to: "page-c" });
+		await createDraftPostAction({ to: "page-c", as: null });
 		expect(createPost).toHaveBeenCalledWith("laurel", expect.objectContaining({ asPageId: null, pageId: "page-c" }));
 	});
 
 	test("acting as a page → the page speaks", async () => {
 		onProfile("page-a");
-		await createDraftPostAction({ to: "page-a" });
+		await createDraftPostAction({ to: "page-a", as: "page-a" });
 		expect(createPost).toHaveBeenCalledWith("laurel", expect.objectContaining({ asPageId: "page-a", pageId: null }));
 	});
 
 	test("acting as a page, started from another page → refused, nothing created", async () => {
 		onProfile("page-a");
-		const result = await createDraftPostAction({ to: "page-c" });
+		const result = await createDraftPostAction({ to: "page-c", as: "page-a" });
 		expect(result).toMatchObject({ ok: false, error: "forbidden" });
 		expect(createPost).not.toHaveBeenCalled();
 	});
 
 	test("a client asPageId is ignored — the voice is the session's profile", async () => {
 		onProfile(null);
-		await createDraftPostAction({ to: null, asPageId: "page-z" } as never);
+		await createDraftPostAction({ to: null, as: null, asPageId: "page-z" } as never);
 		expect(createPost).toHaveBeenCalledWith("laurel", expect.objectContaining({ asPageId: null }));
 	});
 });
@@ -69,11 +69,11 @@ describe("createDraftPostAction", () => {
 describe("createDraftEventAction", () => {
 	test("acting as a page → the page speaks; elsewhere → refused", async () => {
 		onProfile("page-a");
-		expect(await createDraftEventAction({ to: null })).toEqual({ ok: true, data: "e1" });
+		expect(await createDraftEventAction({ to: null, as: "page-a" })).toEqual({ ok: true, data: "e1" });
 		expect(createEvent).toHaveBeenCalledWith("laurel", { asPageId: "page-a", pageId: null, isDraft: true });
 
 		vi.mocked(createEvent).mockClear();
-		expect(await createDraftEventAction({ to: "page-c" })).toMatchObject({ ok: false, error: "forbidden" });
+		expect(await createDraftEventAction({ to: "page-c", as: "page-a" })).toMatchObject({ ok: false, error: "forbidden" });
 		expect(createEvent).not.toHaveBeenCalled();
 	});
 });

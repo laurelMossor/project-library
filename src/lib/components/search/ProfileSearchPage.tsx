@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { MIN_SEARCH_LENGTH, useProfileSearch } from "@/lib/hooks/useProfileSearch";
 import { useColumnCount } from "@/lib/hooks/useColumnCount";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
@@ -12,7 +13,7 @@ import { PUBLIC_PROFILE } from "@/lib/const/routes";
 import { searchResultEntity, type SearchResultItem } from "@/lib/types/search";
 
 /** One person or page: the whole card opens the profile; Follow and View are their own buttons. */
-function ProfileResult({ result }: { result: SearchResultItem }) {
+function ProfileResult({ result, followKnown }: { result: SearchResultItem; followKnown: boolean }) {
 	return (
 		<ProfileTag
 			variant="card"
@@ -37,7 +38,7 @@ function ProfileResult({ result }: { result: SearchResultItem }) {
 						entityId={result.id}
 						entityType={result.type}
 						profileVisibility={result.profileVisibility}
-						followState={result.followState}
+						followState={followKnown ? result.followState : undefined}
 					/>
 					<TransparentCTAButton
 						href={PUBLIC_PROFILE(result.handle)}
@@ -52,7 +53,7 @@ function ProfileResult({ result }: { result: SearchResultItem }) {
 }
 
 /** Cards in columns (same pattern as FilteredCollection). */
-function ResultColumns({ items, columnCount }: { items: SearchResultItem[]; columnCount: number }) {
+function ResultColumns({ items, columnCount, followKnown }: { items: SearchResultItem[]; columnCount: number; followKnown: boolean }) {
 	const columns: SearchResultItem[][] = Array.from({ length: columnCount }, () => []);
 	items.forEach((item, i) => columns[i % columnCount].push(item));
 	return (
@@ -60,7 +61,7 @@ function ResultColumns({ items, columnCount }: { items: SearchResultItem[]; colu
 			{columns.map((col, colIndex) => (
 				<div key={colIndex} className="flex-1 min-w-0 space-y-6">
 					{col.map((result) => (
-						<ProfileResult key={`${result.type}-${result.id}`} result={result} />
+						<ProfileResult key={`${result.type}-${result.id}`} result={result} followKnown={followKnown} />
 					))}
 				</div>
 			))}
@@ -75,7 +76,8 @@ type ProfileSearchPageProps = {
 
 export function ProfileSearchPage({ suggestions = [] }: ProfileSearchPageProps) {
 	const [query, setQuery] = useState("");
-	const { results, loading: isLoading, debouncedQuery } = useProfileSearch(query, "all");
+	const { activePageId } = useActiveProfile();
+	const { results, fetchedFor, loading: isLoading, debouncedQuery } = useProfileSearch(query, "all");
 	const inputRef = useRef<HTMLInputElement>(null);
 	const columnCount = useColumnCount();
 
@@ -83,6 +85,7 @@ export function ProfileSearchPage({ suggestions = [] }: ProfileSearchPageProps) 
 		inputRef.current?.focus();
 	}, []);
 
+	const followKnown = fetchedFor === activePageId;
 	const showHint = query.length > 0 && query.length < MIN_SEARCH_LENGTH;
 	const showEmpty = !isLoading && debouncedQuery.length >= MIN_SEARCH_LENGTH && results.length === 0;
 
@@ -117,7 +120,7 @@ export function ProfileSearchPage({ suggestions = [] }: ProfileSearchPageProps) 
 					{suggestions.length > 0 && (
 						<section aria-label="People to meet">
 							<h2 className="text-sm font-medium text-dusty-grey mb-3">People to meet</h2>
-							<ResultColumns items={suggestions} columnCount={columnCount} />
+							<ResultColumns items={suggestions} columnCount={columnCount} followKnown />
 						</section>
 					)}
 				</>
@@ -128,7 +131,7 @@ export function ProfileSearchPage({ suggestions = [] }: ProfileSearchPageProps) 
 			)}
 
 			{query.trim().length >= MIN_SEARCH_LENGTH && results.length > 0 && (
-				<ResultColumns items={results} columnCount={columnCount} />
+				<ResultColumns items={results} columnCount={columnCount} followKnown={followKnown} />
 			)}
 		</>
 	);

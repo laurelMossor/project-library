@@ -116,10 +116,10 @@ export function ProfileSearchDropdown({
 	const visibleRows = (showList ? rows.length : 0) + (showExtra ? 1 : 0);
 
 	function handleKeyDown(e: React.KeyboardEvent) {
-		if (e.key === "Escape") {
+		if (e.key === "Escape" && showList) {
+			e.preventDefault();
 			setIsOpen(false);
 			setInputFocused(false);
-			inputRef.current?.blur();
 			return;
 		}
 		if (visibleRows === 0) return;

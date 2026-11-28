@@ -2,17 +2,16 @@
 
 import { DomainError } from "./domain-error";
 import { canPostAsPage } from "./permission";
+import { prisma } from "./prisma";
 import { updatePost } from "./post";
 import { updateEvent } from "./event";
 import type { ViewerContext } from "./visibility";
 
 /**
- * Re-place a draft in a new voice: a page (it moves onto that page) or yourself (back on your own
- * profile). You speak as the profile you're on, so the caller switches to this voice right after
- * (`switchProfile`). The voice is checked here first with the same rule the session switch enforces
- * (`canPostAsPage`, in the `jwt` callback), so the switch can't then be refused and leave a draft in
- * a voice you can't be. This runs as the current profile, which can see the draft; placement changes
- * only while it is a draft (updatePost / updateEvent enforce that).
+ * Re-place a draft in a new voice. Speaking as a page moves it onto that page (the database
+ * requires the home and the voice to match). Speaking as yourself keeps the draft where it
+ * is: the home is the audience, and only the person who started the draft may take that voice.
+ * Placement changes only while it is a draft (updatePost / updateEvent enforce that).
  */
 export async function changeContentVoice(
 	viewer: ViewerContext & { userId: string },
@@ -22,7 +21,17 @@ export async function changeContentVoice(
 	if (pageId !== null && !(await canPostAsPage(viewer.userId, pageId))) {
 		throw new DomainError("You cannot act as this page", "forbidden");
 	}
-	const data = pageId ? { asPageId: pageId } : { asPageId: null, pageId: null, showOnAuthorProfile: false };
+	if (pageId === null) {
+		const row = content.kind === "post"
+			? await prisma.post.findUnique({ where: { id: content.id }, select: { userId: true } })
+			: await prisma.event.findUnique({ where: { id: content.id }, select: { userId: true } });
+		if (!row) throw new DomainError("Not found", "not_found");
+		if (row.userId !== viewer.userId) {
+			throw new DomainError("Only the person who started this draft can post it as themselves.", "forbidden");
+		}
+	}
+	// Yourself: voice only. The stored page stays, and updatePost / updateEvent re-check it.
+	const data = pageId ? { asPageId: pageId } : { asPageId: null };
 	if (content.kind === "post") await updatePost(viewer, content.id, data);
 	else await updateEvent(viewer, content.id, data);
 }

@@ -6,7 +6,7 @@ import { ProfileTag } from "./ProfileTag";
 import { DropdownShell } from "./DropdownShell";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { formatRole } from "@/lib/const/roles";
-import type { ActionThunk } from "@/lib/hooks/useAction";
+import type { SwitchProfileContent } from "@/lib/actions/session";
 
 export type DropdownProfileSelectorProps = {
 	label?: string;
@@ -15,10 +15,9 @@ export type DropdownProfileSelectorProps = {
 	/** The voice shown as selected (a page id, or null for personal). Defaults to the active profile. */
 	value?: string | null;
 	/**
-	 * A write that must land before switching to the picked profile — a draft's author change.
-	 * Without it, picking just switches profile.
+	 * A draft whose author changes with the pick. The switch and the new author are one request.
 	 */
-	beforeSwitch?: (pageId: string | null) => ActionThunk;
+	content?: SwitchProfileContent;
 	/** Why a profile can't be picked here (it can't see this content), or null when it can. */
 	unavailableReason?: (pageId: string | null) => string | null;
 };
@@ -28,8 +27,8 @@ export type DropdownProfileSelectorProps = {
  * `switchProfile` as the nav, so the nav changes with it: you look and speak as one profile.
  * A profile that can't see the content is greyed out with its reason.
  */
-export function DropdownProfileSelector({ label, hint, value, beforeSwitch, unavailableReason }: DropdownProfileSelectorProps) {
-	const { activeEntity, currentUser, pages, fetchPages, activePageId, switchProfile, loading } = useActiveProfile();
+export function DropdownProfileSelector({ label, hint, value, content, unavailableReason }: DropdownProfileSelectorProps) {
+	const { activeEntity, currentUser, pages, fetchPages, activePageId, switchProfile, loading, error } = useActiveProfile();
 	const selectedPageId = value !== undefined ? value : activePageId;
 	const [open, setOpen] = useState(false);
 	const optionCount = (currentUser ? 1 : 0) + pages.length;
@@ -50,42 +49,49 @@ export function DropdownProfileSelector({ label, hint, value, beforeSwitch, unav
 		if (loading || unavailableReason?.(pageId)) return;
 		setOpen(false);
 		if (pageId === selectedPageId && pageId === activePageId) return;
-		void switchProfile(pageId, beforeSwitch ? { before: beforeSwitch(pageId) } : undefined);
+		void switchProfile(pageId, content ? { content } : undefined);
 	}
 
 	if (pages.length === 0) return null;
 
-	const trigger = selectedEntity ? (
-		<ProfileTag entity={selectedEntity} size="sm" asLink={false} className="w-full" />
-	) : (
-		<span className="text-sm text-dusty-grey">Loading...</span>
+	const trigger = (
+		<div className={loading ? "opacity-50" : undefined}>
+			{selectedEntity ? (
+				<ProfileTag entity={selectedEntity} size="sm" asLink={false} className="w-full" />
+			) : (
+				<span className="text-sm text-dusty-grey">Loading...</span>
+			)}
+		</div>
 	);
 
 	return (
-		<DropdownShell
-			label={label}
-			hint={hint}
-			optionCount={optionCount}
-			open={open}
-			onOpenChange={setOpen}
-			trigger={trigger}
-		>
-			{currentUser && (
-				<Option selected={selectedPageId === null} reason={unavailableReason?.(null) ?? null} onClick={() => select(null)}>
-					<ProfileTag entity={currentUser} size="sm" asLink={false} className="w-full" />
-				</Option>
-			)}
-			{pages.map((page) => (
-				<Option
-					key={page.id}
-					selected={selectedPageId === page.id}
-					reason={unavailableReason?.(page.id) ?? null}
-					onClick={() => select(page.id)}
-				>
-					<ProfileTag entity={page} size="sm" asLink={false} badge={formatRole(page.role)} className="w-full" />
-				</Option>
-			))}
-		</DropdownShell>
+		<div>
+			<DropdownShell
+				label={label}
+				hint={hint}
+				optionCount={optionCount}
+				open={open}
+				onOpenChange={setOpen}
+				trigger={trigger}
+			>
+				{currentUser && (
+					<Option selected={selectedPageId === null} reason={unavailableReason?.(null) ?? null} onClick={() => select(null)}>
+						<ProfileTag entity={currentUser} size="sm" asLink={false} className="w-full" />
+					</Option>
+				)}
+				{pages.map((page) => (
+					<Option
+						key={page.id}
+						selected={selectedPageId === page.id}
+						reason={unavailableReason?.(page.id) ?? null}
+						onClick={() => select(page.id)}
+					>
+						<ProfileTag entity={page} size="sm" asLink={false} badge={formatRole(page.role)} className="w-full" />
+					</Option>
+				))}
+			</DropdownShell>
+			{error && <p className="pt-1 text-xs text-novel-red">{error}</p>}
+		</div>
 	);
 }
 

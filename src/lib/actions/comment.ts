@@ -1,6 +1,6 @@
 "use server";
 
-import { authedAction, requireId } from "@/lib/utils/server/action";
+import { authedAction, speakingAction, requireId } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { addComment, editComment, removeComment } from "@/lib/utils/server/comment";
 import { viewerContextFor } from "@/lib/utils/server/visibility";
@@ -12,11 +12,11 @@ import type { CommentTarget } from "@/lib/types/comment";
 const MUTATE_LIMIT = { key: "comment-mutate", maxRequests: 30, windowMs: 60 * 1000 };
 
 /** Comment on a post or event as the profile you're on (yourself, or the page you're acting as). */
-export const addCommentAction = authedAction(
-	async (ctx, input: { parent: CommentTarget; content: string }) => {
+export const addCommentAction = speakingAction(
+	async (viewer, input: { parent: CommentTarget; content: string; as: string | null }) => {
 		const kind = input?.parent?.kind;
 		if (kind !== "post" && kind !== "event") throw new DomainError("Invalid comment target");
-		await addComment(await viewerContextFor(ctx), { kind, id: requireId(input.parent.id, kind) }, { content: input.content });
+		await addComment(viewer, { kind, id: requireId(input.parent.id, kind) }, { content: input.content });
 	},
 	{ rateLimit: { key: "comment-create", maxRequests: 20, windowMs: 60 * 1000 } },
 );

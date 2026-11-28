@@ -17,7 +17,7 @@ export const MIN_SEARCH_LENGTH = 2;
 export function useProfileSearch(query: string, type: "user" | "page" | "all" = "all", delay = 300) {
 	const debouncedQuery = useDebounce(query.trim(), delay);
 	const { activePageId } = useActiveProfile();
-	const [results, setResults] = useState<SearchResultItem[]>([]);
+	const [bundle, setBundle] = useState<{ forPage: string | null; results: SearchResultItem[] }>({ forPage: null, results: [] });
 	// The query the current `results` belong to. Compared during render so a just-debounced
 	// query is already "loading" before the fetch effect runs — otherwise one frame paints
 	// the previous empty list as "no matches."
@@ -25,19 +25,21 @@ export function useProfileSearch(query: string, type: "user" | "page" | "all" = 
 
 	useEffect(() => {
 		if (debouncedQuery.length < MIN_SEARCH_LENGTH) {
-			setResults([]);
+			setBundle({ forPage: activePageId, results: [] });
 			setSettledQuery(debouncedQuery);
 			return;
 		}
 		let cancelled = false;
+		const forPage = activePageId;
 		fetch(API_SEARCH_PROFILES(debouncedQuery, type))
 			.then((res) => (res.ok ? res.json() : { results: [] }))
-			.then((data) => { if (!cancelled) setResults(data.results ?? []); })
-			.catch(() => { if (!cancelled) setResults([]); })
+			.then((data) => { if (!cancelled) setBundle({ forPage, results: data.results ?? [] }); })
+			.catch(() => { if (!cancelled) setBundle({ forPage, results: [] }); })
 			.finally(() => { if (!cancelled) setSettledQuery(debouncedQuery); });
 		return () => { cancelled = true; };
 	}, [debouncedQuery, type, activePageId]);
 
 	const loading = debouncedQuery.length >= MIN_SEARCH_LENGTH && settledQuery !== debouncedQuery;
-	return { results, loading, debouncedQuery };
+	// Cards stay up across a switch. Callers blank Follow until these results belong to the profile on screen.
+	return { results: bundle.results, fetchedFor: bundle.forPage, loading, debouncedQuery };
 }

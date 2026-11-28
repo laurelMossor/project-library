@@ -1,6 +1,6 @@
 "use server";
 
-import { authedAction } from "@/lib/utils/server/action";
+import { speakingAction } from "@/lib/utils/server/action";
 import { resolveEmailIdentity, updatePrefs } from "@/lib/utils/server/notification-preferences";
 import type { NotificationPrefs, NotificationPrefsPatch } from "@/lib/types/settings";
 
@@ -9,8 +9,10 @@ import type { NotificationPrefs, NotificationPrefsPatch } from "@/lib/types/sett
  * manage). Returns the resulting preferences. No refresh: the panel loads its own prefs and
  * takes them from this result, and nothing server-rendered shows them.
  */
-export const updateNotificationPrefsAction = authedAction(
-	async (ctx, input: NotificationPrefsPatch): Promise<NotificationPrefs> =>
-		updatePrefs(await resolveEmailIdentity(ctx), input),
+export const updateNotificationPrefsAction = speakingAction(
+	async (viewer, input: NotificationPrefsPatch & { as: string | null }): Promise<NotificationPrefs> => {
+		const { as: _as, ...patch } = input ?? { as: null };
+		return updatePrefs(await resolveEmailIdentity({ userId: viewer.userId, activePageId: viewer.actingPageId }), patch);
+	},
 	{ refresh: false },
 );

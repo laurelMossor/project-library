@@ -20,6 +20,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
       count: vi.fn(),
       updateMany: vi.fn(),
       createManyAndReturn: vi.fn(),
+      createMany: vi.fn(),
       findMany: vi.fn(),
       findFirst: vi.fn(),
       findUnique: vi.fn(),
@@ -69,6 +70,8 @@ beforeEach(() => {
   vi.mocked(prisma.user.findMany).mockResolvedValue([]);
   vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: "u-alice" } as never);
   vi.mocked(prisma.accessRequest.findFirst).mockResolvedValue(null);
+  vi.mocked(prisma.accessRequest.findMany).mockResolvedValue([]);
+  vi.mocked(prisma.pageEmailInvite.findMany).mockResolvedValue([]);
   vi.mocked(getUserPermission).mockResolvedValue(null);
   echoCreatedRows();
 });
@@ -104,6 +107,76 @@ describe("invitePageMembersByEmail", () => {
       where: { id: "row0" },
       data: expect.objectContaining({ claimedUserId: "u-alice" }),
     });
+  });
+
+  test("pending by profile, then emailed, stays a profile", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-alice", email: "alice@example.com" }] as never);
+    vi.mocked(prisma.accessRequest.findMany).mockResolvedValue([{ targetUserId: "u-alice" }] as never);
+    const res = await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(res).toMatchObject({ ok: true, sent: 1, signupInvites: [] });
+    expect(prisma.pageEmailInvite.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ email: "alice@example.com", cancelledAt: expect.any(Date) })],
+    });
+    expect(prisma.pageEmailInvite.createManyAndReturn).not.toHaveBeenCalled();
+    expect(prisma.pageEmailInvite.update).not.toHaveBeenCalled();
+    expect(prisma.accessRequest.create).toHaveBeenCalled();
+  });
+
+  test("joined from the link, then emailed, stays a profile", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-alice", email: "alice@example.com" }] as never);
+    vi.mocked(prisma.pageEmailInvite.findMany).mockResolvedValue([
+      { email: "alice@example.com", claimedUserId: "u-alice", joinedFromInvite: true, cancelledAt: new Date() },
+    ] as never);
+    const res = await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(res).toMatchObject({ ok: true, sent: 1 });
+    expect(prisma.pageEmailInvite.createManyAndReturn).not.toHaveBeenCalled();
+    expect(prisma.pageEmailInvite.updateMany).not.toHaveBeenCalled();
+  });
+
+  test("joined, declined, then emailed, stays a profile", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-alice", email: "alice@example.com" }] as never);
+    vi.mocked(prisma.accessRequest.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.pageEmailInvite.findMany).mockResolvedValue([
+      { email: "alice@example.com", claimedUserId: "u-alice", joinedFromInvite: true, cancelledAt: new Date() },
+    ] as never);
+    const res = await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(res).toMatchObject({ ok: true, sent: 1 });
+    expect(prisma.pageEmailInvite.createManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  test("an email-row invitee re-emailed stays an email row", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-alice", email: "alice@example.com" }] as never);
+    vi.mocked(prisma.pageEmailInvite.findMany).mockResolvedValue([
+      { email: "alice@example.com", claimedUserId: "u-alice", joinedFromInvite: false, cancelledAt: null },
+    ] as never);
+    await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(prisma.pageEmailInvite.createManyAndReturn).toHaveBeenCalled();
+    expect(prisma.pageEmailInvite.createMany).not.toHaveBeenCalled();
+    expect(prisma.pageEmailInvite.update).toHaveBeenCalledWith({
+      where: { id: "row0" },
+      data: expect.objectContaining({ claimedUserId: "u-alice", joinedFromInvite: false }),
+    });
+  });
+
+  test("an address whose old account was deleted is treated as new", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-new", email: "alice@example.com" }] as never);
+    vi.mocked(prisma.pageEmailInvite.findMany).mockResolvedValue([
+      { email: "alice@example.com", claimedUserId: "u-old", joinedFromInvite: true, cancelledAt: null },
+    ] as never);
+    await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(prisma.pageEmailInvite.createManyAndReturn).toHaveBeenCalled();
+    expect(prisma.pageEmailInvite.createMany).not.toHaveBeenCalled();
+  });
+
+  test("a profile row on another page does not change this page", async () => {
+    vi.mocked(prisma.user.findMany).mockResolvedValue([{ id: "u-alice", email: "alice@example.com" }] as never);
+    await invitePageMembersByEmail({ ...base, emails: ["alice@example.com"] });
+    expect(prisma.pageEmailInvite.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ pageId: "p1" }) }),
+    );
+    expect(prisma.accessRequest.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ requesterPageId: "p1" }) }),
+    );
   });
 
   test("an address that already has a role is skipped — no row, no invite, and the result names it", async () => {

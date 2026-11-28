@@ -24,14 +24,14 @@ import { CommentSection } from "@/lib/components/comment/CommentSection";
 import ImageCarousel from "@/lib/components/images/ImageCarousel";
 import { PostImagesModal } from "@/lib/components/images/PostImagesModal";
 import { deletePostAction, updatePostAction } from "@/lib/actions/post";
-import { setContentVoiceAction } from "@/lib/actions/content-voice";
 import type { PostUpdateData } from "@/lib/types/post";
 import { useAction } from "@/lib/hooks/useAction";
 import { useDiscardEmptyDraftOnLeave } from "@/lib/hooks/useDiscardEmptyDraftOnLeave";
 import { postHasContent } from "@/lib/utils/content";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
-import { contentIdentity } from "@/lib/utils/content-identity";
+import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
+import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
@@ -69,6 +69,7 @@ function PostPageContent({
 	isLoggedIn: boolean;
 }) {
 	const router = useRouter();
+	const { currentUser } = useActiveProfile();
 	const session = useInlineEditSession();
 	const { run: savePost } = useAction(updatePostAction);
 	const { run: removePost } = useAction(deletePostAction);
@@ -92,11 +93,6 @@ function PostPageContent({
 	const { value: title, setValue: setTitle } = useInlineField("title", post.title);
 	const { value: content, setValue: setContent } = useInlineField("content", post.content);
 	const { value: tags, setValue: setTags } = useInlineField<string[]>("tags", post.tags);
-
-	// A new author is a profile switch (you speak as the profile you're on): re-place the draft first,
-	// then switch. Speaking as a page puts the post on that page; speaking as yourself starts on your
-	// profile, and "Post to" can add a page after that.
-	const authorSwitch = (pageId: string | null) => () => setContentVoiceAction({ kind: "post", id: post.id, pageId });
 
 	const handlePostTo = (next: { pageId: string | null; showOnAuthorProfile: boolean }) =>
 		savePost({ id: post.id, data: { asPageId: null, ...next } });
@@ -126,7 +122,7 @@ function PostPageContent({
 			{/* Draft banner */}
 			{isDraft && canEdit && (
 				<div className="bg-alice-blue px-6 py-3 text-center text-sm font-medium text-whale-blue">
-					Draft — only you can see this
+					{draftAudience(post.asPageId ? (post.page?.name ?? "this page") : null)}
 				</div>
 			)}
 
@@ -162,7 +158,12 @@ function PostPageContent({
 									label="Posting as"
 									hint="Pages you can manage"
 									value={post.asPageId ?? null}
-									beforeSwitch={authorSwitch}
+									content={{ kind: "post", id: post.id }}
+									unavailableReason={(pageId) =>
+										pageId === null && currentUser && post.userId !== currentUser.id
+											? "Only the person who started this draft can post it as themselves."
+											: null
+									}
 								/>
 								{post.asPageId ? (
 									<p className="text-xs text-dusty-grey">Posts as {post.page?.name ?? "this page"} go on its page.</p>
@@ -191,7 +192,7 @@ function PostPageContent({
 						{isPublished && <ShareButton />}
 						{isLoggedIn && !canEdit && (
 							<Link
-								href={MESSAGE_CONVERSATION({ id: post.userId, type: "user" })}
+								href={MESSAGE_CONVERSATION(voiceRef({ userId: post.userId, asPageId: post.asPageId ?? null }))}
 								className="px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors"
 							>
 								Message
@@ -215,6 +216,7 @@ function PostPageContent({
 				)}
 
 				{/* Content */}
+				{(Boolean(content) || (canEdit && isEditing)) && (
 				<InlineEditable
 					canEdit={canEdit && isEditing}
 					isEditing={editingField === "content"}
@@ -241,7 +243,8 @@ function PostPageContent({
 							autoFocus
 						/>
 					}
-				/>
+					/>
+				)}
 
 				{/* Images */}
 				{images.length > 0 ? (

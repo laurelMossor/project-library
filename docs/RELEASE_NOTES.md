@@ -18,6 +18,9 @@ Invite, follow, and group-message fixes on `today-things`.
 - **Adding someone to a group message** — posts an "Alice added Sam" line; the group message moves to the top of the inbox; it's unread and emailed only for the person added; late joiners see "messages from before you joined aren't shown" instead of "No messages yet".
 - **Follow as a page** — following while acting as a page follows as the page, on profiles and on Find people.
 - **One profile picker** — adding people to a group message uses the same picker as page Members; the search clears after each pick and Save closes the Members window.
+- **You see and speak as one profile** — the profile you're on is a cookie the server checks on every request; switching updates the nav and the page together; a tab that still shows the old profile cannot comment, follow, start a draft, or save notification settings as that profile.
+- **A draft stays where it lives** — picking yourself as the author no longer moves a page draft onto your public profile; only the person who started it can take that voice.
+- **A profile invite stays a profile** — emailing someone already listed on the page, or someone who joined from the page's link, does not replace them with an email row.
 
 ### Bug Fixes
 
@@ -25,6 +28,10 @@ Invite, follow, and group-message fixes on `today-things`.
 - **Cancel email invite** — clears every invite row for that address on the page.
 - **Repeat invites and requests** — re-inviting someone with a pending invite, or repeating a join or follow request, no longer sends another notification.
 - **Silent clicks** — an action that can't reach the server now says to refresh instead of doing nothing.
+- **Wrong name on a publish** — a comment, draft, or follow uses the profile on screen; a stale tab is asked to reload instead of posting as whoever you switched to.
+- **Not found after a switch** — switching from a missing page reloads onto the profile you picked.
+- **Message the voice** — Message on a page's own post opens a conversation with the page; a member's post on that page still messages the member.
+- **Mentions** — a tag in a post or event says "tagged you in a post" or "in an event", without the title.
 
 ---
 

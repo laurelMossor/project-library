@@ -4,9 +4,16 @@ vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-for
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn(async () => false) }));
+vi.mock("@/lib/utils/server/visibility", () => ({
+	viewerContextFor: vi.fn(async (c: { userId: string; activePageId: string | null }) => ({
+		userId: c.userId,
+		actingPageId: c.activePageId,
+		memberPageIds: [],
+	})),
+}));
 
 import { refresh } from "next/cache";
-import { authedAction, publicAction } from "@/lib/utils/server/action";
+import { authedAction, publicAction, speakingAction } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { isRateLimited } from "@/lib/utils/server/rate-limit";
@@ -86,5 +93,21 @@ describe("publicAction", () => {
     vi.mocked(getSessionContext).mockResolvedValue(null);
     const result = await publicAction(async (c) => c?.userId ?? "anon")(undefined);
     expect(result).toEqual({ ok: true, data: "anon" });
+  });
+});
+
+describe("speakingAction", () => {
+  const speak = speakingAction(async (_viewer, input: { as: string | null; n: number }) => input.n);
+
+  test("as matches the session profile", async () => {
+    expect(await speak({ as: null, n: 1 })).toEqual({ ok: true, data: 1 });
+  });
+
+  test("as from a different profile is refused", async () => {
+    expect(await speak({ as: "page-a", n: 1 })).toMatchObject({ ok: false, error: "conflict" });
+  });
+
+  test("a missing as is refused", async () => {
+    expect(await speak({ n: 1 } as { as: string | null; n: number })).toMatchObject({ ok: false, error: "conflict" });
   });
 });

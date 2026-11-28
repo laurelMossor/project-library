@@ -5,8 +5,8 @@ import { prisma } from "./utils/server/prisma";
 import { LOGIN } from "./const/routes";
 import { logAction } from "./utils/server/log";
 import { normalizeEmail } from "./validations";
-import { canPostAsPage } from "./utils/server/permission";
 import { resolveSession } from "./utils/server/resolve-session";
+import { clearActingPage } from "./utils/server/acting-profile";
 
 /**
  * Thrown when credentials are valid but the account's email isn't verified.
@@ -17,9 +17,17 @@ export class EmailNotVerifiedError extends CredentialsSignin {
 	code = "email_not_verified";
 }
 
-// No server-side `unstable_update`: the active profile changes only through the client's session
-// update (the `jwt` callback below is the one choke point), never from inside a Server Action — a
-// render in that action's request would still read the old cookie.
+// The acting profile is the `acting_page` cookie, not this token. A throw while clearing it
+// must not block login: NextAuth awaits signIn inside the login try, and a throw there is a
+// failed login.
+async function clearActingPageSafely() {
+	try {
+		await clearActingPage();
+	} catch (error) {
+		console.error("[auth] clearActingPage failed:", error);
+	}
+}
+
 export const { handlers, signIn, signOut, auth } = NextAuth({
 	secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
 	providers: [
@@ -78,31 +86,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 	pages: {
 		signIn: LOGIN,
 	},
+	events: {
+		signIn: clearActingPageSafely,
+		signOut: clearActingPageSafely,
+	},
 	callbacks: {
-		// Include user.id and activePageId in the session so we can use it in server components.
-		// Extracted to resolveSession so the stale-epoch / no-user behavior is unit-testable.
+		// Include user.id in the session. Extracted to resolveSession so the stale-epoch /
+		// no-user behavior is unit-testable. The acting profile is not part of this token.
 		session: ({ session, token }) => resolveSession(session, token),
-		async jwt({ token, user, trigger, session: sessionData }) {
-			// On sign in, set user id
+		async jwt({ token, user }) {
 			if (user) {
 				token.sub = user.id as string;
 				token.tokenVersion = user.tokenVersion ?? 0;
-				// Users don't default to a page on sign in
-				token.activePageId = undefined;
 			}
-			// Allow updating activePageId via session update. The client can call
-			// useSession().update() directly, so this value is NOT trusted — validate the caller may
-			// act as the page before persisting it to the token, at the choke point (finding #9). This
-			// branch only runs on an explicit update() (Node runtime), so the DB call is safe here.
-			if (trigger === "update" && sessionData?.activePageId !== undefined) {
-				const nextActivePageId = sessionData.activePageId as string | null;
-				if (!nextActivePageId) {
-					token.activePageId = undefined;
-				} else if (typeof token.sub === "string" && (await canPostAsPage(token.sub, nextActivePageId))) {
-					token.activePageId = nextActivePageId;
-				}
-				// An unauthorized / unknown page id is ignored — the token keeps its prior identity.
-			}
+			// Old tokens still carry this. Drop it so a tab from before the cookie can't act as a page.
+			delete (token as { activePageId?: string }).activePageId;
 			return token;
 		},
 	},

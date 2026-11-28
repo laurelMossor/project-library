@@ -458,7 +458,10 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 								onToggle={() => setExpandedId(expandedId === inv.id ? null : inv.id)}
 								actions={[{
 									label: "Cancel",
-									perform: () => cancelEmailInviteAction({ pageId: entity.id, inviteId: inv.id }),
+									perform: () => {
+										setInviteNotice(null);
+										return cancelEmailInviteAction({ pageId: entity.id, inviteId: inv.id });
+									},
 								}]}
 							/>
 						}

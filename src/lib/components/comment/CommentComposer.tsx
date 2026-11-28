@@ -20,7 +20,7 @@ type CommentComposerProps = {
  * as the nav — and greys out any profile that can't see this thread. Otherwise just their avatar.
  */
 export function CommentComposer({ onSubmit, voices, noun }: CommentComposerProps) {
-	const { currentUser, pages, fetchPages } = useActiveProfile();
+	const { currentUser, pages, fetchPages, loading } = useActiveProfile();
 	const [content, setContent] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState("");
@@ -68,7 +68,7 @@ export function CommentComposer({ onSubmit, voices, noun }: CommentComposerProps
 					<button
 						type="button"
 						onClick={handleSubmit}
-						disabled={!trimmed || submitting}
+						disabled={!trimmed || submitting || loading}
 						className="rounded-full bg-moss-green px-4 py-1.5 text-sm font-medium text-grey-white transition-colors hover:bg-rich-brown disabled:cursor-not-allowed disabled:opacity-50"
 					>
 						{submitting ? "Posting…" : "Comment"}

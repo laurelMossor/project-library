@@ -1,8 +1,6 @@
 /**
- * setContentVoiceAction: re-place a draft in a new voice, the write that runs before the author
- * picker switches profile. It checks the voice first, never touches the session, and never refreshes
- * (the switch's own refresh renders the page as the new profile). The session, the permission check,
- * and the post/event writes are mocked.
+ * switchProfileAction: one request checks the page, optionally re-places a draft, then writes
+ * the cookie. It never calls refresh().
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
@@ -10,55 +8,77 @@ vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
 vi.mock("@/lib/utils/server/permission", () => ({ canPostAsPage: vi.fn() }));
 vi.mock("@/lib/utils/server/visibility", () => ({
-	viewerContextFor: vi.fn(async (ctx: { userId: string }) => ({ userId: ctx.userId, actingPageId: "page-b", memberPageIds: ["page-b"] })),
+	viewerContextFor: vi.fn(async (ctx: { userId: string }) => ({ userId: ctx.userId, actingPageId: null, memberPageIds: [] })),
 }));
 vi.mock("@/lib/utils/server/post", () => ({ updatePost: vi.fn() }));
 vi.mock("@/lib/utils/server/event", () => ({ updateEvent: vi.fn() }));
+vi.mock("@/lib/utils/server/prisma", () => ({
+	prisma: { post: { findUnique: vi.fn() }, event: { findUnique: vi.fn() } },
+}));
+vi.mock("@/lib/utils/server/acting-profile", () => ({ writeActingPage: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 
-import { setContentVoiceAction } from "@/lib/actions/content-voice";
+import { switchProfileAction } from "@/lib/actions/session";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 import { updatePost } from "@/lib/utils/server/post";
 import { updateEvent } from "@/lib/utils/server/event";
+import { prisma } from "@/lib/utils/server/prisma";
+import { writeActingPage } from "@/lib/utils/server/acting-profile";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { refresh } from "next/cache";
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	vi.mocked(getSessionContext).mockResolvedValue({ userId: "laurel", activePageId: "page-b" });
+	vi.mocked(getSessionContext).mockResolvedValue({ userId: "laurel", activePageId: null });
 	vi.mocked(canPostAsPage).mockResolvedValue(true);
+	vi.mocked(prisma.post.findUnique).mockResolvedValue({ userId: "laurel" } as never);
+	vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "laurel" } as never);
 });
 
-describe("setContentVoiceAction", () => {
-	test("a page voice: re-places the draft on that page, as the current profile, with no refresh", async () => {
-		expect(await setContentVoiceAction({ kind: "post", id: "p1", pageId: "page-a" })).toEqual({ ok: true, data: undefined });
-		expect(canPostAsPage).toHaveBeenCalledWith("laurel", "page-a");
-		expect(updatePost).toHaveBeenCalledWith(expect.objectContaining({ actingPageId: "page-b" }), "p1", { asPageId: "page-a" });
+describe("switchProfileAction", () => {
+	test("a page you can act as writes the cookie and does not refresh", async () => {
+		expect(await switchProfileAction({ pageId: "page-a" })).toEqual({ ok: true, data: undefined });
+		expect(writeActingPage).toHaveBeenCalledWith("laurel", "page-a");
 		expect(refresh).not.toHaveBeenCalled();
 	});
 
-	test("your own voice: the draft goes back to your profile (placement reset)", async () => {
-		await setContentVoiceAction({ kind: "event", id: "e1", pageId: null });
-		expect(canPostAsPage).not.toHaveBeenCalled();
-		expect(updateEvent).toHaveBeenCalledWith(expect.anything(), "e1", { asPageId: null, pageId: null, showOnAuthorProfile: false });
-	});
-
-	test("a voice you can't act as → forbidden, nothing written", async () => {
+	test("a page you can't act as is refused and the cookie is untouched", async () => {
 		vi.mocked(canPostAsPage).mockResolvedValue(false);
-		expect(await setContentVoiceAction({ kind: "post", id: "p1", pageId: "page-a" })).toMatchObject({ ok: false, error: "forbidden" });
-		expect(updatePost).not.toHaveBeenCalled();
+		expect(await switchProfileAction({ pageId: "page-a" })).toMatchObject({ ok: false, error: "forbidden" });
+		expect(writeActingPage).not.toHaveBeenCalled();
 	});
 
-	test("a refused write (e.g. no longer a draft) → the error comes back, so the picker doesn't switch", async () => {
+	test("yourself clears the cookie", async () => {
+		await switchProfileAction({ pageId: null });
+		expect(canPostAsPage).not.toHaveBeenCalled();
+		expect(writeActingPage).toHaveBeenCalledWith("laurel", null);
+	});
+
+	test("a page voice re-places the draft, then writes the cookie", async () => {
+		await switchProfileAction({ pageId: "page-a", content: { kind: "post", id: "p1" } });
+		expect(updatePost).toHaveBeenCalledWith(expect.anything(), "p1", { asPageId: "page-a" });
+		expect(writeActingPage).toHaveBeenCalledWith("laurel", "page-a");
+		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	test("your own voice keeps the draft's page", async () => {
+		await switchProfileAction({ pageId: null, content: { kind: "event", id: "e1" } });
+		expect(updateEvent).toHaveBeenCalledWith(expect.anything(), "e1", { asPageId: null });
+		expect(updateEvent).not.toHaveBeenCalledWith(expect.anything(), "e1", expect.objectContaining({ pageId: null }));
+	});
+
+	test("a draft you didn't start cannot be spoken as yourself", async () => {
+		vi.mocked(prisma.post.findUnique).mockResolvedValue({ userId: "sam" } as never);
+		expect(await switchProfileAction({ pageId: null, content: { kind: "post", id: "p1" } })).toMatchObject({ ok: false, error: "forbidden" });
+		expect(updatePost).not.toHaveBeenCalled();
+		expect(writeActingPage).not.toHaveBeenCalled();
+	});
+
+	test("a refused write does not switch", async () => {
 		vi.mocked(updatePost).mockRejectedValue(new DomainError("Placement can only change while the post is a draft"));
-		expect((await setContentVoiceAction({ kind: "post", id: "p1", pageId: "page-a" })).ok).toBe(false);
-	});
-
-	test("an unknown kind → invalid, nothing written", async () => {
-		expect((await setContentVoiceAction({ kind: "page" as never, id: "x", pageId: null })).ok).toBe(false);
-		expect(updatePost).not.toHaveBeenCalled();
-		expect(updateEvent).not.toHaveBeenCalled();
+		expect((await switchProfileAction({ pageId: "page-a", content: { kind: "post", id: "p1" } })).ok).toBe(false);
+		expect(writeActingPage).not.toHaveBeenCalled();
 	});
 });

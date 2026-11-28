@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/utils/server/prisma";
 import { getPagesForUser } from "@/lib/utils/server/permission";
-import { getActivePageId } from "@/lib/utils/server/session";
+import { getSessionContext } from "@/lib/utils/server/session";
 import { unauthorized, serverError } from "@/lib/utils/errors";
 
 /**
@@ -38,8 +38,7 @@ export async function GET() {
 		// Get all pages for this user
 		const pages = await getPagesForUser(userId);
 
-		// Get active page ID from session
-		const activePageId = await getActivePageId();
+		const activePageId = (await getSessionContext())?.activePageId ?? null;
 
 		return NextResponse.json({
 			user: {

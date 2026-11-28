@@ -65,6 +65,7 @@ export function ModalShell({
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
+				if (e.defaultPrevented) return;
 				if (dismissible) onClose();
 				return;
 			}

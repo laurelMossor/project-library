@@ -60,6 +60,13 @@ export function PostToSelector({ pageId, showOnProfile, onChange }: Props) {
 		if (!nextOpen) setDraft(null);
 	}
 
+	const page = pages.find((p) => p.id === pageId);
+	const closedLabel = !pageId
+		? "Your profile"
+		: showOnProfile
+			? `${page?.name ?? "This page"} and your profile`
+			: (page?.name ?? "This page");
+
 	if (pages.length === 0) return null;
 
 	return (
@@ -69,6 +76,7 @@ export function PostToSelector({ pageId, showOnProfile, onChange }: Props) {
 			optionCount={optionCount}
 			open={open}
 			onOpenChange={setOpenAndMaybeRevert}
+			trigger={<span className="block w-full text-sm text-rich-brown">{closedLabel}</span>}
 		>
 			{empty && (
 				<p className="px-3 pt-2 text-xs text-alert-red">you must select at least one profile</p>

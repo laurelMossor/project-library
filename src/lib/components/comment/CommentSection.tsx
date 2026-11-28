@@ -50,7 +50,7 @@ function throwIfFailed(result: ActionResult<unknown>) {
  * Comments inherit the parent's viewability — the server page gates that.
  */
 export function CommentSection({ target, comments, ownerUserId, ownerPageId, isContentOwner, isLoggedIn, commentVoices }: CommentSectionProps) {
-	const { currentUser } = useActiveProfile();
+	const { currentUser, activePageId } = useActiveProfile();
 	const { run: add } = useAction(addCommentAction);
 	const { run: edit } = useAction(editCommentAction);
 	const { run: remove } = useAction(deleteCommentAction);
@@ -104,7 +104,7 @@ export function CommentSection({ target, comments, ownerUserId, ownerPageId, isC
 			<div className="mt-6">
 				{isLoggedIn ? (
 					<CommentComposer
-						onSubmit={async (content) => throwIfFailed(await add({ parent: target, content }))}
+						onSubmit={async (content) => throwIfFailed(await add({ parent: target, content, as: activePageId }))}
 						voices={commentVoices}
 						noun={target.kind}
 					/>

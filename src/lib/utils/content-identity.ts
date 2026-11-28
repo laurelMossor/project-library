@@ -19,3 +19,15 @@ export function contentIdentity(item: IdentityItem): { voice: CardUser | CardPag
 		placedIn: speakingAsPage ? null : item.page,
 	};
 }
+
+/** Who a Message link addresses: the page when it is speaking, otherwise the person. */
+export function voiceRef(item: { userId: string; asPageId: string | null }): { id: string; type: "user" | "page" } {
+	return item.asPageId ? { id: item.asPageId, type: "page" } : { id: item.userId, type: "user" };
+}
+
+/** Who can see a draft. A page-voiced draft is visible to that page's admins and editors. */
+export function draftAudience(pageName: string | null): string {
+	return pageName
+		? `Draft — admins and editors of ${pageName} can see this`
+		: "Draft — only you can see this";
+}

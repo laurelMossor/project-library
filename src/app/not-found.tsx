@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { CenteredLayout } from "@/lib/components/layout/CenteredLayout";
+import { ReloadOnProfileSwitch } from "@/lib/components/nav-bar/ReloadOnProfileSwitch";
 import { EXPLORE_PAGE, BUG_REPORT_FORM } from "@/lib/const/routes";
 
 export default function NotFound() {
 	return (
 		<CenteredLayout maxWidth="2xl">
+			<ReloadOnProfileSwitch />
 			<div className="py-20 text-center">
 				<h1 className="text-4xl font-bold text-rich-brown mb-4">
 					Page not found

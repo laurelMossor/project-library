@@ -26,6 +26,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		accessRequest: {
 			findFirst: vi.fn(),
 			findUnique: vi.fn(),
+			findMany: vi.fn(async () => []),
 			create: vi.fn(),
 			update: vi.fn(),
 			delete: vi.fn(),
@@ -34,7 +35,9 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		pageEmailInvite: {
 			count: vi.fn(),
 			updateMany: vi.fn(),
+			createMany: vi.fn(),
 			createManyAndReturn: vi.fn(),
+			findMany: vi.fn(async () => []),
 			findFirst: vi.fn(),
 			update: vi.fn(),
 		},

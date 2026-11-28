@@ -46,7 +46,7 @@ function previewText(c: ConversationSummary): string | null {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function MessagesPageView() {
-	const { currentUser, activeEntity, activePageId, loading: profileLoading } = useActiveProfile();
+	const { currentUser, activeEntity, activePageId } = useActiveProfile();
 
 	const [topTabs, setTopTabs] = useState<TabDef<TopTabId>[]>([INBOX_TAB]);
 	const [activeTop, setActiveTop] = useState<TopTabId>("dm");
@@ -119,7 +119,7 @@ export function MessagesPageView() {
 		setConversations((prev) => prev.filter((c) => c.id !== conversationId));
 	}, []);
 
-	if (profileLoading || !currentUser || !activeEntity) {
+	if (!currentUser || !activeEntity) {
 		return <p className="text-sm text-dusty-grey text-center py-12">Loading...</p>;
 	}
 

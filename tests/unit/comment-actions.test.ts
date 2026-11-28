@@ -58,7 +58,7 @@ function mockComment(row: { authorId: string; postId?: string | null; eventId?: 
 	} as never);
 }
 
-const onPost = (content: string) => addCommentAction({ parent: { kind: "post", id: "p1" }, content });
+const onPost = (content: string, as: string | null = null) => addCommentAction({ parent: { kind: "post", id: "p1" }, content, as });
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -93,7 +93,7 @@ describe("addCommentAction — auth + parent gate", () => {
 	test("PRIVATE event parent → not_found (event branch)", async () => {
 		asViewer("stranger");
 		mockEvent({ userId: "owner", pageId: null, status: "PUBLISHED", contentVisibility: "PRIVATE" });
-		const result = await addCommentAction({ parent: { kind: "event", id: "e1" }, content: "hi" });
+		const result = await addCommentAction({ parent: { kind: "event", id: "e1" }, content: "hi", as: null });
 		expect(result).toMatchObject({ ok: false, error: "not_found" });
 		expect(prisma.comment.create).not.toHaveBeenCalled();
 	});
@@ -117,7 +117,7 @@ describe("addCommentAction — auth + parent gate", () => {
 		mockPost(PUBLIC_POST);
 		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "EDITOR" } as never); // real getActingRole
 		vi.mocked(prisma.permission.findFirst).mockResolvedValue({ role: "EDITOR" } as never); // real canPostAsPage
-		expect(await onPost("hi")).toEqual({ ok: true, data: undefined });
+		expect(await onPost("hi", "page-x")).toEqual({ ok: true, data: undefined });
 		expect(prisma.comment.create).toHaveBeenCalledWith(expect.objectContaining({
 			data: expect.objectContaining({ authorId: "u1", asPageId: "page-x" }),
 		}));
@@ -136,7 +136,7 @@ describe("addCommentAction — auth + parent gate", () => {
 	test("a client asPageId is ignored — the voice is the session's profile", async () => {
 		asViewer("u1");
 		mockPost(PUBLIC_POST);
-		const result = await addCommentAction({ parent: { kind: "post", id: "p1" }, content: "hi", asPageId: "page-x" } as never);
+		const result = await addCommentAction({ parent: { kind: "post", id: "p1" }, content: "hi", as: null, asPageId: "page-x" } as never);
 		expect(result).toEqual({ ok: true, data: undefined });
 		expect(prisma.comment.create).toHaveBeenCalledWith(expect.objectContaining({
 			data: expect.objectContaining({ asPageId: null }),
@@ -150,7 +150,7 @@ describe("addCommentAction — auth + parent gate", () => {
 		// The person follows the owner; page-x does not. Only the page's edge counts while acting as it.
 		vi.mocked(prisma.follow.findFirst).mockImplementation((async (args: { where: { followerId: string | null } }) =>
 			args.where.followerId === "u1" ? { id: "f-personal" } : null) as never);
-		expect(await onPost("hi")).toMatchObject({ ok: false, error: "not_found" });
+		expect(await onPost("hi", "page-x")).toMatchObject({ ok: false, error: "not_found" });
 		expect(prisma.comment.create).not.toHaveBeenCalled();
 	});
 

@@ -41,14 +41,12 @@ describe("DropdownProfileSelector", () => {
 		expect(switchProfile).toHaveBeenCalledWith("guild", undefined);
 	});
 
-	test("with beforeSwitch, that profile's write runs before the switch", () => {
-		const thunk = vi.fn();
-		const beforeSwitch = vi.fn(() => thunk);
-		render(<DropdownProfileSelector label="Posting as" value={null} beforeSwitch={beforeSwitch} />);
+	test("with content, the switch carries that draft", () => {
+		const content = { kind: "post" as const, id: "p1" };
+		render(<DropdownProfileSelector label="Posting as" value={null} content={content} />);
 		open();
 		fireEvent.click(screen.getByRole("option", { name: /Studio/ }));
-		expect(beforeSwitch).toHaveBeenCalledWith("studio");
-		expect(switchProfile).toHaveBeenCalledWith("studio", { before: thunk });
+		expect(switchProfile).toHaveBeenCalledWith("studio", { content });
 	});
 
 	test("a profile that can't see the content is greyed out with its reason and can't be picked", () => {

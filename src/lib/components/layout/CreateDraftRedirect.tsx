@@ -13,7 +13,7 @@ type Props = {
 	 * Creates an empty draft speaking as the session's profile and returns its id. `to` is the
 	 * collection it was started from (the server decides the placement — see draftPlacement).
 	 */
-	create: (input: DraftTarget) => Promise<ActionResult<string>>;
+	create: (input: DraftTarget & { as: string | null }) => Promise<ActionResult<string>>;
 	/** Where the new draft is edited inline. */
 	detailHref: (id: string) => string;
 	noun: "post" | "event";
@@ -46,8 +46,9 @@ function CreateDraft({ create, detailHref, noun }: Props) {
 		const key = `${activePageId ?? ""}|${to ?? ""}`;
 		if (createdFor.current === key) return;
 		createdFor.current = key;
-		run({ to }).then((result) => {
+		run({ to, as: activePageId }).then((result) => {
 			if (result.ok) router.replace(detailHref(result.data));
+			else if (result.error === "conflict") router.refresh();
 		});
 		// Re-create only when the acting identity or target collection changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

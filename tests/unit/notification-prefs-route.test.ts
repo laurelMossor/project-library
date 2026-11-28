@@ -16,6 +16,13 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/permission", () => ({ canPostAsPage: vi.fn() }));
+vi.mock("@/lib/utils/server/visibility", () => ({
+	viewerContextFor: vi.fn(async (ctx: { userId: string; activePageId: string | null }) => ({
+		userId: ctx.userId,
+		actingPageId: ctx.activePageId,
+		memberPageIds: [],
+	})),
+}));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
@@ -69,14 +76,14 @@ describe("GET /api/me/notification-preferences", () => {
 describe("updateNotificationPrefsAction", () => {
 	test("anonymous → unauthorized, nothing written", async () => {
 		session.mockResolvedValue(null);
-		const result = await updateNotificationPrefsAction({ master: false });
+		const result = await updateNotificationPrefsAction({ master: false, as: null });
 		expect(result).toMatchObject({ ok: false, error: "unauthorized" });
 		expect(tx.notificationPreference.create).not.toHaveBeenCalled();
 	});
 
 	test("writes master + category prefs for the personal identity and returns the effective prefs", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: null });
-		const result = await updateNotificationPrefsAction({ master: false, categories: { COMMENTS: false, RSVPS: true } });
+		const result = await updateNotificationPrefsAction({ master: false, categories: { COMMENTS: false, RSVPS: true }, as: null });
 		expect(result.ok).toBe(true);
 		const created = tx.notificationPreference.create.mock.calls.map(([arg]) => arg.data);
 		expect(created).toEqual([
@@ -90,7 +97,7 @@ describe("updateNotificationPrefsAction", () => {
 	test("acting as a managed page writes that page's context", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: "pageX" });
 		canPost.mockResolvedValue(true);
-		await updateNotificationPrefsAction({ master: true });
+		await updateNotificationPrefsAction({ master: true, as: "pageX" });
 		expect(tx.notificationPreference.create.mock.calls[0][0].data).toMatchObject({
 			userId: "alice",
 			contextPageId: "pageX",
@@ -100,21 +107,21 @@ describe("updateNotificationPrefsAction", () => {
 	test("acting as a page you don't manage → forbidden, nothing written", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: "pageX" });
 		canPost.mockResolvedValue(false);
-		const result = await updateNotificationPrefsAction({ master: true });
+		const result = await updateNotificationPrefsAction({ master: true, as: "pageX" });
 		expect(result).toMatchObject({ ok: false, error: "forbidden" });
 		expect(tx.notificationPreference.create).not.toHaveBeenCalled();
 	});
 
 	test("unknown category → invalid, nothing written", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: null });
-		const result = await updateNotificationPrefsAction({ master: false, categories: { BOGUS: true } });
+		const result = await updateNotificationPrefsAction({ master: false, categories: { BOGUS: true }, as: null });
 		expect(result).toMatchObject({ ok: false, error: "invalid" });
 		expect(tx.notificationPreference.create).not.toHaveBeenCalled();
 	});
 
 	test("non-boolean master → invalid", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: null });
-		const result = await updateNotificationPrefsAction({ master: "yes" as never });
+		const result = await updateNotificationPrefsAction({ master: "yes" as never, as: null });
 		expect(result).toMatchObject({ ok: false, error: "invalid" });
 	});
 });

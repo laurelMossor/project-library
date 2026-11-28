@@ -42,10 +42,10 @@ item's own `contentVisibility` field and is intentionally out of scope for this 
 column is 3-value so a *future* per-item override is a pure UI addition — but today no route accepts a
 client content visibility.
 
-**Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
-a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
-`pageId` (the page is speaking). When it is null the human author is speaking, even if the post
-lives on a page. An admin or editor may post to a page or as that page; a member may post to a
+   **Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
+   a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
+   `pageId` (the page is speaking). When it is null the human author is speaking, even if the post
+   lives on a page. Speaking as yourself keeps the draft where it is. An admin or editor may post to a page or as that page; a member may post to a
 page only when it allows member posts, and never as the page. `showOnAuthorProfile` only changes
 where an author-voiced, to-page post also appears. It never changes who can see it.
 
@@ -71,11 +71,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    the session is on; the server takes the voice from the session, never from a client `asPageId`
    (`draftPlacement`, `addComment`). Picking a voice — a draft's author, "Commenting as" — switches
    you to that profile through the same `switchProfile` as the nav, so the nav changes with it. The
-   session's profile changes through **one door**: NextAuth's `update()`, whose `jwt` callback checks
-   the role — never a Server Action writing the cookie, because a render inside that action's request
-   still reads the old cookie and draws the page as the previous profile. A draft's new author is a
-   content write that runs first and doesn't refresh (`changeContentVoice`), then the switch, then
-   one refresh as the new profile. A comment's voice
+   session's profile changes through **one door**: `switchProfileAction`, which checks the role and
+   writes the `acting_page` cookie. A render in that request reads the cookie, so the page draws as
+   the new profile. A draft's new author is part of that same request. An action that speaks as a
+   profile (`speakingAction`) also requires the screen's profile, and refuses when they differ. A comment's voice
    picker greys out, with a reason, any profile that can't see the thread (`voicesThatCanView`); the
    nav switcher stays open. Acting as a page, "+ Create" shows only on that page.
 
