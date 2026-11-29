@@ -9,6 +9,7 @@
 //   ADMIN         → management: members, roles, privacy, destructive/config  → canManagePage
 //   ADMIN/EDITOR  → act as the page: author content, message, comment         → canPostAsPage
 //                   (canActAsEntity = that same tier, plus "be the user" for a User entity)
+import { cache } from "react";
 import { prisma } from "./prisma";
 import { PermissionRole, ResourceType, type Page, type Prisma, type User } from "@prisma/client";
 import { ACTING_ROLES, isActingRole } from "@/lib/const/roles";
@@ -36,10 +37,10 @@ export async function canPostAsPage(userId: string, pageId: string): Promise<boo
  * The caller's role on a page when they may act as it (ADMIN or EDITOR).
  * One permission read. Null for a member, or when they have no row.
  */
-export async function getActingRole(userId: string, pageId: string): Promise<PermissionRole | null> {
+export const getActingRole = cache(async (userId: string, pageId: string): Promise<PermissionRole | null> => {
   const role = await getUserPermission(userId, pageId, ResourceType.PAGE);
   return role && isActingRole(role) ? role : null;
-}
+});
 
 type ContentAuthority = { userId: string; asPageId?: string | null; pageId?: string | null };
 
@@ -126,26 +127,6 @@ export async function getMemberPageIds(userId: string): Promise<string[]> {
     select: { resourceId: true },
   });
   return perms.map((p) => p.resourceId);
-}
-
-/**
- * Batched `getMemberPageIds`: for many users at once, a `userId → pageIds[]` map (any
- * role, no filter). Users with no page roles are absent from the map. Used by the email
- * flush, which resolves membership for a whole batch of recipients in one query.
- */
-export async function getMemberPageIdsForUsers(userIds: string[]): Promise<Map<string, string[]>> {
-  const map = new Map<string, string[]>();
-  if (userIds.length === 0) return map;
-  const perms = await prisma.permission.findMany({
-    where: { userId: { in: userIds }, resourceType: ResourceType.PAGE },
-    select: { userId: true, resourceId: true },
-  });
-  for (const p of perms) {
-    const list = map.get(p.userId) ?? [];
-    list.push(p.resourceId);
-    map.set(p.userId, list);
-  }
-  return map;
 }
 
 /**

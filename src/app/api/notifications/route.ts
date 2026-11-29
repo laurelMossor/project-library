@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionContext } from "@/lib/utils/server/session";
-import { getViewerContext } from "@/lib/utils/server/visibility";
+import { viewerFor } from "@/lib/utils/server/visibility";
 import { getNotificationsForUser } from "@/lib/utils/server/notification";
 import type { NotificationContextKey } from "@/lib/types/notification";
 import { unauthorized, serverError } from "@/lib/utils/errors";
@@ -17,8 +17,8 @@ export async function GET(request: Request) {
 		if (!ctx) return unauthorized();
 
 		const context = (new URL(request.url).searchParams.get("context") ?? "personal") as NotificationContextKey;
-		// Recipient IS the viewer (list is scoped to the session user), so the title gate uses this viewer.
-		const viewer = await getViewerContext();
+		// Titles are read as the bell being opened, not whichever profile the session is on.
+		const viewer = await viewerFor(ctx.userId, context === "personal" ? null : context);
 		const items = await getNotificationsForUser(ctx.userId, context, viewer);
 		return NextResponse.json({ items });
 	} catch (error) {

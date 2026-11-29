@@ -52,13 +52,13 @@ describe("resolveSession", () => {
 		expect(out.user?.email).toBe("alice@example.com");
 	});
 
-	test("valid epoch with activePageId → carried onto the session", async () => {
+	test("a token that still names a page does not put that page on the session", async () => {
 		findUnique.mockResolvedValue({ tokenVersion: 2 } as never);
 		const out = await resolveSession(
 			makeSession(),
 			{ sub: "user-1", tokenVersion: 2, activePageId: "page-9" } as never,
 		);
 		expect(out.user?.id).toBe("user-1");
-		expect((out.user as { activePageId?: string })?.activePageId).toBe("page-9");
+		expect((out.user as { activePageId?: string }).activePageId).toBeUndefined();
 	});
 });

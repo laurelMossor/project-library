@@ -18,7 +18,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: {
 		post: { findUnique: vi.fn() },
 		event: { findUnique: vi.fn() },
-		permission: { findMany: vi.fn(), findFirst: vi.fn() },
+		permission: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
 		follow: { findFirst: vi.fn() },
 		comment: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), delete: vi.fn(), update: vi.fn() },
 		handle: { findMany: vi.fn() },
@@ -36,9 +36,9 @@ import { getSessionContext } from "@/lib/utils/server/session";
 
 // --- seam helpers -----------------------------------------------------------
 
-/** Set the session identity (null = anonymous). */
-function asViewer(userId: string | null) {
-	vi.mocked(getSessionContext).mockResolvedValue(userId ? { userId, activePageId: null } : (null as never));
+/** Set the session identity (null = anonymous), optionally pointed at a page. */
+function asViewer(userId: string | null, activePageId: string | null = null) {
+	vi.mocked(getSessionContext).mockResolvedValue(userId ? { userId, activePageId } : (null as never));
 }
 
 type PostRow = { userId: string; pageId: string | null; status: "DRAFT" | "PUBLISHED"; contentVisibility: string };
@@ -58,12 +58,13 @@ function mockComment(row: { authorId: string; postId?: string | null; eventId?: 
 	} as never);
 }
 
-const onPost = (content: string, asPageId?: string) => addCommentAction({ parent: { kind: "post", id: "p1" }, content, asPageId });
+const onPost = (content: string, as: string | null = null) => addCommentAction({ parent: { kind: "post", id: "p1" }, content, as });
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(prisma.permission.findMany).mockResolvedValue([] as never); // viewer manages no pages
 	vi.mocked(prisma.permission.findFirst).mockResolvedValue(null as never); // no ADMIN/EDITOR
+	vi.mocked(prisma.permission.findUnique).mockResolvedValue(null as never); // no role → viewer is the person
 	vi.mocked(prisma.follow.findFirst).mockResolvedValue(null as never); // no follow edge
 	vi.mocked(prisma.comment.findMany).mockResolvedValue([] as never);
 	vi.mocked(prisma.comment.create).mockResolvedValue({ id: "c1", authorId: "owner", content: "hi" } as never);
@@ -92,7 +93,7 @@ describe("addCommentAction — auth + parent gate", () => {
 	test("PRIVATE event parent → not_found (event branch)", async () => {
 		asViewer("stranger");
 		mockEvent({ userId: "owner", pageId: null, status: "PUBLISHED", contentVisibility: "PRIVATE" });
-		const result = await addCommentAction({ parent: { kind: "event", id: "e1" }, content: "hi" });
+		const result = await addCommentAction({ parent: { kind: "event", id: "e1" }, content: "hi", as: null });
 		expect(result).toMatchObject({ ok: false, error: "not_found" });
 		expect(prisma.comment.create).not.toHaveBeenCalled();
 	});
@@ -111,11 +112,45 @@ describe("addCommentAction — auth + parent gate", () => {
 		expect(prisma.comment.create).toHaveBeenCalled();
 	});
 
-	test("commenting as a page the viewer lacks ADMIN/EDITOR on → forbidden (real canPostAsPage)", async () => {
+	test("acting as a page you edit → the comment speaks as that page (voice from the session)", async () => {
+		asViewer("u1", "page-x");
+		mockPost(PUBLIC_POST);
+		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "EDITOR" } as never); // real getActingRole
+		vi.mocked(prisma.permission.findFirst).mockResolvedValue({ role: "EDITOR" } as never); // real canPostAsPage
+		expect(await onPost("hi", "page-x")).toEqual({ ok: true, data: undefined });
+		expect(prisma.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+			data: expect.objectContaining({ authorId: "u1", asPageId: "page-x" }),
+		}));
+	});
+
+	test("session points at a page you can't act as → you speak as yourself, never the page", async () => {
+		asViewer("u1", "page-x");
+		mockPost(PUBLIC_POST);
+		// No manage role on the page (beforeEach), so viewerFor drops it.
+		expect(await onPost("hi")).toEqual({ ok: true, data: undefined });
+		expect(prisma.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+			data: expect.objectContaining({ asPageId: null }),
+		}));
+	});
+
+	test("a client asPageId is ignored — the voice is the session's profile", async () => {
 		asViewer("u1");
-		mockPost(PUBLIC_POST); // parent viewable → forbidden (not not_found)
-		vi.mocked(prisma.permission.findFirst).mockResolvedValue(null as never); // no manage role on the page
-		expect(await onPost("hi", "page-x")).toMatchObject({ ok: false, error: "forbidden" });
+		mockPost(PUBLIC_POST);
+		const result = await addCommentAction({ parent: { kind: "post", id: "p1" }, content: "hi", as: null, asPageId: "page-x" } as never);
+		expect(result).toEqual({ ok: true, data: undefined });
+		expect(prisma.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+			data: expect.objectContaining({ asPageId: null }),
+		}));
+	});
+
+	test("acting as a page that can't see a PRIVATE post → not_found, even though the person could", async () => {
+		asViewer("u1", "page-x");
+		mockPost({ userId: "owner", pageId: null, status: "PUBLISHED", contentVisibility: "PRIVATE" });
+		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "ADMIN" } as never);
+		// The person follows the owner; page-x does not. Only the page's edge counts while acting as it.
+		vi.mocked(prisma.follow.findFirst).mockImplementation((async (args: { where: { followerId: string | null } }) =>
+			args.where.followerId === "u1" ? { id: "f-personal" } : null) as never);
+		expect(await onPost("hi", "page-x")).toMatchObject({ ok: false, error: "not_found" });
 		expect(prisma.comment.create).not.toHaveBeenCalled();
 	});
 

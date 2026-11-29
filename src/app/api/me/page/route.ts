@@ -20,9 +20,8 @@ export async function GET() {
 			return notFound("No active page set. Currently acting as personal identity.");
 		}
 
-		// Re-verify the caller may act as this page — activePageId comes from the JWT, which
-		// can be set client-side via updateSession without going through the validated route.
-		// One permission read. A member, or a missing row, is the same 404 as a missing page.
+		// Re-verify the caller may act as this page. The cookie is checked in getSessionContext;
+		// this is the same check again for the full page payload.
 		const role = await getActingRole(ctx.userId, ctx.activePageId);
 		if (!role) {
 			return notFound("Active page not found");

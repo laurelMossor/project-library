@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import { CollectionItem } from "@/lib/types/collection";
 import { fetchEvents } from "@/lib/utils/event-client";
 import { fetchPosts } from "@/lib/utils/post-client";
@@ -11,9 +12,16 @@ import { useFilterParams } from "@/lib/hooks/useFilterParams";
 import { CollectionPage } from "@/lib/components/collection/CollectionPage";
 import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { WelcomeBanner } from "@/lib/components/onboarding/WelcomeBanner";
+import { Notice } from "@/lib/components/ui/Notice";
 
 export default function ExplorePage() {
 	const { initialFilters, initialSearch, updateUrl } = useFilterParams();
+	const notice = useSearchParams().get("notice");
+	// Latch once. The filter sync rewrites the URL and drops the param; the strip still runs its timer.
+	const [showHiddenNotice, setShowHiddenNotice] = useState(false);
+	useEffect(() => {
+		if (notice === "hidden") setShowHiddenNotice(true);
+	}, [notice]);
 
 	const [events, setEvents] = useState<EventItem[]>([]);
 	const [posts, setPosts] = useState<PostCollectionItem[]>([]);
@@ -100,7 +108,11 @@ export default function ExplorePage() {
 	};
 
 	return (
-		<PageLayout>
+		<>
+			{showHiddenNotice && (
+				<Notice>That page isn&apos;t available to the profile you&apos;re browsing as.</Notice>
+			)}
+			<PageLayout>
 			<WelcomeBanner />
 			<CollectionPage
 				title="Explore"
@@ -120,6 +132,7 @@ export default function ExplorePage() {
 				onTagsChange={setSelectedTags}
 				availableTags={availableTags}
 			/>
-		</PageLayout>
+			</PageLayout>
+		</>
 	);
 }

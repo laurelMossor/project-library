@@ -4,7 +4,8 @@
 import { prisma } from "./prisma";
 import { getUserById, publicUserEmbedFields } from "./user";
 import { DomainError } from "./domain-error";
-import { requireViewableEvent, viewerContextFor } from "./visibility";
+import type { SessionContext } from "./session";
+import { requireViewableEvent, viewerFor } from "./visibility";
 import { emitActivity, type EntityRef, type ActorRef } from "./activity";
 import { validateRsvpData } from "@/lib/validations";
 import { getUserDisplayName } from "@/lib/types/user";
@@ -166,13 +167,14 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
  * DomainError. Notifies the host only on a NEW RSVP — editing must not re-notify.
  */
 export async function submitRsvp(
-	userId: string | null,
+	ctx: SessionContext | null,
 	eventId: string,
 	input: { status: RsvpStatus; name?: string; email?: string; guests?: RsvpCreateInput["guests"] },
 ): Promise<RsvpItem> {
+	const userId = ctx?.userId ?? null;
 	// A viewer who can't see the event (missing / PRIVATE / another owner's draft) gets not_found BEFORE
 	// the published-state check, so a non-owner can't tell an unpublished draft from a missing event.
-	const viewer = userId ? await viewerContextFor(userId) : { userId: null, memberPageIds: [] };
+	const viewer = await viewerFor(userId, ctx?.activePageId ?? null);
 	const event = await requireViewableEvent(eventId, viewer);
 	if (!event) throw new DomainError("Event not found", "not_found");
 	if (event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");

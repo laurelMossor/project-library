@@ -42,10 +42,11 @@ item's own `contentVisibility` field and is intentionally out of scope for this 
 column is 3-value so a *future* per-item override is a pure UI addition — but today no route accepts a
 client content visibility.
 
-**Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
-a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
-`pageId` (the page is speaking). When it is null the human author is speaking, even if the post
-lives on a page. An admin or editor may post to a page or as that page; a member may post to a
+   **Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
+   a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
+   `pageId` (the page is speaking). When it is null the human author is speaking, even if the post
+   lives on a page. Speaking as yourself keeps the draft where it is, and only the person who started
+the draft may take that voice (`changeContentVoice`). An admin or editor may post to a page or as that page; a member may post to a
 page only when it allows member posts, and never as the page. `showOnAuthorProfile` only changes
 where an author-voiced, to-page post also appears. It never changes who can see it.
 
@@ -55,6 +56,40 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 
 1. **One layer, no scattered checks.** Visibility decisions come from `visibility.ts` helpers. A
    route must never re-implement "is this PRIVATE and am I a follower" inline.
+
+1a. **You see what the profile you're on can see: its own content, what it follows, and the pages it holds a role on.**
+   On your personal profile that is your own content, the people and pages you follow, and every page
+   you are an admin, editor, or member of. Acting as a page, it is that page's own content and what
+   that page follows. Pages hold no roles, so another page you belong to is not visible until you
+   switch back to yourself. A notification is read as the profile it was sent to (`contextPageId`),
+   never as whoever triggered it. Laurel admins Page A and is a member of private Page C: as Laurel
+   she sees both; acting as Page A she sees Page A and what Page A follows, and Page C comes back
+   when she switches to herself. Editing, deleting, and pinning still come from your roles, and you
+   have to be able to see something before you can change it. Build the viewer with `viewerFor` /
+   `getViewerContext` — never from a bare user id.
+
+   **The cookie is the browsing profile; a tab speaks as the profile it shows.** The `acting_page`
+   cookie is the last profile you switched to, and a refresh or a full page load renders as that
+   profile. Known gap: an in-app link click renders the new page as the cookie's profile but keeps
+   the nav, so a stale tab can mix two profiles until its next save, switch, or reload. A new post, event, comment, follow, or notification setting speaks as the tab's `as`
+   (`speakingAction`), checked with `actingViewer` — a page this person can't act as is refused,
+   never rewritten as the person. A missing `as` writes nothing. Picking a voice — a draft's author,
+   "Commenting as" — switches you to that profile through the same `switchProfile` as the nav, so the
+   nav changes with it. The browsing profile changes through **one door**: `switchProfileAction`,
+   which checks the role through `actingViewer` and writes the `acting_page` cookie. A render in that
+   request reads the cookie, so the page draws as the new profile. A draft's new author is part of
+   that same request. A refresh that would be Not found — the browsing profile can't see the page —
+   goes to Explore instead. A typed visit to that URL still shows Not found. A comment's voice
+   picker greys out, with a reason, any profile that can't see the thread (`voicesThatCanView`); the
+   nav switcher stays open. Acting as a page, "+ Create" shows only on that page.
+
+   **A draft is visible to a profile that may edit it** (`isContentOwner`): as yourself, your own
+   drafts plus page-voiced drafts of pages you edit; acting as a page, only that page's drafts. The
+   normal content gate still applies — the profile that speaks a draft can always see it. The
+   event attendee list follows the same rule, and so does a page's collection: it lists exactly the
+   drafts this profile could open (`draftsOnPageWhere`, through the same `canEditPageVoice`), so an
+   editor sees the page's drafts and a member sees their own to-page draft. An event's updates
+   copy its placement the way a post's replies do (`copyPlacementToDescendants`).
 
 2. **Content-authoritative enforcement.** Content gates (`canViewPost`/`canViewEvent`) read the
    *content's own* `visibility`. The profile's privacy governs the profile view + the default new
@@ -97,9 +132,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    (PATCH/DELETE): gate viewability first (→ 404), then authorize the edit (→ 403 only for
    viewable-but-not-editable). Use `requireViewableEvent` / `requireViewablePost`.
 
-7a. **A LOCKED profile hides its collection everywhere.** A PRIVATE-profile page's JSON collection
-   routes (`/api/pages/[id]/posts`, `/events`) gate on `requireViewableProfile` and 404 for
-   non-edge viewers, matching the SSR stub — the JSON API must not serve what the page view hides.
+7a. **A LOCKED profile hides its collection everywhere.** A page's collection is served only by its
+   profile page, which renders the LOCKED stub for non-edge viewers. There is no JSON collection
+   route; if one is ever added, it must gate on `requireViewableProfile` (404 for non-edge viewers)
+   and use the same getters — an API must not serve what the page view hides.
 
 8. **Embeds carry only attribution fields.** Nested selects on another entity ship
    `publicUserEmbedFields` / `publicPageEmbedFields` (id/handle/name/avatar) — never bio, location,
@@ -139,7 +175,9 @@ where an author-voiced, to-page post also appears. It never changes who can see 
     appears; `authorProfilePlacementWhere` still requires the viewer to be able to see it on that
     page. Following the author is not enough to see a private page's member post. Placement
     (`pageId` / `asPageId` / `showOnAuthorProfile`) can change only while the post is a DRAFT, and
-    a reply copies its parent's placement.
+    a reply copies its parent's placement. The author gets no shortcut either: an author removed
+    from a private page loses sight of their posts there, like any non-member. A page admin can
+    still delete them.
 
 ---
 
@@ -158,10 +196,18 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | one entity's OWN collection | `collectionVisibilityWhere(kind, id, viewer)` (LISTED+UNLISTED, +PRIVATE if edge) |
 | an author's profile, including posts they wrote to a page | `authorProfilePlacementWhere(viewer)` OR'd with the personal-post clause. Never use `collectionVisibilityWhere("USER")` alone for that — it returns `{}` to the author's followers and would leak a private page's posts |
 | a new child's visibility | `resolveParentVisibility(userId, pageId?, eventId?, parentPostId?)` |
-| a page's own collection JSON | gate on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
+| a page's own collection | `getPostsByPage` / `getEventsByPage` with the viewer (drafts via `draftsOnPageWhere`); gate any API on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
+| "may this profile edit what a page speaks?" | `canEditPageVoice(viewer, pageId)` — the one owner behind `isContentOwner` and `draftsOnPageWhere` |
 | a profile's contentVisibility changed | `syncDescendantVisibility(type, id, contentVis, tx)` |
 | "who may see this owned content" | `canViewByOwnerEdge(ownerUserId, pageId, viewer)` (used inside the post/event gates) |
-| building request context | `getViewerContext()` — call once at the top of a handler |
+| gating an already-fetched detail row | `isPostViewable` / `isEventViewable` (draft gate + content gate) |
+| "is this the viewer's own profile?" | `isViewerProfile(viewer, ref)` — your personal profile isn't yours while acting as a page |
+| showing a page's manage controls | `canManageFromProfile(viewer, pageId)` — yourself (by role) or acting as that page |
+| which voices may comment on this item | `voicesThatCanView(userId, object)` — the rest are greyed out |
+| building request context | `getViewerContext()` — call once at the top of a handler. It is the browsing profile (the cookie, role checked) |
+| saving something that speaks as a profile | `speakingAction` (`action.ts`) — its `viewer` is the profile the tab shows |
+| checking one exact page voice | `actingViewer(userId, pageId)` — null when they can't act as it; unlike `viewerFor`, it never falls back to the person |
+| a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` — the profile the notice was sent to, never the sender's session |
 
 Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the single source for
 "what's in feeds" / "what's on a profile" — reference them, don't inline literal enum sets.
@@ -170,9 +216,10 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 
 ## 3. Checklist for adding or changing a data route
 
-- [ ] Built `viewer` once via `getViewerContext()`.
+- [ ] Built `viewer` once via `getViewerContext()` (or `viewerFor` for a notification recipient). Never from a bare user id.
 - [ ] **Profile detail:** gated with `requireViewableProfile` / `resolveProfileAccess`. The stub is identity-only.
-- [ ] **Content detail:** gated with `canViewPost` / `canViewEvent`; not-viewable → **404**. DRAFT content only for whoever `canEditContent` allows: a current editor when it is spoken as a page, otherwise its author.
+- [ ] **Content detail:** gated with `isPostViewable` / `isEventViewable` (or `requireViewable*`); not-viewable → **404**. DRAFT content only for a profile `isContentOwner` allows: acting as a page, that page's own; as yourself, what `canEditContent` allows.
+- [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
 - [ ] **Content list:** the visibility clause is a `*ListWhere` / `collectionVisibilityWhere` fragment and nothing widens it.
 - [ ] **Create/PATCH content:** never accept a client `visibility`; derive via the util. Re-parent re-derives.
 - [ ] **Embeds** use the attribution-only selectors.

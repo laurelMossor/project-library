@@ -19,10 +19,13 @@
 //
 // Do NOT scatter visibility checks into individual route handlers — add them here.
 
+import { cache } from "react";
 import { ContentVisibility, ProfileVisibility } from "@prisma/client";
 import { prisma } from "./prisma";
-import { getSessionContext } from "./session";
-import { canEditContent, getMemberPageIds, getMemberPageIdsForUsers } from "./permission";
+import { getSessionContext, type SessionContext } from "./session";
+import { canManagePage, canPostAsPage, getActingRole, getManagedPageIds, getMemberPageIds } from "./permission";
+import { followerColumns } from "./follow-edge";
+import { descendantPostsWhere } from "./content-tree";
 
 type ProfileKind = "USER" | "PAGE";
 
@@ -39,40 +42,103 @@ export const PROFILE_COLLECTION_VISIBILITY: ContentVisibility[] = [
 // ---------------------------------------------------------------------------
 
 export type ViewerContext = {
+  /** The signed-in person. Editing authority stays theirs; what they see does not. */
   userId: string | null;
-  /** pageIds where the viewer holds any Permission row (ADMIN/EDITOR/MEMBER) */
+  /**
+   * The page they are acting as, already checked (admin or editor). Null means the personal
+   * profile. Required so a viewer built without it fails to compile.
+   */
+  actingPageId: string | null;
+  /**
+   * Pages whose private content this profile sees because it holds a role there.
+   * Personal: every page the person belongs to. Acting as a page: that page only.
+   */
   memberPageIds: string[];
 };
 
-/** Build the viewer context for the current request. Call once at the top of a route handler. */
-export async function getViewerContext(): Promise<ViewerContext> {
-  const session = await getSessionContext();
-  if (!session) return { userId: null, memberPageIds: [] };
-  return viewerContextFor(session.userId);
+const ANONYMOUS: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+
+/**
+ * The viewer for exactly this page, or null when this person may not act as it (admin or editor).
+ * Unlike `viewerFor`, this never falls back to the person — a write that asked to speak as a page
+ * must refuse rather than go out under the person's name.
+ */
+export const actingViewer = cache(async (userId: string, pageId: string): Promise<ViewerContext | null> =>
+  (await getActingRole(userId, pageId)) ? { userId, actingPageId: pageId, memberPageIds: [pageId] } : null);
+
+/**
+ * The one viewer. `pageId` is kept only when this person may act as that page (admin or editor);
+ * otherwise the viewer is the person, with all of their roles. A page sees its own content because
+ * it is the only entry in `memberPageIds`.
+ */
+export const viewerFor = cache(async (userId: string | null, pageId: string | null): Promise<ViewerContext> => {
+  if (!userId) return ANONYMOUS;
+  return (pageId && (await actingViewer(userId, pageId)))
+    || { userId, actingPageId: null, memberPageIds: await getMemberPageIds(userId) };
+});
+
+/** The profile this viewer is: the page they're acting as, or the person. */
+export function profileRef(viewer: ViewerContext): { type: "USER" | "PAGE"; id: string } | null {
+  if (!viewer.userId) return null;
+  return viewer.actingPageId ? { type: "PAGE", id: viewer.actingPageId } : { type: "USER", id: viewer.userId };
 }
 
-/** Viewer context for a known signed-in user — for Server Actions, which already hold the session. */
-export async function viewerContextFor(userId: string): Promise<ViewerContext & { userId: string }> {
-  return { userId, memberPageIds: await getMemberPageIds(userId) };
+/** Is `ref` the profile this viewer is on? Your personal profile is not yours while acting as a page. */
+export function isViewerProfile(viewer: ViewerContext, ref: { type: "USER" | "PAGE"; id: string }): boolean {
+  const own = profileRef(viewer);
+  return own !== null && own.type === ref.type && own.id === ref.id;
+}
+
+/**
+ * May this viewer manage the page from the profile they're on? As themselves (their role decides),
+ * or while acting as that page. Acting as another page, no — switch first. For the manage controls.
+ */
+export async function canManageFromProfile(viewer: ViewerContext, pageId: string): Promise<boolean> {
+  if (!viewer.userId) return false;
+  if (viewer.actingPageId && viewer.actingPageId !== pageId) return false;
+  return canManagePage(viewer.userId, pageId);
+}
+
+/** Build the viewer context for the current request. Call once at the top of a route handler. */
+export const getViewerContext = cache(async (): Promise<ViewerContext> => {
+  const session = await getSessionContext();
+  if (!session) return ANONYMOUS;
+  return viewerFor(session.userId, session.activePageId);
+});
+
+/** Viewer for a Server Action, which already holds the session. */
+export async function viewerContextFor(ctx: SessionContext): Promise<ViewerContext & { userId: string }> {
+  const viewer = await viewerFor(ctx.userId, ctx.activePageId);
+  return viewer as ViewerContext & { userId: string };
 }
 
 // ---------------------------------------------------------------------------
 // Relationship primitives — the single source of truth for "who is related"
 // ---------------------------------------------------------------------------
 
-/** Does `viewerId` follow user `userId`? */
-export async function isFollower(viewerId: string, userId: string): Promise<boolean> {
+/** The follow-edge columns for the profile this viewer is on. Null when anonymous. */
+function viewerFollowerColumns(viewer: ViewerContext): ReturnType<typeof followerColumns> | null {
+  const profile = profileRef(viewer);
+  return profile ? followerColumns(profile) : null;
+}
+
+/** Does this viewer's profile follow user `userId`? */
+export async function isFollower(viewer: ViewerContext, userId: string): Promise<boolean> {
+  const follower = viewerFollowerColumns(viewer);
+  if (!follower) return false;
   const follow = await prisma.follow.findFirst({
-    where: { followerId: viewerId, followingUserId: userId },
+    where: { ...follower, followingUserId: userId },
     select: { id: true },
   });
   return follow !== null;
 }
 
-/** Does `viewerId` follow page `pageId`? */
-export async function isFollowingPage(viewerId: string, pageId: string): Promise<boolean> {
+/** Does this viewer's profile follow page `pageId`? */
+export async function isFollowingPage(viewer: ViewerContext, pageId: string): Promise<boolean> {
+  const follower = viewerFollowerColumns(viewer);
+  if (!follower) return false;
   const follow = await prisma.follow.findFirst({
-    where: { followerId: viewerId, followingPageId: pageId },
+    where: { ...follower, followingPageId: pageId },
     select: { id: true },
   });
   return follow !== null;
@@ -85,8 +151,10 @@ export function isMember(viewer: ViewerContext, pageId: string): boolean {
 
 /**
  * May the viewer see PRIVATE content owned by `ownerUserId` (and optionally hosted by
- * `pageId`)? Owner, page member/follower (page-owned), or owner-follower (standalone).
- * Single source for the post/event edge check so the two gates can't drift.
+ * `pageId`)? Page-hosted: a member or follower of the page — the author gets no shortcut, so an
+ * author removed from a private page loses sight of their posts there. Personal: the owner on
+ * their own profile, or a follower. Single source for the post/event edge check so the two
+ * gates can't drift.
  */
 async function canViewByOwnerEdge(
   ownerUserId: string,
@@ -94,12 +162,12 @@ async function canViewByOwnerEdge(
   viewer: ViewerContext,
 ): Promise<boolean> {
   if (!viewer.userId) return false;
-  if (viewer.userId === ownerUserId) return true;
   if (pageId) {
     if (isMember(viewer, pageId)) return true;
-    return isFollowingPage(viewer.userId, pageId);
+    return isFollowingPage(viewer, pageId);
   }
-  return isFollower(viewer.userId, ownerUserId);
+  if (isViewerProfile(viewer, { type: "USER", id: ownerUserId })) return true;
+  return isFollower(viewer, ownerUserId);
 }
 
 // ---------------------------------------------------------------------------
@@ -115,12 +183,12 @@ export async function canViewProfile(
   if (entity.profileVisibility !== ProfileVisibility.PRIVATE) return true;
   if (!viewer.userId) return false;
   if (kind === "USER") {
-    if (viewer.userId === entity.id) return true;
-    return isFollower(viewer.userId, entity.id);
+    if (isViewerProfile(viewer, { type: "USER", id: entity.id })) return true;
+    return isFollower(viewer, entity.id);
   }
-  // PAGE — membership or a follow edge grants access
+  // PAGE — a role on it (this profile's), or a follow edge from this profile
   if (isMember(viewer, entity.id)) return true;
-  return isFollowingPage(viewer.userId, entity.id);
+  return isFollowingPage(viewer, entity.id);
 }
 
 /** Thin wrapper — see canViewProfile. */
@@ -233,31 +301,45 @@ export async function requireViewableProfile(
 }
 
 /**
- * Is the viewer allowed to see this content while it is still a DRAFT? Same rule as
- * `canEditContent`: a current editor when it is spoken as a page, otherwise the author.
- * A page editor does not see a member's draft posted to the page. `asPageId` must be
- * loaded — without it, only the author matches.
+ * May the profile this viewer is on edit what `pageId` speaks? Acting as that page: yes
+ * (`viewerFor` already checked the role, and it is the only place that sets `actingPageId`).
+ * Acting as a different page: no, with no role lookup. On the personal profile: an admin or
+ * editor of the page (`canPostAsPage`). The one owner of the page-voice half of the draft rule:
+ * opening a draft (isContentOwner) and listing drafts (draftsOnPageWhere) both go through it.
+ */
+export async function canEditPageVoice(viewer: ViewerContext, pageId: string): Promise<boolean> {
+  if (!viewer.userId) return false;
+  if (viewer.actingPageId) return viewer.actingPageId === pageId;
+  return canPostAsPage(viewer.userId, pageId);
+}
+
+/**
+ * May the profile this viewer is on edit this content — and so see it while it is a DRAFT?
+ * Spoken as a page: canEditPageVoice. In the author's own voice: the author, on their personal
+ * profile. So a page editor does not see a member's draft posted to the page, and a member does not
+ * see a page-voiced draft. `asPageId` must be loaded — without it, only the author matches.
  */
 export async function isContentOwner(
   viewer: ViewerContext,
   content: { userId: string; asPageId?: string | null },
 ): Promise<boolean> {
   if (!viewer.userId) return false;
-  return canEditContent(viewer.userId, content);
+  if (content.asPageId) return canEditPageVoice(viewer, content.asPageId);
+  return !viewer.actingPageId && viewer.userId === content.userId;
 }
 
 /**
- * Page-collection draft filter. Published rows always stay. When drafts are
- * included, a draft is kept only if the page is speaking (`asPageId` set) or
- * the viewer wrote it. Another member's unpublished post stays out of the payload.
+ * Page-collection draft filter: the drafts on `pageId` this profile could open (isContentOwner), and
+ * no others. Published rows always stay. A draft spoken as the page only when `mayEditPageVoice`
+ * (the caller's canEditPageVoice for this page). A draft in the viewer's own voice only on their
+ * personal profile. Another member's unpublished post stays out of the payload.
  */
-export function draftsOnPageWhere(includeDrafts: boolean, viewer?: ViewerContext): object {
-  if (!includeDrafts) return { status: "PUBLISHED" };
+export function draftsOnPageWhere(pageId: string, viewer: ViewerContext | undefined, mayEditPageVoice: boolean): object {
   return {
     OR: [
       { status: "PUBLISHED" },
-      { asPageId: { not: null } },
-      ...(viewer?.userId ? [{ userId: viewer.userId }] : []),
+      ...(mayEditPageVoice ? [{ asPageId: pageId }] : []),
+      ...(viewer?.userId && !viewer.actingPageId ? [{ userId: viewer.userId, asPageId: null }] : []),
     ],
   };
 }
@@ -293,8 +375,14 @@ const fetchViewableEvent = (id: string): Promise<ViewableEvent | null> =>
     select: { id: true, userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, status: true, contentVisibility: true },
   });
 
-/** The detail gate for an already-fetched event: a DRAFT only to its owner, then the content gate. */
-async function isEventViewable(event: ViewableEvent, viewer: ViewerContext): Promise<boolean> {
+/**
+ * The detail gate for an already-fetched event: a DRAFT only to its owner, then the content gate.
+ * For a page that already holds a richer row; otherwise use `requireViewableEvent`.
+ */
+export async function isEventViewable(
+  event: Pick<ViewableEvent, "id" | "userId" | "pageId" | "asPageId" | "status" | "contentVisibility">,
+  viewer: ViewerContext,
+): Promise<boolean> {
   if (event.status === "DRAFT" && !(await isContentOwner(viewer, event))) return false;
   return canViewEvent(event, viewer);
 }
@@ -331,38 +419,63 @@ const fetchViewablePost = (id: string): Promise<ViewablePost | null> =>
     select: { id: true, userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, eventId: true, parentPostId: true, status: true, contentVisibility: true },
   });
 
-/** The detail gate for an already-fetched post: a DRAFT only to its owner, then the content gate. */
-async function isPostViewable(post: ViewablePost, viewer: ViewerContext): Promise<boolean> {
+/**
+ * The detail gate for an already-fetched post: a DRAFT only to its owner, then the content gate.
+ * For a page that already holds a richer row; otherwise use `requireViewablePost`.
+ */
+export async function isPostViewable(
+  post: Pick<ViewablePost, "id" | "userId" | "pageId" | "asPageId" | "eventId" | "status" | "contentVisibility">,
+  viewer: ViewerContext,
+): Promise<boolean> {
   if (post.status === "DRAFT" && !(await isContentOwner(viewer, post))) return false;
   return canViewPost(post, viewer);
 }
 
+/** The key `filterUsersWhoCanView` returns: one person seen as one profile (null = personal). */
+export function viewerKey(userId: string, contextPageId: string | null): string {
+  return `${userId}:${contextPageId ?? ""}`;
+}
+
 /**
- * Which of `userIds` may see this post/event, each checked as its own viewer through the same detail
- * gate as requireViewablePost/Event (draft + content visibility) — the object is read once, then
- * checked per viewer. For notifying someone other than the owner (a comment @-mention): a recipient
- * who'd 404 on the object must not be told it exists.
+ * Which recipients may see this post/event, each checked as the profile the notice was sent to
+ * (`contextPageId`, or their personal profile when null), through the same detail gate as
+ * requireViewablePost/Event (draft + content visibility). The object is read once, then checked
+ * per viewer. A recipient who'd 404 on the object must not be told it exists. Returns `viewerKey`s,
+ * so a personal bell and a page bell for one person are decided separately.
  */
 export async function filterUsersWhoCanView(
   object: { type: "POST" | "EVENT"; id: string },
-  userIds: string[],
+  recipients: { userId: string; contextPageId: string | null }[],
 ): Promise<Set<string>> {
-  const unique = [...new Set(userIds)];
+  const unique = [...new Map(recipients.map((r) => [viewerKey(r.userId, r.contextPageId), r])).values()];
   if (unique.length === 0) return new Set();
-  const [memberPageIds, post, event] = await Promise.all([
-    getMemberPageIdsForUsers(unique),
+  const [post, event] = await Promise.all([
     object.type === "POST" ? fetchViewablePost(object.id) : null,
     object.type === "EVENT" ? fetchViewableEvent(object.id) : null,
   ]);
   if (!post && !event) return new Set();
   const checks = await Promise.all(
-    unique.map(async (userId) => {
-      const viewer: ViewerContext = { userId, memberPageIds: memberPageIds.get(userId) ?? [] };
+    unique.map(async (r) => {
+      const viewer = await viewerFor(r.userId, r.contextPageId);
       const viewable = post ? await isPostViewable(post, viewer) : await isEventViewable(event!, viewer);
-      return viewable ? userId : null;
+      return viewable ? viewerKey(r.userId, r.contextPageId) : null;
     }),
   );
   return new Set(checks.filter((id): id is string => id !== null));
+}
+
+/**
+ * The profiles this person can speak as (themselves, and each page they can act as) that can see
+ * this post/event. Null is the personal profile. A voice picker greys out the rest, so picking a
+ * voice never switches you onto a 404.
+ */
+export async function voicesThatCanView(
+  userId: string,
+  object: { type: "POST" | "EVENT"; id: string },
+): Promise<(string | null)[]> {
+  const voices: (string | null)[] = [null, ...(await getManagedPageIds(userId))];
+  const viewable = await filterUsersWhoCanView(object, voices.map((pageId) => ({ userId, contextPageId: pageId })));
+  return voices.filter((pageId) => viewable.has(viewerKey(userId, pageId)));
 }
 
 // ---------------------------------------------------------------------------
@@ -422,9 +535,9 @@ async function maySeePrivateOf(
 ): Promise<boolean> {
   if (!viewer?.userId) return false;
   if (kind === "USER") {
-    return viewer.userId === id || isFollower(viewer.userId, id);
+    return isViewerProfile(viewer, { type: "USER", id }) || isFollower(viewer, id);
   }
-  return isMember(viewer, id) || isFollowingPage(viewer.userId, id);
+  return isMember(viewer, id) || isFollowingPage(viewer, id);
 }
 
 /**
@@ -443,13 +556,13 @@ export async function collectionVisibilityWhere(
 /**
  * Where-clause for a to-page post that also lists on its author's profile.
  * The post is never wider here than on its page: a public page with non-PRIVATE
- * content, or a page the viewer belongs to or follows. Loads followed pages
- * itself so ViewerContext stays unchanged.
+ * content, or a page this viewer's profile belongs to or follows.
  */
 export async function authorProfilePlacementWhere(viewer?: ViewerContext): Promise<object> {
-  const followed = viewer?.userId
+  const follower = viewer ? viewerFollowerColumns(viewer) : null;
+  const followed = follower
     ? await prisma.follow.findMany({
-        where: { followerId: viewer.userId, followingPageId: { not: null } },
+        where: { ...follower, followingPageId: { not: null } },
         select: { followingPageId: true },
       })
     : [];
@@ -525,6 +638,11 @@ export async function syncDescendantVisibility(
 ): Promise<void> {
   const client = (tx ?? prisma) as typeof prisma;
   const data = { contentVisibility: newVisibility };
+  // The posts under events or a post come from descendantPostsWhere, the one definition the
+  // placement cascade (copyPlacementToDescendants) shares.
+  const syncPosts = async (parent: Parameters<typeof descendantPostsWhere>[0]) => {
+    for (const where of descendantPostsWhere(parent)) await client.post.updateMany({ where, data });
+  };
 
   switch (parentType) {
     case "PAGE": {
@@ -535,12 +653,7 @@ export async function syncDescendantVisibility(
         select: { id: true },
       });
       await client.event.updateMany({ where: { pageId: parentId }, data });
-      if (events.length > 0) {
-        const eventIds = events.map((e) => e.id);
-        // Posts attached to the page's events, plus replies to those posts (pageId null).
-        await client.post.updateMany({ where: { eventId: { in: eventIds } }, data });
-        await client.post.updateMany({ where: { parentPost: { eventId: { in: eventIds } } }, data });
-      }
+      await syncPosts({ type: "EVENT", ids: events.map((e) => e.id) });
       break;
     }
     case "USER": {
@@ -561,21 +674,14 @@ export async function syncDescendantVisibility(
         select: { id: true },
       });
       await client.event.updateMany({ where: { userId: parentId, pageId: null }, data });
-      if (events.length > 0) {
-        const eventIds = events.map((e) => e.id);
-        await client.post.updateMany({ where: { eventId: { in: eventIds } }, data });
-        await client.post.updateMany({ where: { parentPost: { eventId: { in: eventIds } } }, data });
-      }
+      await syncPosts({ type: "EVENT", ids: events.map((e) => e.id) });
       break;
     }
     case "EVENT":
-      // Posts on the event, plus replies to those posts.
-      await client.post.updateMany({ where: { eventId: parentId }, data });
-      await client.post.updateMany({ where: { parentPost: { eventId: parentId } }, data });
+      await syncPosts({ type: "EVENT", ids: [parentId] });
       break;
     case "POST":
-      // Replies to a single post (updates cannot nest, so one level is complete).
-      await client.post.updateMany({ where: { parentPostId: parentId }, data });
+      await syncPosts({ type: "POST", id: parentId });
       break;
   }
 }

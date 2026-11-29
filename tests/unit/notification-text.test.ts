@@ -55,13 +55,15 @@ describe("notificationText PAGE_ACTIVITY", () => {
 });
 
 describe("notificationText MENTION", () => {
-	test("says who tagged you, in plain words", () => {
+	test("names the post or event, without its title", () => {
 		expect(notificationText({ type: "MENTION", actorName: "alice", objectType: "POST", objectTitle: "Loom" }))
-			.toBe("alice tagged you in a comment");
+			.toBe("alice tagged you in a post");
+		expect(notificationText({ type: "MENTION", actorName: "alice", objectType: "EVENT" }))
+			.toBe("alice tagged you in an event");
 	});
 
 	test("names the page when the recipient is a page", () => {
-		expect(notificationText({ type: "MENTION", actorName: "alice", recipientPageName: "Portland Makers Guild" }))
-			.toBe("alice tagged Portland Makers Guild in a comment");
+		expect(notificationText({ type: "MENTION", actorName: "alice", recipientPageName: "Portland Makers Guild", objectType: "POST" }))
+			.toBe("alice tagged Portland Makers Guild in a post");
 	});
 });

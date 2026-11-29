@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { hasSession } from "@/lib/utils/auth-client";
+import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 
 /** Per-identity counts: the personal inbox plus one entry per managed page. */
 export interface IdentityCounts {
@@ -27,7 +28,7 @@ const EMPTY: IdentityCounts = { personal: 0, pages: {} };
 export function useIdentityScopedCounts(endpoint: string, refreshEvent: string): IdentityScopedCounts {
 	const { data: session } = useSession();
 	const isLoggedIn = hasSession(session);
-	const activePageId = session?.user?.activePageId ?? null;
+	const { activePageId } = useActiveProfile();
 
 	const [data, setData] = useState<IdentityCounts>(EMPTY);
 

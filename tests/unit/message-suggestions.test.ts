@@ -41,7 +41,9 @@ describe("getFollowConnectedProfiles", () => {
 		const results = await getFollowConnectedProfiles({ type: "user", id: "alice" });
 
 		const edgeWhere = p.follow.findMany.mock.calls[0][0];
-		expect(edgeWhere.where).toEqual({ OR: [{ followerId: "alice" }, { followingUserId: "alice" }] });
+		expect(edgeWhere.where).toEqual({
+			OR: [{ followerId: "alice", followerPageId: null }, { followingUserId: "alice", followingPageId: null }],
+		});
 		expect(edgeWhere.take).toBe(50); // bounded — a popular page doesn't load every follower
 		const userIds = p.user.findMany.mock.calls[0][0].where.AND[1].id.in.sort();
 		expect(userIds).toEqual(["pat", "sam"]); // alice herself excluded
@@ -54,7 +56,9 @@ describe("getFollowConnectedProfiles", () => {
 		]);
 		p.user.findMany.mockResolvedValue([user("sam")]);
 		await getFollowConnectedProfiles({ type: "page", id: "guild" });
-		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({ OR: [{ followerPageId: "guild" }, { followingPageId: "guild" }] });
+		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({
+			OR: [{ followerId: null, followerPageId: "guild" }, { followingUserId: null, followingPageId: "guild" }],
+		});
 		expect(p.page.findMany).not.toHaveBeenCalled(); // the guild itself is never suggested
 	});
 

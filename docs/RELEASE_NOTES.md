@@ -10,6 +10,30 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ---
 
+## v0.5.3 — Invites that resolve, and one profile at a time (11/28/26)
+
+Invite, visibility, profile-switching, and group-message work from PR #67 (`today-things`).
+
+- **You see what your profile can see** — yourself: your content, follows, and pages; acting as a page: its content and follows.
+- **One profile at a time** — the server tracks the profile you're on; "Posting as" and "Commenting as" switch the nav too.
+- **Follow as a page** — following while acting as a page follows as the page.
+- **Adding to a group message** — posts an "Alice added Sam" line; unread and emailed only for the person added.
+- **One profile picker** — group messages and page Members share it.
+
+### Bug Fixes
+
+- **Invites that resolve** — someone who joins from a page's invite link shows as their profile; past signups convert on deploy.
+- **Invite rows** — a profile no longer hides behind an email row; Cancel clears every row for that address.
+- **Repeat invites and requests** — no longer send another notification.
+- **Draft privacy** — picking yourself as author no longer moves a page draft to your profile.
+- **Removed authors** — someone removed from a private page no longer sees their posts there.
+- **Silent clicks** — an action that can't reach the server now says so.
+- **Message** — Message on a page's own post opens the page, not the person who wrote it.
+- **Notification settings** — save to the profile on screen, even if another tab has switched.
+- **Polish** — page draft banner; edit prompts hidden from non-editors; "Invites sent" clears on cancel.
+
+---
+
 ## v0.5.2 — Menus, connections, and creating in place (10/18/26)
 
 Nav and menu rework from PR #64 (`polish-3-menu-and-destination-surfacing`); the Create button, membership default, and review fixes from PR #65 (`bits-and-bobs`).

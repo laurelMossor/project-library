@@ -61,7 +61,7 @@ export function notificationText(n: NotificationTextInput): string {
 		case "ROLE_CHANGED":
 			return `${who} changed your role`;
 		case "MENTION":
-			return `${who} tagged ${n.recipientPageName ?? "you"} in a comment`;
+			return `${who} tagged ${n.recipientPageName ?? "you"} in ${articleFor(objectNoun(n.objectType))} ${objectNoun(n.objectType)}`;
 		case "PAGE_ACTIVITY": {
 			// Posts may have no title. objectPageName is null when the page itself is speaking.
 			const page = n.objectPageName;

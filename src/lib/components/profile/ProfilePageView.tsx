@@ -14,7 +14,7 @@ import type { PublicPage } from "@/lib/types/page";
 import type { PageItem } from "@/lib/components/profile/profile-settings/PageSwitcher";
 
 export function ProfilePageView() {
-	const { activeEntity, activePageId, currentUser, loading: profileLoading } = useActiveProfile();
+	const { activeEntity, activePageId, currentUser } = useActiveProfile();
 
 	const [user, setUser] = useState<PublicUser | null>(null);
 	const [page, setPage] = useState<PublicPage | null>(null);
@@ -55,7 +55,7 @@ export function ProfilePageView() {
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [activeEntity?.id, activePageId]);
 
-	const identityReady = !profileLoading && !!currentUser && !!activeEntity;
+	const identityReady = !!currentUser && !!activeEntity;
 	const identityName = !activeEntity
 		? ""
 		: isCardPage(activeEntity)

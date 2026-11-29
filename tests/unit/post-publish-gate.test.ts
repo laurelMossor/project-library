@@ -38,7 +38,7 @@ import { updatePost } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
 import { requireViewablePost } from "@/lib/utils/server/visibility";
 
-const publish = (data: Parameters<typeof updatePost>[2]) => updatePost({ userId: "u1", memberPageIds: [] }, "post-1", data);
+const publish = (data: Parameters<typeof updatePost>[2]) => updatePost({ userId: "u1", actingPageId: null, memberPageIds: [] }, "post-1", data);
 
 beforeEach(() => {
 	vi.clearAllMocks();

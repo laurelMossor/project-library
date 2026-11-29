@@ -11,6 +11,7 @@ import { config } from "dotenv";
 import { existsSync } from "fs";
 import { resolve } from "path";
 import { Pool } from "pg";
+import { assertInviteBackfill } from "./invite-backfill-check";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
@@ -72,6 +73,8 @@ export default async function globalSetup() {
         END LOOP;
       END $$;
     `);
+    console.log("[setup] Checking invite backfill...");
+    await assertInviteBackfill(pool);
   } finally {
     await pool.end();
   }

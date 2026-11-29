@@ -4,12 +4,25 @@ vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-for
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn(async () => false) }));
+vi.mock("@/lib/utils/server/visibility", () => ({
+	viewerFor: vi.fn(async (userId: string, pageId: string | null) => ({
+		userId,
+		actingPageId: pageId,
+		memberPageIds: [],
+	})),
+	actingViewer: vi.fn(async (userId: string, pageId: string) => ({
+		userId,
+		actingPageId: pageId,
+		memberPageIds: [pageId],
+	})),
+}));
 
 import { refresh } from "next/cache";
-import { authedAction, publicAction } from "@/lib/utils/server/action";
+import { authedAction, publicAction, speakingAction } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { isRateLimited } from "@/lib/utils/server/rate-limit";
+import { actingViewer } from "@/lib/utils/server/visibility";
 
 const ctx = { userId: "u1", activePageId: null };
 
@@ -86,5 +99,49 @@ describe("publicAction", () => {
     vi.mocked(getSessionContext).mockResolvedValue(null);
     const result = await publicAction(async (c) => c?.userId ?? "anon")(undefined);
     expect(result).toEqual({ ok: true, data: "anon" });
+  });
+});
+
+describe("speakingAction", () => {
+  const speak = speakingAction(async (viewer, input: { as: string | null; n: number }) => `${viewer.actingPageId}:${input.n}`);
+
+  test("a permitted page that isn't the cookie speaks as that page", async () => {
+    vi.mocked(getSessionContext).mockResolvedValue({ userId: "u1", activePageId: null });
+    expect(await speak({ as: "page-a", n: 1 })).toEqual({ ok: true, data: "page-a:1" });
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  test("as null speaks as the person", async () => {
+    expect(await speak({ as: null, n: 1 })).toEqual({ ok: true, data: "null:1" });
+  });
+
+  test("a page this person can't act as is forbidden, refreshes, and the handler does not run", async () => {
+    vi.mocked(actingViewer).mockResolvedValueOnce(null);
+    const handler = vi.fn();
+    const action = speakingAction(handler);
+    expect(await action({ as: "page-a" })).toMatchObject({
+      ok: false,
+      error: "forbidden",
+      message: "You don't have permission to post as this profile.",
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  test("a missing as writes nothing and refreshes", async () => {
+    const handler = vi.fn();
+    const action = speakingAction(handler);
+    expect(await action({} as { as: string | null })).toMatchObject({ ok: false, error: "invalid" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  test("rate limiting still runs before the handler", async () => {
+    vi.mocked(isRateLimited).mockResolvedValue(true);
+    const handler = vi.fn();
+    const action = speakingAction(handler, { rateLimit: { key: "speak", maxRequests: 1, windowMs: 1000 } });
+    expect(await action({ as: null })).toMatchObject({ ok: false, error: "rate_limited" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(actingViewer).not.toHaveBeenCalled();
   });
 });

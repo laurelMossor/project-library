@@ -28,9 +28,6 @@ export async function resolveSession(session: Session, token: JWT | null): Promi
 			}
 			session.user.id = token.sub;
 			session.user.needsSetup = user.setupCompletedAt == null;
-			if (token.activePageId) {
-				session.user.activePageId = token.activePageId as string;
-			}
 		}
 		return session;
 	} catch (error) {

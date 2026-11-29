@@ -1,8 +1,9 @@
 // ⚠️ SERVER-ONLY: Session utility functions
-import type { Session } from "next-auth";
+import { cache } from "react";
 import { auth } from "@/lib/auth";
 import { prisma } from "./prisma";
 import { canPostAsPage, getActingRole } from "./permission";
+import { readActingPageId } from "./acting-profile";
 import { publicUserEmbedFields } from "./user";
 import { publicPageEmbedFields } from "./fields";
 import type { CardUser, CardPageWithRole } from "@/lib/types/card";
@@ -28,18 +29,15 @@ export type ActingIdentity = {
  *
  * Uses the lean *embed* selectors (no email/bio/elements): CardUser/CardPage are all
  * the nav needs, and it keeps sensitive profile data off the RSC→client prop boundary.
- * `activePageId` comes from the JWT (client-settable via updateSession), so the page is
- * re-gated with `getActingRole` here — matching GET /api/me/page — before it's returned.
+ * The page id comes from the acting-profile cookie, already checked in getSessionContext.
  */
-export async function getActingIdentity(session: Session | null): Promise<ActingIdentity> {
-  const userId = session?.user?.id;
-  if (!userId) return { currentUser: null, activePage: null };
-
-  const activePageId = session.user.activePageId ?? null;
+export async function getActingIdentity(): Promise<ActingIdentity> {
+  const ctx = await getSessionContext();
+  if (!ctx) return { currentUser: null, activePage: null };
 
   const [currentUser, activePage] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: publicUserEmbedFields }),
-    resolveActivePage(userId, activePageId),
+    prisma.user.findUnique({ where: { id: ctx.userId }, select: publicUserEmbedFields }),
+    resolveActivePage(ctx.userId, ctx.activePageId),
   ]);
 
   return { currentUser, activePage };
@@ -61,32 +59,24 @@ export async function getSessionUserId(): Promise<string | null> {
   return session?.user?.id ?? null;
 }
 
-/** Get the active page ID from session */
-export async function getActivePageId(): Promise<string | null> {
-  const session = await auth();
-  return session?.user?.activePageId ?? null;
-}
-
 /**
  * Get full session context. The NextAuth `session` callback already verifies the
  * user still exists AND that the token epoch is current (rejecting stale sessions
  * after a password reset, re-seed, or deletion), so a session with a `user.id`
- * here is trustworthy — no extra DB round-trip needed.
+ * here is trustworthy — no extra DB round-trip needed for the user.
+ *
+ * The acting page is our own cookie, not the token. A value for a page this user
+ * can't act as reads as their own profile.
  */
-export async function getSessionContext(): Promise<SessionContext | null> {
+export const getSessionContext = cache(async (): Promise<SessionContext | null> => {
   const session = await auth();
   if (!session?.user?.id) return null;
 
-  return {
-    userId: session.user.id,
-    activePageId: session.user.activePageId ?? null,
-  };
-}
+  const claimed = await readActingPageId(session.user.id);
+  const activePageId = claimed && (await getActingRole(session.user.id, claimed)) ? claimed : null;
 
-/** Validate that a user can set a specific page as active */
-export async function canSetActivePage(userId: string, pageId: string): Promise<boolean> {
-  return canPostAsPage(userId, pageId);
-}
+  return { userId: session.user.id, activePageId };
+});
 
 /** Check if the current session can edit a user profile */
 export type ProfileEditCheck = {

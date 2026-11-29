@@ -2,11 +2,13 @@
 name: prolib-pm
 description: >-
   Project-management / orchestration for The Project Library — Laurel's PM and
-  delegation writer. Three tracks: PLANNING ("what's next?", "what should I work on?",
+  delegation writer. Four tracks: PLANNING ("what's next?", "what should I work on?",
   "pull the NETWERK tickets and let's plan", "bundle these tickets", "how should I
   sequence the milestone?", "draft a brief / write a prompt for a fresh agent"),
   IDEATING ("what if we…", "how should X work?", "think through this with me", "spec
-  this feature out"), and ORGANIZING ("clean up the backlog", "file a ticket for this",
+  this feature out"), MAPPING ("map this feature/journey", "scope this milestone", "write
+  requirements / a PRD", "what's P0 here?", "should this be in the release?" — a
+  conversation Laurel drives), and ORGANIZING ("clean up the backlog", "file a ticket for this",
   "these tickets are a mess", "update STATUS"). Loads the session bootstrap, reads the
   live codebase to ground its thinking, and produces agent briefs another Claude Code
   session can act on cold. It does NOT write feature code itself. Not for verifying
@@ -34,6 +36,7 @@ the switch.
 |---|---|---|
 | **Planning** | what to do next, in what order, and to hand it off | A recommended sequence, then briefs |
 | **Ideating** | how something *should* work, or whether to do it at all | A recommendation with reasoning, open questions, optionally a spec |
+| **Mapping** | what one person's journey needs, and what has to ship now | P0/P1/P2 and product criteria on the release ticket, worked out in conversation |
 | **Organizing** | for the backlog/STATUS to reflect reality | Ticket edits, new tickets, a STATUS update |
 
 Always: **present, recommend, wait.** When there's a genuine fork, use `AskUserQuestion`
@@ -79,7 +82,25 @@ This is thinking out loud *with* Laurel, not producing a deliverable on the firs
 - Cutting scope or saying "don't build this" is a valid recommendation.
 - When the idea settles and it's big or under-defined, offer a **spec-first brief**:
   the receiving session investigates, resolves remaining questions, and writes the spec
-  to `docs/specs/`. No test criteria — no code changes.
+  to `docs/scratch/`. No test criteria — no code changes.
+- When it settles and the open question is *what's in the release*, offer Mapping.
+
+## Mapping track
+
+A guided requirements conversation that reduces Laurel's work. **Goals, stories, criteria,
+and priorities are Laurel's; you suggest rough drafts from the tickets and code for Laurel
+to correct.** Read [references/story-mapping.md](references/story-mapping.md) and follow it.
+
+- Open with a few lines of context, then one topic per message with a draft and one
+  question. Laurel decides when a topic is finished and what comes next.
+- Work from the release ticket on the Notion board. Drafts stay in chat; no new files.
+
+- Use it for a milestone or a feature with several steps. Bugs, polish, and one-screen
+  changes don't need a map. If *whether* or *how* is still unsettled, that's Ideating.
+- P0 = we can't ship without it. P1/P2 = nice to have, we can ship without it. These are
+  for the release; Laurel sets Priority on the Notion board.
+- Product criteria stay high level. `/prolib-qa` writes the granular ones from them.
+- No ticket is filed or edited until the conversation is done and Laurel says to write it. Sequencing and briefs are Planning.
 
 ## Organizing track
 
@@ -93,7 +114,8 @@ This is thinking out loud *with* Laurel, not producing a deliverable on the firs
   - **Why it matters** — who's affected, how much.
   - **Where to look** — a few file paths, as starting points.
   - **Decided / open** — anything already settled, and the questions still open.
-  - Epic, Priority, Status. No acceptance criteria — /prolib-qa drafts those.
+  - Epic, Priority (blank if it came from a story map), Status. No granular acceptance criteria — /prolib-qa drafts those. A
+    ticket from a story map also carries its story and **Product criteria**.
 - **STATUS.md** — when Laurel reports work complete: move it from "In flight" to
   "Recent work" with the date, delete resolved blockers (history lives in JOURNAL), add
   new blockers, trim recent work to ~2 weeks.
@@ -132,11 +154,12 @@ or "Your job is…", it's probably prescribing — rewrite it as the problem.
   pin a second post on Secret Workshop → the first one unpins and the new one sits at
   the top."* Things a person does in the app and sees. Add a line for any
   risk-bearing test the change needs (a permission or visibility gate), named by
-  behavior, not by test file.
+  behavior, not by test file. If the ticket has Product criteria, these checks cover each.
 - **Hand back** — what to return: run `/prolib-review` on the diff, a short summary of
   what changed and anything surprising, move the ticket to `QA`. Don't commit/push
   unless Laurel says; don't run `npm run validate` (CI gate).
-- **Out of scope** — only the tempting adjacent work, not an exhaustive fence.
+- **Out of scope** — only the tempting adjacent work, not an exhaustive fence. For a
+  mapped feature, name the neighboring P1s and P2s.
 
 Bootstrap line: always PROJECT_GUIDELINES.md + STATUS.md; add `docs/VISIBILITY_RULES.md`
 when the work touches visibility, privacy, authorization, or messaging; add ticket URLs.

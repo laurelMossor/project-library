@@ -1,72 +1,64 @@
 /**
- * Unit tests for getActingIdentity — the server-side resolver the root layout hands to
- * ActiveProfileProvider as props. Verifies the auth gate, that the active page is re-checked
- * with getActingRole (activePageId comes from the client-settable JWT), and the null cases.
- * Prisma, permission, and auth are mocked.
+ * getActingIdentity reads the cookie and keeps a page only when the caller may still act as it.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import type { Session } from "next-auth";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
-  prisma: {
-    user: { findUnique: vi.fn() },
-    page: { findUnique: vi.fn() },
-  },
+	prisma: { user: { findUnique: vi.fn() }, page: { findUnique: vi.fn() } },
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
-  canPostAsPage: vi.fn(),
-  getActingRole: vi.fn(),
-}));
+vi.mock("@/lib/utils/server/permission", () => ({ canPostAsPage: vi.fn(), getActingRole: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
+vi.mock("@/lib/utils/server/acting-profile", () => ({ readActingPageId: vi.fn() }));
 
 import { getActingIdentity } from "@/lib/utils/server/session";
 import { prisma } from "@/lib/utils/server/prisma";
 import { getActingRole } from "@/lib/utils/server/permission";
+import { auth } from "@/lib/auth";
+import { readActingPageId } from "@/lib/utils/server/acting-profile";
 
 const user = { id: "user-1", handle: "alice", displayName: "Alice", avatarImageId: null, avatarImage: null };
 const page = { id: "page-1", name: "Makers", handle: "makers", avatarImageId: null, avatarImage: null };
 
-function session(userId: string | null, activePageId: string | null = null): Session | null {
-  if (!userId) return null;
-  return { user: { id: userId, activePageId } } as unknown as Session;
+function asUser(userId: string | null, pageId: string | null = null) {
+	vi.mocked(auth).mockResolvedValue(userId ? ({ user: { id: userId } } as never) : (null as never));
+	vi.mocked(readActingPageId).mockResolvedValue(pageId);
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
-  vi.mocked(prisma.page.findUnique).mockResolvedValue(page as never);
-  vi.mocked(getActingRole).mockResolvedValue("ADMIN" as never);
+	vi.clearAllMocks();
+	vi.mocked(prisma.user.findUnique).mockResolvedValue(user as never);
+	vi.mocked(prisma.page.findUnique).mockResolvedValue(page as never);
+	vi.mocked(getActingRole).mockResolvedValue("ADMIN" as never);
 });
 
 describe("getActingIdentity", () => {
-  test("unauthenticated session → both null, no DB calls", async () => {
-    const result = await getActingIdentity(session(null));
-    expect(result).toEqual({ currentUser: null, activePage: null });
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.page.findUnique).not.toHaveBeenCalled();
-  });
+	test("unauthenticated → both null, no DB calls", async () => {
+		asUser(null);
+		expect(await getActingIdentity()).toEqual({ currentUser: null, activePage: null });
+		expect(prisma.user.findUnique).not.toHaveBeenCalled();
+	});
 
-  test("authenticated, no activePageId → currentUser resolved, activePage null, no permission check", async () => {
-    const result = await getActingIdentity(session("user-1", null));
-    expect(result.currentUser).toEqual(user);
-    expect(result.activePage).toBeNull();
-    expect(getActingRole).not.toHaveBeenCalled();
-    expect(prisma.page.findUnique).not.toHaveBeenCalled();
-  });
+	test("no cookie → your profile, no permission check", async () => {
+		asUser("user-1", null);
+		const result = await getActingIdentity();
+		expect(result.currentUser).toEqual(user);
+		expect(result.activePage).toBeNull();
+		expect(getActingRole).not.toHaveBeenCalled();
+	});
 
-  test("activePageId set and permitted → active page resolved with the caller's role", async () => {
-    const result = await getActingIdentity(session("user-1", "page-1"));
-    expect(getActingRole).toHaveBeenCalledWith("user-1", "page-1");
-    expect(result.currentUser).toEqual(user);
-    expect(result.activePage).toEqual({ ...page, role: "ADMIN" });
-  });
+	test("a page you may act as → that page, with your role", async () => {
+		asUser("user-1", "page-1");
+		const result = await getActingIdentity();
+		expect(getActingRole).toHaveBeenCalledWith("user-1", "page-1");
+		expect(result.activePage).toEqual({ ...page, role: "ADMIN" });
+	});
 
-  test("activePageId set but NOT permitted → active page is null, page never fetched", async () => {
-    vi.mocked(getActingRole).mockResolvedValue(null);
-    const result = await getActingIdentity(session("user-1", "page-1"));
-    expect(getActingRole).toHaveBeenCalledWith("user-1", "page-1");
-    expect(result.activePage).toBeNull();
-    expect(prisma.page.findUnique).not.toHaveBeenCalled();
-    expect(result.currentUser).toEqual(user); // user still resolves
-  });
+	test("a page you may not act as → your own profile, page never fetched", async () => {
+		asUser("user-1", "page-1");
+		vi.mocked(getActingRole).mockResolvedValue(null);
+		const result = await getActingIdentity();
+		expect(result.activePage).toBeNull();
+		expect(prisma.page.findUnique).not.toHaveBeenCalled();
+		expect(result.currentUser).toEqual(user);
+	});
 });

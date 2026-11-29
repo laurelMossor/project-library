@@ -15,7 +15,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		conversationParticipant: { findMany: vi.fn() },
 		user: { findMany: vi.fn() },
 		page: { findMany: vi.fn() },
-		permission: { findMany: vi.fn() },
+		permission: { findMany: vi.fn(), findUnique: vi.fn(async () => null) },
 	},
 }));
 vi.mock("@/lib/utils/server/notification-preferences", () => {
@@ -39,6 +39,7 @@ vi.mock("@/lib/utils/server/email/emails", () => ({ sendNotificationEmail: vi.fn
 vi.mock("@/lib/utils/server/unsubscribe-token", () => ({ signUnsubscribeToken: () => "tok" }));
 vi.mock("@/lib/utils/server/url", () => ({ absoluteUrl: (p: string) => `https://t${p}` }));
 vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
+vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { flushEmailOutbox } from "@/lib/utils/server/email-flush";
 import { prisma } from "@/lib/utils/server/prisma";
@@ -185,6 +186,31 @@ describe("flushEmailOutbox", () => {
 		const href = props.sections[0].rows[0].href as string;
 		expect(href).toContain("/messages/c/c1");
 		expect(href).toContain("asPageId=pageX");
+	});
+
+	test("an 'added' line emails as '<who> added you to <group message>', not as a quoted message", async () => {
+		outboxFindMany.mockResolvedValue([
+			outboxRow({ id: "o1", sourceType: "MESSAGE", sourceId: "m1", category: "MESSAGES", contextPageId: null }),
+		] as never);
+		vi.mocked(prisma.message.findMany).mockResolvedValue([
+			{
+				id: "m1", conversationId: "c1", senderId: "sam", asPageId: null, content: "", createdAt: new Date(),
+				kind: "PARTICIPANT_ADDED", conversation: { name: "Book Club" },
+			},
+		] as never);
+		vi.mocked(prisma.conversationParticipant.findMany).mockResolvedValue([
+			{ conversationId: "c1", userId: "alice", pageId: null, lastReadAt: null },
+		] as never);
+		vi.mocked(prisma.user.findMany).mockResolvedValue([
+			alice(),
+			{ id: "sam", handle: "sam", firstName: "Sam", lastName: null, displayName: null, avatarImageId: null, avatarImage: null },
+		] as never);
+
+		await flushEmailOutbox();
+		expect(send).toHaveBeenCalledTimes(1);
+		const row = (send.mock.calls[0][1] as any).sections[0].rows[0];
+		expect(row.text).toBe("Sam added you to Book Club");
+		expect(row.href).toContain("/messages/c/c1");
 	});
 
 	test("message read-suppression is per recipient identity", async () => {

@@ -2,11 +2,12 @@
 import { prisma } from "./prisma";
 import { ProfileVisibility, type Prisma } from "@prisma/client";
 import type { SearchResultItem } from "@/lib/types/search";
-import { followStateOf } from "./follow";
-import { listPendingFollowTargets } from "./requests";
-import { profileListWhere, profileSuggestionWhere, type ViewerContext } from "./visibility";
+import { loadFollowStates } from "./follow";
+import { followerColumns, followingColumns } from "./follow-edge";
+import type { EntityRef } from "./activity";
+import { profileListWhere, profileRef, profileSuggestionWhere, type ViewerContext } from "./visibility";
 
-const ANON_VIEWER: ViewerContext = { userId: null, memberPageIds: [] };
+const ANON_VIEWER: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
 
 // PRIVATE profiles are discoverable in search but render as identity-only stubs — their
 // headline/interests must not ride along. (See the LOCKED profile stub.)
@@ -125,7 +126,23 @@ export async function searchProfiles(
 		results.push(...pages.map(toPageResult));
 	}
 
-	return results.slice(0, limit);
+	return withFollowState(profileRef(viewer), results.slice(0, limit));
+}
+
+/** A search card as the profile it names. */
+const cardRef = (item: { type: "user" | "page"; id: string }): EntityRef => ({ type: item.type === "user" ? "USER" : "PAGE", id: item.id });
+
+/** Each card's Follow label is the searching profile's, so the button doesn't ask again. */
+async function withFollowState(
+	follower: EntityRef | null,
+	items: SearchResultItem[],
+): Promise<SearchResultItem[]> {
+	if (!follower || items.length === 0) return items;
+	const stateOf = await loadFollowStates(follower, {
+		userIds: items.filter((i) => i.type === "user").map((i) => i.id),
+		pageIds: items.filter((i) => i.type === "page").map((i) => i.id),
+	});
+	return items.map((item) => ({ ...item, followState: stateOf(cardRef(item)) }));
 }
 
 /**
@@ -139,11 +156,9 @@ export async function getFollowConnectedProfiles(
 	viewer: ViewerContext = ANON_VIEWER,
 	limit = 50,
 ): Promise<SearchResultItem[]> {
-	const self = identity.type === "user"
-		? { out: { followerId: identity.id }, in: { followingUserId: identity.id } }
-		: { out: { followerPageId: identity.id }, in: { followingPageId: identity.id } };
+	const self = cardRef(identity);
 	const edges = await prisma.follow.findMany({
-		where: { OR: [self.out, self.in] },
+		where: { OR: [followerColumns(self), followingColumns(self)] },
 		select: { followerId: true, followerPageId: true, followingUserId: true, followingPageId: true },
 		orderBy: { createdAt: "desc" },
 		take: limit,
@@ -213,20 +228,22 @@ export function pickSuggestions(
 
 /**
  * A few people and pages to show before any search: PUBLIC profiles only (`profileSuggestionWhere`),
- * never the viewer or a page they hold a role on, those they don't already follow first. Works for
- * an anonymous viewer (nothing is excluded or followed).
+ * never the viewer's own profile, those they don't already follow first. Works for an anonymous
+ * viewer (nothing is excluded or followed). Follow labels use `profileRef(viewer)`, so acting as a
+ * page counts that page's follows.
  */
 export async function suggestProfiles(
 	viewer: ViewerContext = ANON_VIEWER,
 	count = 5,
 ): Promise<SearchResultItem[]> {
-	const [userIds, pageIds, edges, pending] = await Promise.all([
+	const follower = profileRef(viewer);
+	const [userIds, pageIds] = await Promise.all([
 		prisma.user.findMany({
 			where: {
 				AND: [
 					profileSuggestionWhere("USER"),
 					{ setupCompletedAt: { not: null } },
-					viewer.userId ? { id: { not: viewer.userId } } : {},
+					follower?.type === "USER" ? { id: { not: follower.id } } : {},
 				],
 			},
 			select: { id: true },
@@ -242,24 +259,17 @@ export async function suggestProfiles(
 			select: { id: true },
 			take: SUGGESTION_CANDIDATE_CAP,
 		}),
-		viewer.userId
-			? prisma.follow.findMany({
-				where: { followerId: viewer.userId },
-				select: { followingUserId: true, followingPageId: true },
-			})
-			: [],
-		viewer.userId ? listPendingFollowTargets(viewer.userId) : { userIds: [], pageIds: [] },
 	]);
+	// Labels for the candidates only — never every follow this profile has.
+	const stateOf = follower
+		? await loadFollowStates(follower, { userIds: userIds.map((u) => u.id), pageIds: pageIds.map((p) => p.id) })
+		: () => "none" as const;
 
-	const followedUsers = new Set(edges.flatMap((e) => (e.followingUserId ? [e.followingUserId] : [])));
-	const followedPages = new Set(edges.flatMap((e) => (e.followingPageId ? [e.followingPageId] : [])));
-	const requestedUsers = new Set(pending.userIds);
-	const requestedPages = new Set(pending.pageIds);
 	const picked = pickSuggestions(
 		[
-			...userIds.map((u) => ({ type: "user" as const, id: u.id, followed: followedUsers.has(u.id) })),
-			...pageIds.map((p) => ({ type: "page" as const, id: p.id, followed: followedPages.has(p.id) })),
-		],
+			...userIds.map((u) => ({ type: "user" as const, id: u.id })),
+			...pageIds.map((p) => ({ type: "page" as const, id: p.id })),
+		].map((c) => ({ ...c, followed: stateOf(cardRef(c)) === "following" })),
 		count,
 	);
 	if (picked.length === 0) return [];
@@ -279,11 +289,9 @@ export async function suggestProfiles(
 		...pages.map((p): [string, SearchResultItem] => [`page:${p.id}`, toPageResult(p)]),
 	]);
 	// Keep the picked order (unfollowed first); a row deleted between the two reads just drops out.
-	// followState rides along so each card doesn't ask again. A follow edge wins over a pending request.
+	// followState rides along so each card doesn't ask again.
 	return picked.flatMap((c) => {
 		const item = byKey.get(`${c.type}:${c.id}`);
-		if (!item) return [];
-		const requested = c.type === "user" ? requestedUsers.has(c.id) : requestedPages.has(c.id);
-		return [{ ...item, followState: followStateOf(c.followed, requested) }];
+		return item ? [{ ...item, followState: stateOf(cardRef(c)) }] : [];
 	});
 }

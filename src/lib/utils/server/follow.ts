@@ -5,7 +5,8 @@ import { prisma } from "./prisma";
 import type { EntityRef } from "./activity";
 import type { FollowCounts } from "@/lib/types/profile";
 import type { ConnectionItem } from "@/lib/types/connections";
-import { cancelFollowRequest, requestOrCreateFollow } from "./requests";
+import { cancelFollowRequest, followEdgeData, hasPendingFollowRequest, listPendingFollowTargets, requestOrCreateFollow } from "./requests";
+import { followerColumns, followingColumns } from "./follow-edge";
 import { assertCanManagePage } from "./permission";
 import { DomainError } from "./domain-error";
 
@@ -131,33 +132,60 @@ export async function getPageFollowing(pageId: string): Promise<ConnectionItem[]
 
 /** Follower / following counts for a profile — counts only, no rows fetched. */
 export async function getFollowCounts(target: EntityRef): Promise<FollowCounts> {
-	const isUser = target.type === "USER";
 	const [followers, following] = await Promise.all([
-		prisma.follow.count({ where: isUser ? { followingUserId: target.id } : { followingPageId: target.id } }),
-		prisma.follow.count({ where: isUser ? { followerId: target.id } : { followerPageId: target.id } }),
+		prisma.follow.count({ where: followingColumns(target) }),
+		prisma.follow.count({ where: followerColumns(target) }),
 	]);
 	return { followers, following };
 }
 
+/** Whether `follower` follows `target`, has a pending request, or neither — for one Follow button. */
+export async function getFollowState(follower: EntityRef, target: EntityRef): Promise<"none" | "following" | "requested"> {
+	const edge = await findFollowEdge(follower, target);
+	const requested = edge ? false : await hasPendingFollowRequest(follower, target);
+	return followStateOf(!!edge, requested);
+}
+
 /**
- * What the Follow button shows. A follow edge wins over a pending request; otherwise there is
- * nothing. The follow GET route and the suggestion cards both go through this so the order can't drift.
+ * Follow labels for many targets at once, as `follower`: one edge query limited to those targets,
+ * plus the follower's pending requests. Search cards and suggestions read this, so a card's label
+ * matches what its button does.
  */
+export async function loadFollowStates(
+	follower: EntityRef,
+	targets: { userIds: string[]; pageIds: string[] },
+): Promise<(target: EntityRef) => "none" | "following" | "requested"> {
+	const { userIds, pageIds } = targets;
+	if (userIds.length === 0 && pageIds.length === 0) return () => "none";
+	const [edges, pending] = await Promise.all([
+		prisma.follow.findMany({
+			where: {
+				...followerColumns(follower),
+				OR: [
+					...(userIds.length ? [{ followingUserId: { in: userIds } }] : []),
+					...(pageIds.length ? [{ followingPageId: { in: pageIds } }] : []),
+				],
+			},
+			select: { followingUserId: true, followingPageId: true },
+		}),
+		listPendingFollowTargets(follower),
+	]);
+	const key = (type: EntityRef["type"], id: string) => `${type}:${id}`;
+	const followed = new Set(edges.map((e) => (e.followingUserId ? key("USER", e.followingUserId) : key("PAGE", e.followingPageId!))));
+	const requested = new Set([...pending.userIds.map((id) => key("USER", id)), ...pending.pageIds.map((id) => key("PAGE", id))]);
+	return (target) => followStateOf(followed.has(key(target.type, target.id)), requested.has(key(target.type, target.id)));
+}
+
+/** What the Follow button shows. A follow edge wins over a pending request; otherwise there is nothing. */
 export function followStateOf(isFollowing: boolean, requested: boolean): "none" | "following" | "requested" {
 	if (isFollowing) return "following";
 	if (requested) return "requested";
 	return "none";
 }
 
-/** The current user's follow edge to a target, if any. Follows are initiated by users only. */
-function findFollowEdge(userId: string, target: EntityRef) {
-	return target.type === "USER"
-		? prisma.follow.findUnique({
-			where: { followerId_followingUserId: { followerId: userId, followingUserId: target.id } },
-		})
-		: prisma.follow.findUnique({
-			where: { followerId_followingPageId: { followerId: userId, followingPageId: target.id } },
-		});
+/** `follower`'s follow edge to a target, if any. The follower is the profile the viewer is on. */
+export function findFollowEdge(follower: EntityRef, target: EntityRef) {
+	return prisma.follow.findFirst({ where: followEdgeData(follower, target), select: { id: true } });
 }
 
 export type FollowResult =
@@ -165,34 +193,34 @@ export type FollowResult =
 	| { ok: false; reason: "self" | "not_found" | "already_following" };
 
 /**
- * The current user follows a user or page. A PRIVATE target gets a pending
- * request instead of an edge (see requestOrCreateFollow).
+ * `follower` follows a user or page. A PRIVATE target gets a pending request instead of an edge
+ * (see requestOrCreateFollow).
  */
-export async function followTarget(userId: string, target: EntityRef): Promise<FollowResult> {
-	if (target.type === "USER" && target.id === userId) return { ok: false, reason: "self" };
+export async function followTarget(follower: EntityRef, target: EntityRef): Promise<FollowResult> {
+	if (target.type === follower.type && target.id === follower.id) return { ok: false, reason: "self" };
 
 	const found = target.type === "USER"
 		? await prisma.user.findUnique({ where: { id: target.id }, select: { id: true, profileVisibility: true } })
 		: await prisma.page.findUnique({ where: { id: target.id }, select: { id: true, profileVisibility: true } });
 	if (!found) return { ok: false, reason: "not_found" };
 
-	if (await findFollowEdge(userId, target)) return { ok: false, reason: "already_following" };
+	if (await findFollowEdge(follower, target)) return { ok: false, reason: "already_following" };
 
 	const { status } = await requestOrCreateFollow(
-		{ type: "USER", id: userId },
+		follower,
 		{ type: target.type, id: found.id, profileVisibility: found.profileVisibility },
 	);
 	return { ok: true, status };
 }
 
-/** The current user unfollows a target, or cancels a pending follow request to it. */
-export async function unfollowTarget(userId: string, target: EntityRef): Promise<{ ok: boolean }> {
-	const follow = await findFollowEdge(userId, target);
+/** `follower` unfollows a target, or cancels its pending follow request to it. */
+export async function unfollowTarget(follower: EntityRef, target: EntityRef): Promise<{ ok: boolean }> {
+	const follow = await findFollowEdge(follower, target);
 	if (follow) {
 		await prisma.follow.delete({ where: { id: follow.id } });
 		return { ok: true };
 	}
-	return { ok: await cancelFollowRequest(userId, target) };
+	return { ok: await cancelFollowRequest(follower, target) };
 }
 
 /** Which end of the edge `profile` must occupy for the delete to match. */
@@ -214,12 +242,9 @@ async function assertOwnsProfile(actorId: string, profile: EntityRef, side: Foll
 	await assertCanManagePage(actorId, profile.id);
 }
 
-/** The column that ties this edge to `profile` on `side`. */
+/** The columns that tie this edge to `profile` on `side`. */
 function followOwnerWhere(profile: EntityRef, side: FollowSide) {
-	if (side === "followee") {
-		return profile.type === "USER" ? { followingUserId: profile.id } : { followingPageId: profile.id };
-	}
-	return profile.type === "USER" ? { followerId: profile.id } : { followerPageId: profile.id };
+	return side === "followee" ? followingColumns(profile) : followerColumns(profile);
 }
 
 /**
