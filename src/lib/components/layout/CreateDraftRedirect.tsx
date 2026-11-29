@@ -5,23 +5,24 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { useAction } from "@/lib/hooks/useAction";
 import { NEW_IN_PARAM } from "@/lib/const/routes";
-import { draftPlacement, type DraftPlacement } from "@/lib/utils/draft-placement";
+import { markProfileSync } from "@/lib/utils/profile-sync";
+import type { DraftTarget } from "@/lib/utils/draft-placement";
 import type { ActionResult } from "@/lib/types/action";
 
 type Props = {
 	/**
-	 * Creates an empty draft speaking as `asPageId` (or the user) and returns its id.
-	 * `pageId` places a draft in the user's own voice on that page.
+	 * Creates an empty draft speaking as the session's profile and returns its id. `to` is the
+	 * collection it was started from (the server decides the placement — see draftPlacement).
 	 */
-	create: (input: DraftPlacement) => Promise<ActionResult<string>>;
+	create: (input: DraftTarget & { as: string | null }) => Promise<ActionResult<string>>;
 	/** Where the new draft is edited inline. */
 	detailHref: (id: string) => string;
 	noun: "post" | "event";
 };
 
 /**
- * The /posts/new and /events/new entry point: create a draft as the active profile, then
- * replace this page with the draft's own page — the detail page IS the creation surface.
+ * The /posts/new and /events/new entry point: create a draft as the profile this tab shows,
+ * then replace this page with the draft's own page — the detail page IS the creation surface.
  */
 export function CreateDraftRedirect(props: Props) {
 	return (
@@ -45,8 +46,11 @@ function CreateDraft({ create, detailHref, noun }: Props) {
 		const key = `${activePageId ?? ""}|${to ?? ""}`;
 		if (createdFor.current === key) return;
 		createdFor.current = key;
-		run(draftPlacement(to, activePageId ?? null)).then((result) => {
-			if (result.ok) router.replace(detailHref(result.data));
+		run({ to, as: activePageId }).then((result) => {
+			if (!result.ok) return;
+			// Mark the draft's own page, so a draft the browsing profile can't see opens Explore.
+			markProfileSync(detailHref(result.data));
+			router.replace(detailHref(result.data));
 		});
 		// Re-create only when the acting identity or target collection changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

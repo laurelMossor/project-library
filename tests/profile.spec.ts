@@ -7,15 +7,9 @@ test.describe("Profile pages — as alice", () => {
   test.use({ storageState: STORAGE_STATE.alice });
 
   test("follow and unfollow another user", async ({ page }) => {
-    // ProfileButtons fetches follow status only after the auth context loads,
-    // so the button briefly shows a stale "Follow" before settling. Wait for
-    // that GET so we read the real DB-backed state, not the placeholder.
-    const followStatus = page.waitForResponse(
-      (r) => /\/api\/follows\/[^/]+/.test(r.url()) && r.request().method() === "GET",
-      { timeout: 10_000 },
-    );
+    // The Follow label is server-rendered for the profile you're on, so the first paint is the
+    // real DB-backed state — there is no client fetch to wait for.
     await page.goto("/sam.example");
-    await followStatus;
 
     const followBtn = page.getByRole("button", { name: /^Follow$/ });
     const unfollowBtn = page.getByRole("button", { name: /^Unfollow$/ });

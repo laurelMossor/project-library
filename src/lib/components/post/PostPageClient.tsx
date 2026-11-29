@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { PostItem } from "@/lib/types/post";
@@ -26,10 +26,12 @@ import { PostImagesModal } from "@/lib/components/images/PostImagesModal";
 import { deletePostAction, updatePostAction } from "@/lib/actions/post";
 import type { PostUpdateData } from "@/lib/types/post";
 import { useAction } from "@/lib/hooks/useAction";
+import { useDiscardEmptyDraftOnLeave } from "@/lib/hooks/useDiscardEmptyDraftOnLeave";
 import { postHasContent } from "@/lib/utils/content";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
-import { contentIdentity } from "@/lib/utils/content-identity";
+import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
+import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
@@ -44,6 +46,8 @@ type PostPageClientProps = {
 	canEdit: boolean;
 	canModerate: boolean;
 	isLoggedIn: boolean;
+	/** Profiles the viewer can speak as that can see this post (null = personal). */
+	commentVoices: (string | null)[];
 };
 
 /**
@@ -65,6 +69,7 @@ function PostPageContent({
 	isLoggedIn: boolean;
 }) {
 	const router = useRouter();
+	const { currentUser } = useActiveProfile();
 	const session = useInlineEditSession();
 	const { run: savePost } = useAction(updatePostAction);
 	const { run: removePost } = useAction(deletePostAction);
@@ -89,11 +94,6 @@ function PostPageContent({
 	const { value: content, setValue: setContent } = useInlineField("content", post.content);
 	const { value: tags, setValue: setTags } = useInlineField<string[]>("tags", post.tags);
 
-	// Speaking as a page puts the post on that page. Speaking as yourself
-	// starts on your profile; "Post to" can add a page after that.
-	const handleAuthorSwitch = (asPageId: string | null) =>
-		savePost({ id: post.id, data: asPageId ? { asPageId } : { asPageId: null, pageId: null, showOnAuthorProfile: false } });
-
 	const handlePostTo = (next: { pageId: string | null; showOnAuthorProfile: boolean }) =>
 		savePost({ id: post.id, data: { asPageId: null, ...next } });
 
@@ -107,48 +107,22 @@ function PostPageContent({
 		if (post.status === "PUBLISHED") setIsEditing(false);
 	}, [post.status]);
 
-	// Tracks whether this post is still a draft so the unmount cleanup always
-	// has the latest value (avoids stale closure over `isDraft`).
-	const shouldDiscardOnLeaveRef = useRef(isDraft && canEdit);
-	useEffect(() => {
-		shouldDiscardOnLeaveRef.current = post.status === "DRAFT" && canEdit;
-	}, [post.status, canEdit]);
-
-	// True once any content has been added — prevents silent deletion of non-empty drafts.
-	// A title, body, OR photo all count (postHasContent), so an image-only draft survives.
-	const hasContentRef = useRef(postHasContent({ title: post.title, content: post.content, imageCount: images.length }));
-	useEffect(() => {
-		if (postHasContent({ title: post.title, content: post.content, imageCount: images.length })) {
-			hasContentRef.current = true;
-		}
-	}, [post.title, post.content, images.length]);
+	// When the owner leaves an unpublished EMPTY draft, delete it silently. A title, body, OR photo
+	// all count (postHasContent), so an image-only draft survives, and so does an unsaved edit.
 	const dirtyCount = session ? Object.keys(session.dirtyFields).length : 0;
-	useEffect(() => {
-		if (dirtyCount > 0) hasContentRef.current = true;
-	}, [dirtyCount]);
-
-	// When the owner navigates away from an unpublished EMPTY draft, delete it silently.
-	useEffect(() => {
-		const postId = post.id;
-		let armed = false;
-		const armTimer = setTimeout(() => { armed = true; }, 0);
-		return () => {
-			clearTimeout(armTimer);
-			if (armed && shouldDiscardOnLeaveRef.current && !hasContentRef.current) {
-				// Fire-and-forget: the component is gone, so there's nothing to report to.
-				void deletePostAction({ id: postId });
-			}
-		};
-	// post.id is stable for the lifetime of this component
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	const postId = post.id;
+	useDiscardEmptyDraftOnLeave({
+		discardable: isDraft && canEdit,
+		hasContent: postHasContent({ title: post.title, content: post.content, imageCount: images.length }) || dirtyCount > 0,
+		discard: () => void deletePostAction({ id: postId }),
+	});
 
 	return (
 		<>
 			{/* Draft banner */}
 			{isDraft && canEdit && (
 				<div className="bg-alice-blue px-6 py-3 text-center text-sm font-medium text-whale-blue">
-					Draft — only you can see this
+					{draftAudience(post.asPageId ? (post.page?.name ?? "this page") : null)}
 				</div>
 			)}
 
@@ -183,8 +157,13 @@ function PostPageContent({
 								<DropdownProfileSelector
 									label="Posting as"
 									hint="Pages you can manage"
-									initialPageId={post.asPageId ?? null}
-									onChange={handleAuthorSwitch}
+									value={post.asPageId ?? null}
+									content={{ kind: "post", id: post.id }}
+									unavailableReason={(pageId) =>
+										pageId === null && currentUser && post.userId !== currentUser.id
+											? "Only the person who started this draft can post it as themselves."
+											: null
+									}
 								/>
 								{post.asPageId ? (
 									<p className="text-xs text-dusty-grey">Posts as {post.page?.name ?? "this page"} go on its page.</p>
@@ -213,7 +192,7 @@ function PostPageContent({
 						{isPublished && <ShareButton />}
 						{isLoggedIn && !canEdit && (
 							<Link
-								href={MESSAGE_CONVERSATION({ id: post.userId, type: "user" })}
+								href={MESSAGE_CONVERSATION(voiceRef({ userId: post.userId, asPageId: post.asPageId ?? null }))}
 								className="px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors"
 							>
 								Message
@@ -237,6 +216,7 @@ function PostPageContent({
 				)}
 
 				{/* Content */}
+				{(Boolean(content) || (canEdit && isEditing)) && (
 				<InlineEditable
 					canEdit={canEdit && isEditing}
 					isEditing={editingField === "content"}
@@ -263,7 +243,8 @@ function PostPageContent({
 							autoFocus
 						/>
 					}
-				/>
+					/>
+				)}
 
 				{/* Images */}
 				{images.length > 0 ? (
@@ -358,7 +339,7 @@ function PostPageContent({
 	);
 }
 
-export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn }: PostPageClientProps) {
+export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices }: PostPageClientProps) {
 	const { run: savePost } = useAction(updatePostAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
 	useEffect(() => { setExploreHref(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE)); }, []);
@@ -401,6 +382,7 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 					ownerPageId={post.pageId}
 					isContentOwner={canModerate}
 					isLoggedIn={isLoggedIn}
+					commentVoices={commentVoices}
 				/>
 			)}
 		</PostPageShell>

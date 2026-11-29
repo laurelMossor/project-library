@@ -18,9 +18,9 @@ import { publicPageEmbedFields } from "./fields";
 import { publicUserEmbedFields } from "./user";
 import { resolveCardIdentity } from "@/lib/types/card";
 import { truncateText } from "@/lib/utils/text";
+import { participantAddedEmailText } from "@/lib/utils/participant-added-text";
 import { logAction } from "./log";
-import { getMemberPageIdsForUsers } from "./permission";
-import type { ViewerContext } from "./visibility";
+import { viewerFor } from "./visibility";
 import { isMessageReadBy, loadReadMarkers, readMarkerKey } from "./message";
 import { participantIdentity } from "@/lib/const/messaging";
 
@@ -72,7 +72,10 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 		msgIds.length
 			? prisma.message.findMany({
 					where: { id: { in: msgIds } },
-					select: { id: true, conversationId: true, senderId: true, asPageId: true, deletedAs: true, content: true, createdAt: true },
+					select: {
+						id: true, conversationId: true, senderId: true, asPageId: true, deletedAs: true, content: true, createdAt: true,
+						kind: true, conversation: { select: { name: true } },
+					},
 				})
 			: Promise.resolve([]),
 	]);
@@ -128,7 +131,7 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 		kept.map((r) => (r.sourceType === "MESSAGE" ? msgMap.get(r.sourceId)?.asPageId : null)).filter((id): id is string => !!id),
 	)];
 
-	const [recipients, pages, memberPageIds, senderUsers] = await Promise.all([
+	const [recipients, pages, senderUsers] = await Promise.all([
 		prisma.user.findMany({
 			where: { id: { in: recipientUserIds } },
 			select: { id: true, email: true, handle: true, firstName: true, lastName: true, displayName: true, avatarImageId: true, avatarImage: { select: { url: true } } },
@@ -136,7 +139,6 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 		[...new Set([...sectionPageIds, ...senderPageIds])].length
 			? prisma.page.findMany({ where: { id: { in: [...new Set([...sectionPageIds, ...senderPageIds])] } }, select: publicPageEmbedFields })
 			: Promise.resolve([]),
-		getMemberPageIdsForUsers(recipientUserIds),
 		senderUserIds.length
 			? prisma.user.findMany({ where: { id: { in: senderUserIds } }, select: publicUserEmbedFields })
 			: Promise.resolve([]),
@@ -156,11 +158,10 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 			await resetClaims(recipientRows, "SUPPRESSED_NO_EMAIL", now);
 			continue;
 		}
-		const viewer: ViewerContext = { userId: recipientUserId, memberPageIds: memberPageIds.get(recipientUserId) ?? [] };
-
 		const sections: EmailProfileSection[] = [];
 		for (const [contextKey, sectionRows] of groupBy(recipientRows, (r) => r.contextPageId ?? "")) {
 			const contextPageId = contextKey || null;
+			const viewer = await viewerFor(recipientUserId, contextPageId);
 			const profile = contextPageId ? pageMap.get(contextPageId) : user;
 			if (!profile) continue;
 			const identity = resolveCardIdentity(profile as never);
@@ -185,9 +186,13 @@ export async function flushEmailOutbox(): Promise<FlushResult> {
 					const senderName = m.asPageId
 						? pageMap.get(m.asPageId) ? resolveCardIdentity(pageMap.get(m.asPageId)! as never).name : "Someone"
 						: senderUserMap.get(m.senderId) ? resolveCardIdentity(senderUserMap.get(m.senderId)! as never).name : "Someone";
+					// An "added" line only ever goes to the person added (enqueueParticipantAddedEmail).
+					const text = m.kind === "PARTICIPANT_ADDED"
+						? participantAddedEmailText(senderName, m.conversation.name)
+						: `${senderName}: ${truncateText(m.content, 120)}`;
 					// A page-recipient row carries the page context so the link opens the conversation under
 					// that identity (the viewer's session default is personal). Personal rows get a plain link.
-					return { text: `${senderName}: ${truncateText(m.content, 120)}`, href: absoluteUrl(MESSAGE_THREAD(m.conversationId, contextPageId)) };
+					return { text, href: absoluteUrl(MESSAGE_THREAD(m.conversationId, contextPageId)) };
 				});
 
 			const emailRows = [...notifEmailRows, ...msgEmailRows];

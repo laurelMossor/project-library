@@ -10,7 +10,7 @@
 // what the visibility layer reads.
 
 import { prisma } from "./prisma";
-import { AccessRequestKind, MembershipPolicy, PermissionRole, ProfileVisibility, ResourceType } from "@prisma/client";
+import { AccessRequestKind, MembershipPolicy, PermissionRole, ProfileVisibility, ResourceType, type Prisma } from "@prisma/client";
 import {
   assertCanManagePage,
   canManagePage,
@@ -25,6 +25,7 @@ import { assignableRoles, isAdminRole } from "@/lib/const/roles";
 import { DomainError } from "./domain-error";
 import type { MembershipStatus } from "@/lib/types/connections";
 import { emitActivity, type EntityRef } from "./activity";
+import { followerColumns, followingColumns } from "./follow-edge";
 import { createSignupInvite } from "./signup-invite";
 import { normalizeEmail, parsePermissionRole, validateEmail } from "@/lib/validations";
 import { EMAIL_INVITE_DAILY_CAP, EMAIL_INVITE_NOTE_MAX } from "@/lib/const/email-invites";
@@ -37,13 +38,8 @@ type Client = typeof prisma | Parameters<Parameters<typeof prisma.$transaction>[
 // ---------------------------------------------------------------------------
 // Field mappers — turn an EntityRef into the polymorphic columns.
 // ---------------------------------------------------------------------------
-function followEdgeData(requester: EntityRef, target: EntityRef) {
-  return {
-    followerId: requester.type === "USER" ? requester.id : null,
-    followerPageId: requester.type === "PAGE" ? requester.id : null,
-    followingUserId: target.type === "USER" ? target.id : null,
-    followingPageId: target.type === "PAGE" ? target.id : null,
-  };
+export function followEdgeData(requester: EntityRef, target: EntityRef) {
+  return { ...followerColumns(requester), ...followingColumns(target) };
 }
 
 function requestWhere(kind: AccessRequestKind, requester: EntityRef, target: EntityRef) {
@@ -97,19 +93,23 @@ export async function removeMember(userId: string, pageId: string, tx?: Client):
   await prisma.$transaction(drop);
 }
 
-/** Does `userId` have a pending FOLLOW request to `target`? (Drives the "Requested" button state.) */
-export async function hasPendingFollowRequest(userId: string, target: EntityRef): Promise<boolean> {
-  const where = requestWhere(AccessRequestKind.FOLLOW, { type: "USER", id: userId }, target);
+/** Does `requester` (a person, or a page) have a pending FOLLOW request to `target`? (Drives "Requested".) */
+export async function hasPendingFollowRequest(requester: EntityRef, target: EntityRef): Promise<boolean> {
+  const where = requestWhere(AccessRequestKind.FOLLOW, requester, target);
   return (await prisma.accessRequest.findFirst({ where, select: { id: true } })) !== null;
 }
 
 /**
- * Every profile `userId` has a pending FOLLOW request open against. Same requester columns as
+ * Every profile `requester` has a pending FOLLOW request open against. Same requester columns as
  * `hasPendingFollowRequest`; the target is left open so one read covers a whole suggestion list.
  */
-export async function listPendingFollowTargets(userId: string): Promise<{ userIds: string[]; pageIds: string[] }> {
+export async function listPendingFollowTargets(requester: EntityRef): Promise<{ userIds: string[]; pageIds: string[] }> {
   const rows = await prisma.accessRequest.findMany({
-    where: { kind: AccessRequestKind.FOLLOW, requesterId: userId, requesterPageId: null },
+    where: {
+      kind: AccessRequestKind.FOLLOW,
+      requesterId: requester.type === "USER" ? requester.id : null,
+      requesterPageId: requester.type === "PAGE" ? requester.id : null,
+    },
     select: { targetUserId: true, targetPageId: true },
   });
   return {
@@ -125,8 +125,8 @@ export async function hasPendingJoinRequest(userId: string, pageId: string): Pro
 }
 
 /** Cancel the requester's own pending FOLLOW request to `target`. Returns true if one was removed. */
-export async function cancelFollowRequest(userId: string, target: EntityRef): Promise<boolean> {
-  const where = requestWhere(AccessRequestKind.FOLLOW, { type: "USER", id: userId }, target);
+export async function cancelFollowRequest(requester: EntityRef, target: EntityRef): Promise<boolean> {
+  const where = requestWhere(AccessRequestKind.FOLLOW, requester, target);
   const { count } = await prisma.accessRequest.deleteMany({ where });
   return count > 0;
 }
@@ -138,13 +138,18 @@ export async function cancelJoinRequest(userId: string, pageId: string): Promise
   return count > 0;
 }
 
-/** Create the pending request, or return the existing one (idempotent re-request). */
+/**
+ * Create the pending request, or keep the existing one (idempotent re-request). `isNews` is true when
+ * the request was created or its offered role changed: that's when the target should hear about it.
+ * Repeating an open request (or only refreshing its note) changes nothing for them, so callers don't
+ * notify again.
+ */
 async function upsertAccessRequest(
   kind: AccessRequestKind,
   requester: EntityRef,
   target: EntityRef,
   extra?: { role?: PermissionRole; note?: string | null },
-) {
+): Promise<{ isNews: boolean }> {
   const data = requestWhere(kind, requester, target);
   const existing = await prisma.accessRequest.findFirst({ where: data });
   if (existing) {
@@ -152,14 +157,15 @@ async function upsertAccessRequest(
     const roleChanged = !!extra?.role && existing.role !== extra.role;
     const noteChanged = !!extra?.note && existing.note !== extra.note;
     if (roleChanged || noteChanged) {
-      return prisma.accessRequest.update({
+      await prisma.accessRequest.update({
         where: { id: existing.id },
         data: { ...(roleChanged && { role: extra!.role }), ...(noteChanged && { note: extra!.note }) },
       });
     }
-    return existing;
+    return { isNews: roleChanged };
   }
-  return prisma.accessRequest.create({ data: { ...data, role: extra?.role, note: extra?.note ?? null } });
+  await prisma.accessRequest.create({ data: { ...data, role: extra?.role, note: extra?.note ?? null } });
+  return { isNews: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -180,8 +186,8 @@ export async function requestOrCreateFollow(
     await emitActivity("follow.created", requester, target);
     return { status: "followed" };
   }
-  await upsertAccessRequest(AccessRequestKind.FOLLOW, requester, target);
-  await emitActivity("follow.requested", requester, target);
+  const { isNews } = await upsertAccessRequest(AccessRequestKind.FOLLOW, requester, target);
+  if (isNews) await emitActivity("follow.requested", requester, target);
   return { status: "requested" };
 }
 
@@ -201,8 +207,8 @@ export async function requestToJoinPage(
   }
   const requester: EntityRef = { type: "USER", id: userId };
   const target: EntityRef = { type: "PAGE", id: page.id };
-  await upsertAccessRequest(AccessRequestKind.JOIN, requester, target);
-  await emitActivity("membership.requested", requester, target);
+  const { isNews } = await upsertAccessRequest(AccessRequestKind.JOIN, requester, target);
+  if (isNews) await emitActivity("membership.requested", requester, target);
   return { status: "requested" };
 }
 
@@ -237,13 +243,10 @@ export async function invitePageMember(
   const existing = await getUserPermission(userId, pageId, ResourceType.PAGE);
   if (existing) return { ok: false, reason: "already_member" };
 
-  await upsertAccessRequest(
-    AccessRequestKind.INVITE,
-    { type: "PAGE", id: pageId },
-    { type: "USER", id: userId },
-    { role, note },
-  );
-  await emitActivity("membership.invited", { type: "PAGE", id: pageId }, { type: "USER", id: userId }, { role });
+  const pageRef: EntityRef = { type: "PAGE", id: pageId };
+  const userRef: EntityRef = { type: "USER", id: userId };
+  const { isNews } = await upsertAccessRequest(AccessRequestKind.INVITE, pageRef, userRef, { role, note });
+  if (isNews) await emitActivity("membership.invited", pageRef, userRef, { role });
   return { ok: true, status: "invited" };
 }
 
@@ -275,6 +278,42 @@ export type EmailInviteResult =
     }
   | { ok: false; reason: "not_found" | "invalid_role" | "no_emails" | "invalid_emails" }
   | { ok: false; reason: "over_cap"; remaining: number };
+
+/**
+ * Addresses that already belong to a profile on this page, so a new email must not
+ * replace that profile row. (a) a pending profile invite and no live email row claimed
+ * by them, or (b) they joined from this page's link.
+ */
+async function emailsListedAsProfile(
+	pageId: string,
+	userIdByEmail: Map<string, string>,
+	emails: string[],
+): Promise<Set<string>> {
+	const withAccount = emails.filter((email) => userIdByEmail.has(email));
+	if (withAccount.length === 0) return new Set();
+	const userIds = [...new Set(withAccount.map((email) => userIdByEmail.get(email)!))];
+	const [pending, rows] = await Promise.all([
+		prisma.accessRequest.findMany({
+			where: { requesterPageId: pageId, kind: AccessRequestKind.INVITE, targetUserId: { in: userIds } },
+			select: { targetUserId: true },
+		}),
+		prisma.pageEmailInvite.findMany({
+			where: { pageId, email: { in: withAccount } },
+			select: { email: true, claimedUserId: true, joinedFromInvite: true, cancelledAt: true },
+		}),
+	]);
+	const pendingIds = new Set(pending.map((row) => row.targetUserId).filter((id): id is string => !!id));
+	const listed = new Set<string>();
+	for (const email of withAccount) {
+		const userId = userIdByEmail.get(email)!;
+		const mine = rows.filter((row) => row.email === email);
+		const liveEmailRow = mine.some((row) => row.cancelledAt == null && !row.joinedFromInvite && row.claimedUserId === userId);
+		const pendingProfile = pendingIds.has(userId) && !liveEmailRow;
+		const joined = mine.some((row) => row.joinedFromInvite && row.claimedUserId === userId);
+		if (pendingProfile || joined) listed.add(email);
+	}
+	return listed;
+}
 
 export async function invitePageMembersByEmail(args: {
   pageId: string;
@@ -320,6 +359,8 @@ export async function invitePageMembersByEmail(args: {
     return { ok: true, sent: 0, signupInvites: [], alreadyMembers, page: pageInfo };
   }
 
+  const listedAsProfile = await emailsListedAsProfile(page.id, userIdByEmail, toInvite);
+
   // Cap check + rows in one transaction (DB writes only — no notifications in here, so a
   // rollback can't leave a stray bell). Two concurrent batches can overshoot slightly under
   // READ COMMITTED; acceptable for an anti-spam cap.
@@ -330,13 +371,13 @@ export async function invitePageMembersByEmail(args: {
     if (used + toInvite.length > EMAIL_INVITE_DAILY_CAP) {
       return { remaining: Math.max(0, EMAIL_INVITE_DAILY_CAP - used) };
     }
-    // A newer send to the same address supersedes the older row (one email row per page+address).
-    await tx.pageEmailInvite.updateMany({
-      where: { pageId: page.id, email: { in: toInvite }, cancelledAt: null },
-      data: { cancelledAt: new Date() },
-    });
-    return tx.pageEmailInvite.createManyAndReturn({
-      data: toInvite.map((email) => ({
+    const byEmail = toInvite.filter((email) => !listedAsProfile.has(email));
+    const asProfile = toInvite.filter((email) => listedAsProfile.has(email));
+    // A newer send supersedes the older row, except an address that stays a profile:
+    // cancelling that row is what used to hide the person behind an email.
+    if (byEmail.length > 0) await cancelLiveEmailInvites(page.id, { email: { in: byEmail } }, tx);
+    const live = byEmail.length === 0 ? [] : await tx.pageEmailInvite.createManyAndReturn({
+      data: byEmail.map((email) => ({
         pageId: page.id,
         invitedById: args.inviterId,
         email,
@@ -345,11 +386,33 @@ export async function invitePageMembersByEmail(args: {
       })),
       select: { id: true, pageId: true, email: true, role: true, note: true },
     });
+    // Still in the send log and the daily cap, never on the pending list.
+    if (asProfile.length > 0) {
+      await tx.pageEmailInvite.createMany({
+        data: asProfile.map((email) => ({
+          pageId: page.id,
+          invitedById: args.inviterId,
+          email,
+          role: args.role,
+          note,
+          cancelledAt: new Date(),
+        })),
+      });
+    }
+    return live;
   });
   if (!Array.isArray(rows)) return { ok: false, reason: "over_cap", remaining: rows.remaining };
 
   const signupInvites: { email: string; rawToken: string }[] = [];
   let sent = 0;
+  for (const email of toInvite) {
+    if (!listedAsProfile.has(email)) continue;
+    const userId = userIdByEmail.get(email);
+    if (!userId) continue;
+    const outcome = await invitePageMember(page.id, userId, args.role, note);
+    if (!outcome.ok && outcome.reason === "already_member") alreadyMembers.push(email);
+    else if (outcome.ok) sent += 1;
+  }
   for (const row of rows) {
     const userId = userIdByEmail.get(row.email);
     if (userId) {
@@ -358,7 +421,9 @@ export async function invitePageMembersByEmail(args: {
       if (outcome === "already_member") alreadyMembers.push(row.email);
       else if (outcome === "claimed") sent += 1;
     } else {
-      const { rawToken } = await createSignupInvite(row.email);
+      const { id: signupInviteId, rawToken } = await createSignupInvite(row.email);
+      // Remember which link went out with this row, so a signup through it can be recognised.
+      await prisma.pageEmailInvite.update({ where: { id: row.id }, data: { signupInviteId } });
       signupInvites.push({ email: row.email, rawToken });
       sent += 1;
     }
@@ -372,10 +437,12 @@ type EmailInviteRow = { id: string; pageId: string; role: PermissionRole; note: 
 /**
  * Turn a pending email invite into the real AccessRequest INVITE for `userId` (which notifies them).
  * If the page can no longer offer the role, or they already have one, the row is cancelled.
+ * `joinedFromInvite`: the account was just created from a link this page sent (see claimPageEmailInvites).
  */
 async function claimEmailInvite(
   row: EmailInviteRow,
   userId: string,
+  joinedFromInvite = false,
 ): Promise<"claimed" | "already_member" | "cancelled"> {
   const result = await invitePageMember(row.pageId, userId, row.role, row.note);
   if (!result.ok && result.reason === "already_member") {
@@ -387,7 +454,7 @@ async function claimEmailInvite(
   }
   await prisma.pageEmailInvite.update({
     where: { id: row.id },
-    data: result.ok ? { claimedAt: new Date(), claimedUserId: userId } : { cancelledAt: new Date() },
+    data: result.ok ? { claimedAt: new Date(), claimedUserId: userId, joinedFromInvite } : { cancelledAt: new Date() },
   });
   return result.ok ? "claimed" : "cancelled";
 }
@@ -396,23 +463,54 @@ async function claimEmailInvite(
  * A new account was created for `email`: open every page invite waiting on that address.
  * Idempotent (claimed rows are skipped; invitePageMember upserts). Safe to key on email because
  * signup requires a token that was mailed to that address.
+ *
+ * `usedSignupInviteId` is the link the account was created from. The page that sent it (through any
+ * of its sends to this address) gets `joinedFromInvite`, so its admins see the person's profile. Other
+ * pages that also invited the address still see only the address.
  */
-export async function claimPageEmailInvites(userId: string, email: string): Promise<void> {
-  const rows = await prisma.pageEmailInvite.findMany({
-    where: { email: normalizeEmail(email), claimedAt: null, cancelledAt: null },
-    select: { id: true, pageId: true, role: true, note: true },
-    orderBy: { createdAt: "asc" },
-  });
+export async function claimPageEmailInvites(
+  userId: string,
+  email: string,
+  usedSignupInviteId: string | null = null,
+): Promise<void> {
+  const [rows, sentWithLink] = await Promise.all([
+    prisma.pageEmailInvite.findMany({
+      where: { email: normalizeEmail(email), claimedAt: null, cancelledAt: null },
+      select: { id: true, pageId: true, role: true, note: true },
+      orderBy: { createdAt: "asc" },
+    }),
+    usedSignupInviteId
+      ? prisma.pageEmailInvite.findUnique({ where: { signupInviteId: usedSignupInviteId }, select: { pageId: true } })
+      : null,
+  ]);
   for (const row of rows) {
-    await claimEmailInvite(row, userId);
+    await claimEmailInvite(row, userId, row.pageId === sentWithLink?.pageId);
   }
 }
 
 /**
- * Pending email invites a page has sent, oldest first. An invite sent by email stays an email row
- * until it's accepted — even once claimed for an account (at send time or at signup) — so the
- * admin's list never reveals which addresses have accounts. `claimedUserId` is for the members
- * route to hide the matching profile invite; never send it to the client.
+ * Cancel this page's live email invite rows matching `match` (an address, or a person). Every live
+ * row, not just one: a leftover row would keep the invite on the list.
+ */
+async function cancelLiveEmailInvites(
+  pageId: string,
+  match: Prisma.PageEmailInviteWhereInput,
+  db: Client = prisma,
+): Promise<void> {
+  await db.pageEmailInvite.updateMany({
+    where: { pageId, cancelledAt: null, ...match },
+    data: { cancelledAt: new Date() },
+  });
+}
+
+/**
+ * Pending email invites a page has sent, oldest first, until accepted.
+ *
+ * Someone who created their account from this page's link (`joinedFromInvite`) drops off this list:
+ * the admin caused that signup, so their pending profile invite is listed instead. An address that
+ * already had an account when invited stays an email row, so the list never reveals which addresses
+ * have accounts. `claimedUserId` is for the members route to hide the matching profile invite; never
+ * send it to the client.
  */
 export async function listPageEmailInvites(pageId: string) {
   const pendingInvites = await prisma.accessRequest.findMany({
@@ -424,6 +522,7 @@ export async function listPageEmailInvites(pageId: string) {
     where: {
       pageId,
       cancelledAt: null,
+      joinedFromInvite: false,
       OR: [{ claimedAt: null }, { claimedUserId: { in: pendingUserIds } }],
     },
     select: { id: true, email: true, role: true, createdAt: true, claimedUserId: true },
@@ -432,17 +531,17 @@ export async function listPageEmailInvites(pageId: string) {
 }
 
 /**
- * Cancel a page's pending email invite. If it was already claimed for an account, the open
- * AccessRequest INVITE is withdrawn too. The caller has checked canManagePage.
+ * Cancel a page's pending email invite (every live row for that address). If it was already claimed
+ * for an account, the open AccessRequest INVITE is withdrawn too. The caller has checked canManagePage.
  */
 export async function cancelPageEmailInvite(pageId: string, inviteId: string): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const row = await tx.pageEmailInvite.findFirst({
       where: { id: inviteId, pageId, cancelledAt: null },
-      select: { id: true, claimedUserId: true },
+      select: { id: true, email: true, claimedUserId: true },
     });
     if (!row) return false;
-    await tx.pageEmailInvite.update({ where: { id: row.id }, data: { cancelledAt: new Date() } });
+    await cancelLiveEmailInvites(pageId, { email: row.email }, tx);
     if (row.claimedUserId) {
       await tx.accessRequest.deleteMany({
         where: { kind: AccessRequestKind.INVITE, requesterPageId: pageId, targetUserId: row.claimedUserId },
@@ -692,11 +791,21 @@ export async function getMembershipStatus(userId: string | null, pageId: string)
   return { role, requested: role ? false : await hasPendingJoinRequest(userId, pageId) };
 }
 
-/** Page ADMIN: invite someone to a role. They must accept; nothing is granted here. */
+/**
+ * Page ADMIN: invite someone to a role. They must accept; nothing is granted here.
+ * Picking the person by profile makes this the invite of record: any email invite this page sent them
+ * is retired, so the members list shows their profile row instead of folding it into the email row.
+ */
 export async function inviteMember(actorId: string, pageId: string, userId: string, role: unknown): Promise<void> {
   await assertCanManagePage(actorId, pageId);
   const result = await invitePageMember(pageId, userId, parseRole(role));
-  if (result.ok) return;
+  if (result.ok) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+    await cancelLiveEmailInvites(pageId, {
+      OR: [{ claimedUserId: userId }, ...(user ? [{ email: normalizeEmail(user.email) }] : [])],
+    });
+    return;
+  }
   switch (result.reason) {
     case "not_found":
       throw new DomainError("Page not found", "not_found");

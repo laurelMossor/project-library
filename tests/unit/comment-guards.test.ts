@@ -32,7 +32,7 @@ import { canModerateContent, canPostAsPage } from "@/lib/utils/server/permission
 import { emitActivity } from "@/lib/utils/server/activity";
 import type { ViewerContext } from "@/lib/utils/server/visibility";
 
-const viewer = (userId: string | null): ViewerContext => ({ userId, memberPageIds: [] });
+const viewer = (userId: string | null): ViewerContext => ({ userId, actingPageId: null, memberPageIds: [] });
 
 beforeEach(() => {
   vi.clearAllMocks();

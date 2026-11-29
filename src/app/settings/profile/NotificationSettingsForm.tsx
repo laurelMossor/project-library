@@ -62,11 +62,11 @@ export function NotificationSettingsForm() {
 
 	const save = useCallback(
 		async (patch: NotificationPrefsPatch) => {
-			const result = await run(patch);
+			const result = await run({ ...patch, as: activePageId });
 			if (result.ok) setPrefs(result.data);
 			else await load(); // revert the optimistic toggle to what's stored
 		},
-		[run, load],
+		[run, load, activePageId],
 	);
 
 	const whose = activePageId && activeEntity ? resolveCardIdentity(activeEntity).name : "your personal profile";

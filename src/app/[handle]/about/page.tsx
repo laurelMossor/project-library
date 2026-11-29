@@ -1,9 +1,8 @@
 import { notFound } from "next/navigation";
-import { getViewerContext, resolveProfileAccess } from "@/lib/utils/server/visibility";
+import { canManageFromProfile, getViewerContext, isViewerProfile, resolveProfileAccess } from "@/lib/utils/server/visibility";
 import { findEntityByHandle } from "@/lib/utils/server/handle";
 import { getUserByHandle } from "@/lib/utils/server/user";
 import { getPageByHandle } from "@/lib/utils/server/page";
-import { canManagePage } from "@/lib/utils/server/permission";
 import { CenteredLayout } from "@/lib/components/layout/CenteredLayout";
 import { Breadcrumb } from "@/lib/components/layout/Breadcrumb";
 import { ProfilePicture } from "@/lib/components/profile/ProfilePicture";
@@ -21,8 +20,8 @@ export default async function HandleAboutPage({ params }: Props) {
 	const entity = await findEntityByHandle(handle);
 	if (!entity) notFound();
 
+	// Edit controls follow the profile you're on, matching the profile page itself.
 	const viewer = await getViewerContext();
-	const viewerId = viewer.userId ?? undefined;
 
 	let canEdit: boolean;
 	let aboutContent: string | null;
@@ -36,7 +35,7 @@ export default async function HandleAboutPage({ params }: Props) {
 		if (!user) notFound();
 		// About content is body content, not an identity stub — only FULL access may see it.
 		if ((await resolveProfileAccess("USER", user, viewer)) !== "FULL") notFound();
-		canEdit = viewerId === user.id;
+		canEdit = isViewerProfile(viewer, { type: "USER", id: user.id });
 		aboutContent = user.aboutContent;
 		displayName = getUserDisplayName(user);
 		entityType = "user";
@@ -52,7 +51,7 @@ export default async function HandleAboutPage({ params }: Props) {
 		const page = await getPageByHandle(handle);
 		if (!page) notFound();
 		if ((await resolveProfileAccess("PAGE", page, viewer)) !== "FULL") notFound();
-		canEdit = viewerId ? await canManagePage(viewerId, page.id) : false;
+		canEdit = await canManageFromProfile(viewer, page.id);
 		aboutContent = page.aboutContent;
 		displayName = getPageDisplayName(page);
 		entityType = "page";

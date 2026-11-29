@@ -23,8 +23,8 @@ vi.mock("@/lib/utils/server/image-attachment", () => ({ getImagesForTargetsBatch
 
 import { getEventUpdates } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
-const OWNER: ViewerContext = { userId: "owner-1", memberPageIds: [] };
-const STRANGER: ViewerContext = { userId: "viewer-9", memberPageIds: [] };
+const OWNER: ViewerContext = { userId: "owner-1", actingPageId: null, memberPageIds: [] };
+const STRANGER: ViewerContext = { userId: "viewer-9", actingPageId: null, memberPageIds: [] };
 
 // A standalone (no page) LISTED event owned by owner-1.
 const seedEvent = () =>

@@ -30,7 +30,6 @@ import {
   isSelfServiceRole,
   wouldRemoveLastAdmin,
   getMemberPageIds,
-  getMemberPageIdsForUsers,
   getSoleAdminPages,
   getSuccessorAdminIds,
 } from "@/lib/utils/server/permission";
@@ -290,31 +289,6 @@ describe("getMemberPageIds", () => {
   test("no rows → empty array", async () => {
     vi.mocked(prisma.permission.findMany).mockResolvedValue([] as never);
     expect(await getMemberPageIds("user-1")).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// getMemberPageIdsForUsers — batched variant → userId → pageIds[] map
-// ---------------------------------------------------------------------------
-describe("getMemberPageIdsForUsers", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  test("groups rows into a per-user map (any role)", async () => {
-    vi.mocked(prisma.permission.findMany).mockResolvedValue([
-      { userId: "u1", resourceId: "pA" },
-      { userId: "u1", resourceId: "pB" },
-      { userId: "u2", resourceId: "pA" },
-    ] as never);
-    const map = await getMemberPageIdsForUsers(["u1", "u2", "u3"]);
-    expect(map.get("u1")).toEqual(["pA", "pB"]);
-    expect(map.get("u2")).toEqual(["pA"]);
-    expect(map.has("u3")).toBe(false); // no rows → absent from map
-  });
-
-  test("empty input → empty map, no query issued", async () => {
-    const map = await getMemberPageIdsForUsers([]);
-    expect(map.size).toBe(0);
-    expect(vi.mocked(prisma.permission.findMany)).not.toHaveBeenCalled();
   });
 });
 

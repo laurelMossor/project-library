@@ -30,7 +30,7 @@ export default async function RootLayout({
 	// Resolve the acting identity server-side so the nav derives its profile tag from
 	// props. router.refresh() (called after avatar/profile edits) re-runs this and flows
 	// the fresh identity down — the single sync path, replacing a stale client cache.
-	const { currentUser, activePage } = await getActingIdentity(session);
+	const { currentUser, activePage } = await getActingIdentity();
 
 	return (
 		<html lang="en">

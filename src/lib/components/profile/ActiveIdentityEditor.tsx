@@ -25,7 +25,7 @@ type ActiveIdentityEditorProps = {
  * setup both render their fields through this, so the fetch/PUT/merge lives once.
  */
 export function ActiveIdentityEditor({ footer = "bar", children }: ActiveIdentityEditorProps) {
-	const { activePageId, switchProfile, loading: profileLoading } = useActiveProfile();
+	const { activePageId, switchProfile } = useActiveProfile();
 	const [entity, setEntity] = useState<IdentityEntity | null>(null);
 	const [loading, setLoading] = useState(true);
 
@@ -61,7 +61,7 @@ export function ActiveIdentityEditor({ footer = "bar", children }: ActiveIdentit
 		});
 	}
 
-	if (profileLoading || loading) {
+	if (loading) {
 		return <p className="text-sm text-dusty-grey text-center py-12">Loading...</p>;
 	}
 	if (!entity) {

@@ -44,7 +44,7 @@ import { prisma } from "@/lib/utils/server/prisma";
 import { requireViewablePost, syncDescendantVisibility } from "@/lib/utils/server/visibility";
 import { canEditContent, canPostAsPage } from "@/lib/utils/server/permission";
 
-const viewer = { userId: "u1", memberPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, memberPageIds: [] };
 const patch = (id: string, data: Parameters<typeof updatePost>[2]) => updatePost(viewer, id, data);
 
 beforeEach(() => {

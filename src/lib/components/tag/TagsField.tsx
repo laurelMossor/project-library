@@ -29,6 +29,8 @@ export function TagsField({
 	onEditStart,
 	onCancel,
 }: TagsFieldProps) {
+	if (value.length === 0 && !isEditing) return null;
+
 	return (
 		<InlineEditable
 			canEdit={isOwner && isEditing}

@@ -20,7 +20,7 @@ The Notion MCP `notion-search` tool does **semantic** relevance ranking, not pro
 | `Name` | title | (free text) |
 | `Priority` | select | `P0`, `P1`, `P2`, `P3`, `Backlog` |
 | `Status` | status | `Not started`, `QA`, `In progress`, `Blocked`, `On Hold`, `Done` |
-| `Epic` | select | `🎭 SPATS`, `𝚫 ORGS`, `👩‍💻 OPEN_SOURCE`, `🐞 BUGS`, `🌳 TOPICS`, `📜 DOCUMENTATION`, `💡 IDEAS`, `✨ POLISH`, `🥩 MEATUP`, `⌘ NETWERK` |
+| `Epic` | select | `🎭 SPATS`, `👩‍💻 OPEN_SOURCE`, `🐞 BUGS`, `🌳 TOPICS`, `📜 DOCUMENTATION`, `💡 IDEAS`, `✨ POLISH`, `🥩 MEATUP`, `⌘ NETWERK` |
 | `Multi-select` | multi_select | `Feature`, `Design`, `Flair`, `Interface`, `Post`, `Bug`, `Event`, `User`, `Messaging`, `Topics`, `Backend`, `Collections`, `Pages`, `Docs`, `Testing & Security`, `External` |
 
 Note: `Status` uses Notion's `status` property type (not `select`). Filter syntax uses `"status": { ... }`, not `"select": { ... }`.
@@ -114,10 +114,6 @@ for p in d.get('results', []):
     print(f'[{pri}] [{st}] [{epic}] {title}')
     print(f'    {p.get(\"url\",\"\")}')"
 ```
-
-## Existing in-app endpoint
-
-`GET /api/notion/tickets` ([src/app/api/notion/tickets/route.ts](../src/app/api/notion/tickets/route.ts)) implements this same pattern but is **hardcoded to `Priority=P0` + `Epic=𝚫 ORGS`**. Useful as a reference; not useful as a generic sweep tool unless extended to accept query params.
 
 ## Don't use these for completeness
 

@@ -8,7 +8,7 @@ import { EventPageClient } from "@/lib/components/event/EventPageClient";
 import { getUserDisplayName } from "@/lib/types/user";
 import type { RsvpStatus } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
-import { getViewerContext, canViewEvent } from "@/lib/utils/server/visibility";
+import { getViewerContext, isContentOwner, isEventViewable, voicesThatCanView } from "@/lib/utils/server/visibility";
 import { canEditContent, canModerateContent } from "@/lib/utils/server/permission";
 
 type Props = {
@@ -23,24 +23,22 @@ export default async function EventDetailPage({ params }: Props) {
 		notFound();
 	}
 
+	// The one detail gate, as the profile the viewer is on: a DRAFT only to a profile that may edit
+	// it (losing the page role hides a page-spoken draft even from its creator), then the event's own
+	// visibility. Not viewable → 404.
+	if (!(await isEventViewable(event, viewer))) {
+		notFound();
+	}
+
+	// Once it's visible, the edit controls come from the person's roles.
 	const authority = { userId: event.userId, asPageId: event.asPageId, pageId: event.pageId };
-	const [canEdit, canModerate] = session?.user?.id
+	const [canEdit, canModerate, isOrganizer] = session?.user?.id
 		? await Promise.all([
 			canEditContent(session.user.id, authority),
 			canModerateContent(session.user.id, authority),
+			isContentOwner(viewer, authority),
 		])
-		: [false, false];
-
-	// Drafts are visible to whoever may edit the words. Losing the page role
-	// hides a page-spoken draft even from the person who created it.
-	if (event.status === "DRAFT" && !canEdit) {
-		notFound();
-	}
-
-	// Visibility gate: PRIVATE events are 404 for unauthorized viewers
-	if (!(await canViewEvent(event, viewer))) {
-		notFound();
-	}
+		: [false, false, false];
 
 	let initialName: string | undefined;
 	let initialEmail: string | undefined;
@@ -72,12 +70,14 @@ export default async function EventDetailPage({ params }: Props) {
 	}
 
 	// Published events carry a comment thread and RSVPs; drafts can't be commented on or RSVPed to yet.
-	// The attendee list (names + emails) follows canEditContent, same as the organizer's view always did.
+	// The attendee list (names + emails) is the organizer's view, seen from a profile that may edit the
+	// event: yourself with your roles, or the page that speaks it — not some other page you act as.
 	const isPublished = event.status === "PUBLISHED";
-	const [comments, rsvpCounts, rsvps] = await Promise.all([
+	const [comments, rsvpCounts, rsvps, commentVoices] = await Promise.all([
 		isPublished ? getEventComments(id) : [],
 		isPublished ? getRsvpCounts(id) : null,
-		isPublished && canEdit ? getRsvpsByEvent(id) : null,
+		isPublished && isOrganizer ? getRsvpsByEvent(id) : null,
+		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "EVENT", id }) : Promise.resolve([]),
 	]);
 
 	return (
@@ -95,6 +95,7 @@ export default async function EventDetailPage({ params }: Props) {
 			memberUser={memberUser}
 			rsvpCounts={rsvpCounts}
 			rsvps={rsvps}
+			commentVoices={commentVoices}
 		/>
 	);
 }

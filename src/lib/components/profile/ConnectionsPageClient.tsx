@@ -1,8 +1,5 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { ConnectionsPageView } from "./ConnectionsPageView";
 import { CardEntity, isCardPage, getCardUserDisplayName } from "@/lib/types/card";
 import type { ConnectionsData } from "@/lib/types/connections";
@@ -16,20 +13,8 @@ type ConnectionsPageClientProps = {
 };
 
 export function ConnectionsPageClient({ entity, currentUserId, data, initialTab }: ConnectionsPageClientProps) {
-	const router = useRouter();
-	const { activePageId } = useActiveProfile();
 	const isPage = isCardPage(entity);
 	const displayName = isPage ? entity.name : getCardUserDisplayName(entity);
-
-	// Switching profiles in the nav changes the session but not this server-rendered page, so
-	// re-render it once per switch. The ref stops a stale activePageId (one the server refused
-	// and fell back to personal for) from refreshing in a loop.
-	const refreshedFor = useRef(activePageId);
-	useEffect(() => {
-		if (activePageId === (isPage ? entity.id : null) || refreshedFor.current === activePageId) return;
-		refreshedFor.current = activePageId;
-		router.refresh();
-	}, [activePageId, isPage, entity.id, router]);
 
 	return (
 		<>

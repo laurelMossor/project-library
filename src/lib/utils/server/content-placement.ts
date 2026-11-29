@@ -6,7 +6,8 @@
 //
 // Create and PATCH routes call this instead of branching on pageId themselves.
 
-import { ResourceType } from "@prisma/client";
+import { ResourceType, type Prisma } from "@prisma/client";
+import { descendantPostsWhere } from "./content-tree";
 import { canPostAsPage, getUserPermission } from "./permission";
 import { prisma } from "./prisma";
 import { canPostToPage } from "@/lib/const/roles";
@@ -33,6 +34,23 @@ export type ContentPlacement = {
 	asPageId: string | null;
 	showOnAuthorProfile: boolean;
 };
+
+/**
+ * Copy a draft parent's placement onto the posts under it (descendantPostsWhere): a post's replies,
+ * or an event's updates and their replies. Runs whenever the parent's placement is set — even when
+ * the page stays put — so a voice change ("as the page" → "to the page") doesn't leave children
+ * speaking as the old voice. Only the three placement columns: visibility follows the audience and
+ * is re-derived separately (syncDescendantVisibility), only when the page changes.
+ */
+export async function copyPlacementToDescendants(
+	tx: Prisma.TransactionClient,
+	parent: { type: "POST" | "EVENT"; id: string },
+	placement: ContentPlacement,
+): Promise<void> {
+	const data = { pageId: placement.pageId, asPageId: placement.asPageId, showOnAuthorProfile: placement.showOnAuthorProfile };
+	const descendants = parent.type === "POST" ? { type: "POST" as const, id: parent.id } : { type: "EVENT" as const, ids: [parent.id] };
+	for (const where of descendantPostsWhere(descendants)) await tx.post.updateMany({ where, data });
+}
 
 type PlacementInput = {
 	asPageId?: string | null;

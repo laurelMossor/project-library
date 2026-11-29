@@ -115,16 +115,24 @@ async function writePref(id: EmailIdentity, category: NotificationCategory | nul
 }
 
 /**
+ * The email-preference identity for a viewer that has already been checked. Preferences are per
+ * (user, context), so a page's rows belong to *this* manager, independent of other managers.
+ */
+export function emailIdentityFor(viewer: { userId: string; actingPageId: string | null }): EmailIdentity {
+	return { recipientUserId: viewer.userId, contextPageId: viewer.actingPageId };
+}
+
+/**
  * The email-preference identity for a signed-in request: the session user's personal profile, or —
  * when acting as a page — that page, which the user must still be able to act as (ADMIN/EDITOR).
- * Preferences are per (user, context), so a page's rows belong to *this* manager, independent of
- * other managers. Refuses with `forbidden` when the page is no longer theirs.
+ * Refuses with `forbidden` when the page isn't theirs. A caller that already holds a checked viewer
+ * uses `emailIdentityFor` instead.
  */
 export async function resolveEmailIdentity(ctx: { userId: string; activePageId: string | null }): Promise<EmailIdentity> {
 	if (ctx.activePageId && !(await canPostAsPage(ctx.userId, ctx.activePageId))) {
 		throw new DomainError("You don't manage this page", "forbidden");
 	}
-	return { recipientUserId: ctx.userId, contextPageId: ctx.activePageId };
+	return emailIdentityFor({ userId: ctx.userId, actingPageId: ctx.activePageId });
 }
 
 const CATEGORIES = new Set<string>(Object.values(NotificationCategory));

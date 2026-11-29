@@ -15,7 +15,7 @@ import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
 import { NOTIFICATION_TYPE_TO_CATEGORY } from "./notification-category";
-import { filterUsersWhoCanView } from "./visibility";
+import { filterUsersWhoCanView, viewerKey } from "./visibility";
 
 /** An identity that is a user or a page. */
 export type EntityRef = { type: "USER" | "PAGE"; id: string };
@@ -141,9 +141,9 @@ async function resolveRecipients(
 		if (!object || "role" in object || object.type === NotificationObject.PAGE) return [];
 		const viewers = await filterUsersWhoCanView(
 			{ type: object.type, id: object.id },
-			recipients.map((r) => r.recipientUserId),
+			recipients.map((r) => ({ userId: r.recipientUserId, contextPageId: r.contextPageId })),
 		);
-		recipients = recipients.filter((r) => viewers.has(r.recipientUserId));
+		recipients = recipients.filter((r) => viewers.has(viewerKey(r.recipientUserId, r.contextPageId)));
 	}
 
 	return recipients.map((r) => ({ ...base, ...r }));

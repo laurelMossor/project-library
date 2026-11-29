@@ -53,15 +53,13 @@ asserting anything. (Signup is **invite-only** via `/signup?invite=…` and rate
 
 ### Switching active identity — use the UI switcher, not the raw API
 
-To act as a page, switch via the **UI profile switcher** (nav avatar → **Switch Profile** →
-the page), **not** the raw `PUT /api/session/active-page`. The switcher calls NextAuth
-`updateSession()`, which re-issues the session cookie; the raw API updates server-side session
-state but does **not** refresh the cookie the nav reads. Because the nav is now **server-seeded**
-from the root layout (see `getActingIdentity`), it re-reads that cookie on load — so after a raw
-API set, the nav keeps showing the **old** identity while `/api/me/page` reports the **new** one.
-That split will cost you a confused retry. **Switcher for identity; API/DB for everything else.**
-Note the switcher's page order isn't fixed — confirm which row you're clicking by its label/role
-chip, not its position.
+To act as a page, switch via the **UI profile switcher** (nav avatar → **Switch to <page>**).
+There is no switch API route: `switchProfile` calls `switchProfileAction`, which checks you can
+act as the page and writes the `acting_page` cookie. The page then renders as that profile.
+Absent cookie means your own profile. Signing in or out clears it. Picking a draft's author
+("Posting as") or a "Commenting as" voice is the same switch — the nav changes with it.
+**Switcher (or a voice picker) for identity; API/DB for everything else.** Note the switcher's
+page order isn't fixed — confirm which row you're clicking by its label/role chip, not its position.
 
 ## Seeded pages — who admins what
 
@@ -81,7 +79,7 @@ where posts/events surface).
 |---|---|---|---|---|---|
 | Portland Makers Guild | `portland-makers-guild` | PUBLIC / LISTED | alice (editor: sam) | ✅ as alice/sam | avatar image, 1 published post, 1 published event — **the go-to page for page-edit / page-authorship / page-avatar tests** |
 | Unlisted Zine | `unlisted-zine` | PUBLIC / UNLISTED | alice | ✅ as alice | use for "unlisted content" checks (on the profile, never in Explore/feeds) |
-| Secret Workshop | `secret-workshop` | PRIVATE / PRIVATE | sam | ✅ as sam | use for PRIVATE checks: non-follower viewers (anon *and* logged-in) get the **identity-only locked stub** with a request-to-follow affordance — not a 404; the page's JSON collection routes (`/api/pages/[id]/posts`, `/events`) do 404 |
+| Secret Workshop | `secret-workshop` | PRIVATE / PRIVATE | sam | ✅ as sam | use for PRIVATE checks: non-follower viewers (anon *and* logged-in) get the **identity-only locked stub** with a request-to-follow affordance — not a 404 (a page's collection has no JSON route; it is served only by the profile page) |
 | Spats Improv | `spatsimprov` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |
 | Baywatch Events | `baywatch` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |
 | The Project Library | `theprojectlibrary` | PUBLIC / LISTED | laurel | ❌ owner is off-limits | view-only for QA |

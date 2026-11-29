@@ -11,6 +11,23 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sat 11/28/2026 16:28 PST
+The profile you are on now lives in one cookie the server checks, and a stale tab speaks as the profile it shows. Passed QA on v0.5.3 and filed three minor bugs as their own tickets. Finished the v0.5.3 release notes and fixed a checklist line in the visibility rules that contradicted the new rule. Confirmed a forged profile cookie falls back to your own profile.
+
+#### Entry: Sat 11/28/2026 13:17 PST
+QA'd v0.5.3 live and it failed. The ticket has the results and is back in progress. The worst bug is that a stale tab can post publicly as a page while showing your name. Not found also sticks after switching back to a draft, and Follow labels lag behind the nav. A local rehearsal of the invite backfill turned all seven past invitees into profiles.
+
+Traced the old switch action's failure to how NextAuth reads its cookie. Wrote and reviewed a fix plan that makes the server the one owner of the profile you're on. No code has changed.
+
+#### Entry: Sun 10/25/2026 14:20 PDT
+Reviewed the visibility rework and carried it through to one profile at a time. The profile you're on is now also who speaks, so picking a post's author or a comment voice switches the nav with it. Voices that can't see a post are greyed out with a reason. Switching profile now goes only through the session update, which fixed a stale render that had CI failing and could delete a draft. Updated the v0.5.3 ticket's acceptance criteria to cover the new rule.
+
+#### Entry: Sun 10/25/2026 12:33 PDT
+Visibility now follows the profile you are on. You see that profile's own content, what it follows, and the pages it holds a role on. Pages, comments, RSVP, and notifications all use that one viewer. The Follow button reads the same profile from the server. The invite backfill no longer risks a failed migration, and CI installs Playwright on Ubuntu 24.04.
+
+#### Entry: Wed 10/21/2026 22:01 PDT
+Fixed page invites after people signed up but never showed as joined. Several overlapping bugs hid them behind anonymous email rows and re-sent the invite on every retry. Someone who joins from your invite link now shows as their profile, and repeat invites no longer re-notify. Following while acting as a page now follows as the page. Adding someone to a group message now posts an "added" line, lifts it to the top of their inbox, and emails them. The group-message picker now uses the shared profile picker.
+
 #### Entry: Sun 10/18/2026 14:09 PDT
 Added a Create button to profile collections on `bits-and-bobs`. Anyone who can post to or as a profile sees it beside the search, where the redundant collection heading used to be. It opens the New Post and New Event modal aimed at that profile, so a member's draft starts on the page in their own voice. Verified live as justa on Portland Makers Guild and on justa's own profile.
 
