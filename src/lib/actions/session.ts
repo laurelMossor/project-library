@@ -2,9 +2,8 @@
 
 import { authedAction, requireId } from "@/lib/utils/server/action";
 import { DomainError } from "@/lib/utils/server/domain-error";
-import { canPostAsPage } from "@/lib/utils/server/permission";
 import { changeContentVoice } from "@/lib/utils/server/content-voice";
-import { viewerContextFor } from "@/lib/utils/server/visibility";
+import { actingViewer, viewerContextFor } from "@/lib/utils/server/visibility";
 import { writeActingPage } from "@/lib/utils/server/acting-profile";
 
 export type SwitchProfileContent = { kind: "post" | "event"; id: string };
@@ -18,7 +17,7 @@ export type SwitchProfileContent = { kind: "post" | "event"; id: string };
 export const switchProfileAction = authedAction(
 	async (ctx, input: { pageId: string | null; content?: SwitchProfileContent }) => {
 		const pageId = input?.pageId == null ? null : requireId(input.pageId, "page");
-		if (pageId && !(await canPostAsPage(ctx.userId, pageId))) {
+		if (pageId && !(await actingViewer(ctx.userId, pageId))) {
 			throw new DomainError("You cannot act as this page", "forbidden");
 		}
 		if (input?.content) {

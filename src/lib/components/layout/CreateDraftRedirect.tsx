@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { useAction } from "@/lib/hooks/useAction";
 import { NEW_IN_PARAM } from "@/lib/const/routes";
+import { markProfileSync } from "@/lib/utils/profile-sync";
 import type { DraftTarget } from "@/lib/utils/draft-placement";
 import type { ActionResult } from "@/lib/types/action";
 
@@ -20,9 +21,8 @@ type Props = {
 };
 
 /**
- * The /posts/new and /events/new entry point: create a draft as the active profile (the server
- * reads it from the session), then replace this page with the draft's own page — the detail page
- * IS the creation surface.
+ * The /posts/new and /events/new entry point: create a draft as the profile this tab shows,
+ * then replace this page with the draft's own page — the detail page IS the creation surface.
  */
 export function CreateDraftRedirect(props: Props) {
 	return (
@@ -47,8 +47,10 @@ function CreateDraft({ create, detailHref, noun }: Props) {
 		if (createdFor.current === key) return;
 		createdFor.current = key;
 		run({ to, as: activePageId }).then((result) => {
-			if (result.ok) router.replace(detailHref(result.data));
-			else if (result.error === "conflict") router.refresh();
+			if (!result.ok) return;
+			// Mark the draft's own page, so a draft the browsing profile can't see opens Explore.
+			markProfileSync(detailHref(result.data));
+			router.replace(detailHref(result.data));
 		});
 		// Re-create only when the acting identity or target collection changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

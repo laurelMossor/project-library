@@ -85,12 +85,14 @@ export function publicAction<I, O = void>(
 	return async (input) => run(await getSessionContext(), input, handler, options);
 }
 
-const STALE_PROFILE = "You're acting as a different profile now. Reload this page, then try again.";
+const UNKNOWN_SPEAKER = "Couldn't tell which profile to post as. Try again.";
+const NO_PERMISSION = "You don't have permission to post as this profile.";
 
 /**
- * An action that speaks as the profile on screen. The voice still comes from the session.
- * `as` can only refuse: a missing value (a tab from before this check) or a value that isn't
- * the session's profile means the screen is stale, and nothing is written.
+ * An action that speaks as the profile the tab shows (`as`), not the browsing profile in the
+ * cookie. A page is used only when this person may act as it; otherwise nothing is written and
+ * the page refreshes so the tab syncs. A missing `as` is an unknown speaker, so nothing is
+ * written either. Null means the person themselves.
  */
 export function speakingAction<I extends { as: string | null }, O = void>(
 	handler: (viewer: ViewerContext & { userId: string }, input: I) => Promise<O>,
@@ -100,13 +102,12 @@ export function speakingAction<I extends { as: string | null }, O = void>(
 		const ctx = await getSessionContext();
 		if (!ctx) return { ok: false, error: "unauthorized", message: "Please log in to continue." };
 		// Imported here so this module doesn't pull the database in for every action.
-		const { viewerContextFor } = await import("./visibility");
-		const viewer = await viewerContextFor(ctx);
-		if (!input || input.as === undefined || input.as !== viewer.actingPageId) {
-			return run(viewer, input, async () => {
-				throw new DomainError(STALE_PROFILE, "conflict");
-			}, options);
-		}
-		return run(viewer, input, handler, options);
+		const { actingViewer, viewerFor } = await import("./visibility");
+		return run(ctx, input, async (session, value) => {
+			if (!value || value.as === undefined) throw new DomainError(UNKNOWN_SPEAKER, "invalid", { refresh: true });
+			const viewer = value.as === null ? await viewerFor(session.userId, null) : await actingViewer(session.userId, value.as);
+			if (!viewer?.userId) throw new DomainError(NO_PERMISSION, "forbidden", { refresh: true });
+			return handler(viewer as ViewerContext & { userId: string }, value);
+		}, options);
 	};
 }

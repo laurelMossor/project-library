@@ -4,6 +4,7 @@ import { useCallback, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LOGIN_WITH_CALLBACK } from "@/lib/const/routes";
 import type { ActionResult } from "@/lib/types/action";
+import { markProfileSync } from "@/lib/utils/profile-sync";
 
 /**
  * The one way a component calls a Server Action. Runs it in a transition (so the
@@ -20,6 +21,9 @@ export function useAction<I, O>(action: (input: I) => Promise<ActionResult<O>>) 
 		(input: I) =>
 			new Promise<ActionResult<O>>((resolve) => {
 				startTransition(async () => {
+					// Set before the call: the refreshed tree can commit before this promise resolves.
+					// Not found reads it and sends a sync that landed there to Explore.
+					markProfileSync();
 					// Actions never throw, but the call itself can: a tab left open across a deploy asks
 					// for an action the new build doesn't have, or the request drops. Say so instead of
 					// letting the click die silently.

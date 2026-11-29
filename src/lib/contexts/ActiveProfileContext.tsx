@@ -25,7 +25,7 @@ interface ActiveProfileContextValue {
 	 */
 	switchProfile: (pageId: string | null, options?: { content?: SwitchProfileContent }) => Promise<boolean>;
 	/** Explicitly load the pages list. Call this when opening a profile switcher. */
-	fetchPages: () => Promise<void>;
+	fetchPages: () => Promise<CardPageWithRole[]>;
 	loading: boolean;
 	error: string | null;
 }
@@ -50,25 +50,26 @@ export function ActiveProfileProvider({ children, initialCurrentUser, initialAct
 	const [pages, setPages] = useState<CardPageWithRole[]>([]);
 	const { run, pending, error } = useAction(switchProfileAction);
 
-	async function fetchPages() {
+	async function fetchPages(): Promise<CardPageWithRole[]> {
 		try {
 			const r = await fetch(API_ME_PAGES);
-			if (!r.ok) return;
+			if (!r.ok) return [];
 			const data: Array<CardPageWithRole & Record<string, unknown>> = await r.json();
-			setPages(
-				data
-					.filter((p) => isActingRole(p.role))
-					.map((p) => ({
-						id: p.id,
-						name: p.name,
-						handle: p.handle,
-						avatarImageId: p.avatarImageId,
-						avatarImage: p.avatarImage as { url: string } | null | undefined,
-						role: p.role,
-					})),
-			);
+			const next = data
+				.filter((p) => isActingRole(p.role))
+				.map((p) => ({
+					id: p.id,
+					name: p.name,
+					handle: p.handle,
+					avatarImageId: p.avatarImageId,
+					avatarImage: p.avatarImage as { url: string } | null | undefined,
+					role: p.role,
+				}));
+			setPages(next);
+			return next;
 		} catch {
 			// silently fail — pages list is non-critical
+			return [];
 		}
 	}
 

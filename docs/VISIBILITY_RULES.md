@@ -45,7 +45,8 @@ client content visibility.
    **Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
    a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
    `pageId` (the page is speaking). When it is null the human author is speaking, even if the post
-   lives on a page. Speaking as yourself keeps the draft where it is. An admin or editor may post to a page or as that page; a member may post to a
+   lives on a page. Speaking as yourself keeps the draft where it is, and only the person who started
+the draft may take that voice (`changeContentVoice`). An admin or editor may post to a page or as that page; a member may post to a
 page only when it allows member posts, and never as the page. `showOnAuthorProfile` only changes
 where an author-voiced, to-page post also appears. It never changes who can see it.
 
@@ -67,14 +68,18 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    have to be able to see something before you can change it. Build the viewer with `viewerFor` /
    `getViewerContext` — never from a bare user id.
 
-   **The profile you're on is also who speaks.** A new post, event, or comment speaks as the profile
-   the session is on; the server takes the voice from the session, never from a client `asPageId`
-   (`draftPlacement`, `addComment`). Picking a voice — a draft's author, "Commenting as" — switches
-   you to that profile through the same `switchProfile` as the nav, so the nav changes with it. The
-   session's profile changes through **one door**: `switchProfileAction`, which checks the role and
-   writes the `acting_page` cookie. A render in that request reads the cookie, so the page draws as
-   the new profile. A draft's new author is part of that same request. An action that speaks as a
-   profile (`speakingAction`) also requires the screen's profile, and refuses when they differ. A comment's voice
+   **The cookie is the browsing profile; a tab speaks as the profile it shows.** The `acting_page`
+   cookie is the last profile you switched to, and a refresh or a full page load renders as that
+   profile. Known gap: an in-app link click renders the new page as the cookie's profile but keeps
+   the nav, so a stale tab can mix two profiles until its next save, switch, or reload. A new post, event, comment, follow, or notification setting speaks as the tab's `as`
+   (`speakingAction`), checked with `actingViewer` — a page this person can't act as is refused,
+   never rewritten as the person. A missing `as` writes nothing. Picking a voice — a draft's author,
+   "Commenting as" — switches you to that profile through the same `switchProfile` as the nav, so the
+   nav changes with it. The browsing profile changes through **one door**: `switchProfileAction`,
+   which checks the role through `actingViewer` and writes the `acting_page` cookie. A render in that
+   request reads the cookie, so the page draws as the new profile. A draft's new author is part of
+   that same request. A refresh that would be Not found — the browsing profile can't see the page —
+   goes to Explore instead. A typed visit to that URL still shows Not found. A comment's voice
    picker greys out, with a reason, any profile that can't see the thread (`voicesThatCanView`); the
    nav switcher stays open. Acting as a page, "+ Create" shows only on that page.
 
@@ -199,7 +204,9 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | "is this the viewer's own profile?" | `isViewerProfile(viewer, ref)` — your personal profile isn't yours while acting as a page |
 | showing a page's manage controls | `canManageFromProfile(viewer, pageId)` — yourself (by role) or acting as that page |
 | which voices may comment on this item | `voicesThatCanView(userId, object)` — the rest are greyed out |
-| building request context | `getViewerContext()` — call once at the top of a handler. It is the profile the session is on |
+| building request context | `getViewerContext()` — call once at the top of a handler. It is the browsing profile (the cookie, role checked) |
+| saving something that speaks as a profile | `speakingAction` (`action.ts`) — its `viewer` is the profile the tab shows |
+| checking one exact page voice | `actingViewer(userId, pageId)` — null when they can't act as it; unlike `viewerFor`, it never falls back to the person |
 | a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` — the profile the notice was sent to, never the sender's session |
 
 Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the single source for
@@ -212,7 +219,7 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 - [ ] Built `viewer` once via `getViewerContext()` (or `viewerFor` for a notification recipient). Never from a bare user id.
 - [ ] **Profile detail:** gated with `requireViewableProfile` / `resolveProfileAccess`. The stub is identity-only.
 - [ ] **Content detail:** gated with `isPostViewable` / `isEventViewable` (or `requireViewable*`); not-viewable → **404**. DRAFT content only for a profile `isContentOwner` allows: acting as a page, that page's own; as yourself, what `canEditContent` allows.
-- [ ] **Create / comment:** the voice is the session's profile (`viewerContextFor(ctx).actingPageId`), never a client `asPageId`.
+- [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
 - [ ] **Content list:** the visibility clause is a `*ListWhere` / `collectionVisibilityWhere` fragment and nothing widens it.
 - [ ] **Create/PATCH content:** never accept a client `visibility`; derive via the util. Re-parent re-derives.
 - [ ] **Embeds** use the attribution-only selectors.

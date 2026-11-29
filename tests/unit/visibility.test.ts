@@ -42,6 +42,7 @@ import {
   resolveParentVisibility,
   syncDescendantVisibility,
   viewerFor,
+  actingViewer,
   isViewerProfile,
   canManageFromProfile,
   voicesThatCanView,
@@ -443,6 +444,19 @@ describe("resolveProfileAccess", () => {
 // ── One profile at a time (rule 1a) ─────────────────────────────────────────────
 // The viewer is the profile the session is on. These pin the enforcement point: how the viewer is
 // built, and that every gate reads that profile's edges — never the person's while acting as a page.
+
+describe("actingViewer — exactly this page, or nothing", () => {
+  test("an ADMIN/EDITOR page → that page", async () => {
+    vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "EDITOR" } as never);
+    expect(await actingViewer("viewer-1", "page-a")).toEqual({ userId: "viewer-1", actingPageId: "page-a", memberPageIds: ["page-a"] });
+  });
+
+  test("no role → null, and it does not fall back to the person", async () => {
+    vi.mocked(prisma.permission.findUnique).mockResolvedValue(null);
+    expect(await actingViewer("viewer-1", "page-a")).toBeNull();
+    expect(prisma.permission.findMany).not.toHaveBeenCalled();
+  });
+});
 
 describe("viewerFor — the one viewer", () => {
   test("anonymous → no profile", async () => {

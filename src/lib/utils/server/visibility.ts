@@ -59,16 +59,22 @@ export type ViewerContext = {
 const ANONYMOUS: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
 
 /**
+ * The viewer for exactly this page, or null when this person may not act as it (admin or editor).
+ * Unlike `viewerFor`, this never falls back to the person — a write that asked to speak as a page
+ * must refuse rather than go out under the person's name.
+ */
+export const actingViewer = cache(async (userId: string, pageId: string): Promise<ViewerContext | null> =>
+  (await getActingRole(userId, pageId)) ? { userId, actingPageId: pageId, memberPageIds: [pageId] } : null);
+
+/**
  * The one viewer. `pageId` is kept only when this person may act as that page (admin or editor);
  * otherwise the viewer is the person, with all of their roles. A page sees its own content because
  * it is the only entry in `memberPageIds`.
  */
 export const viewerFor = cache(async (userId: string | null, pageId: string | null): Promise<ViewerContext> => {
   if (!userId) return ANONYMOUS;
-  if (pageId && (await getActingRole(userId, pageId))) {
-    return { userId, actingPageId: pageId, memberPageIds: [pageId] };
-  }
-  return { userId, actingPageId: null, memberPageIds: await getMemberPageIds(userId) };
+  return (pageId && (await actingViewer(userId, pageId)))
+    || { userId, actingPageId: null, memberPageIds: await getMemberPageIds(userId) };
 });
 
 /** The profile this viewer is: the page they're acting as, or the person. */

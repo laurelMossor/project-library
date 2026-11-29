@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { setFollow, type FollowState } from "@/lib/actions/follow";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { useAction } from "./useAction";
@@ -17,7 +16,6 @@ export function useFollowState(
 	enabled = true,
 	initial?: FollowState,
 ) {
-	const router = useRouter();
 	const { activePageId, loading: switching } = useActiveProfile();
 	const { run, pending } = useAction(setFollow);
 	const key = `${entityType}:${entityId}:${activePageId ?? ""}:${initial ?? ""}`;
@@ -29,7 +27,6 @@ export function useFollowState(
 		if (!enabled || pending || unknown || state === undefined) return;
 		const result = await run({ target: { type: entityType, id: entityId }, follow: state === "none", as: activePageId });
 		if (result.ok) setClicked({ key, state: result.data });
-		else if (result.error === "conflict") router.refresh();
 	};
 
 	return { state: state ?? "none", loading: unknown, toggling: pending, toggle };

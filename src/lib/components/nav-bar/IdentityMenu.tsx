@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { signOut } from "next-auth/react";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
 import { ProfilePicture } from "@/lib/components/profile/ProfilePicture";
 import { DropdownMenu, dropdownMenuStyles } from "@/lib/components/ui/DropdownMenu";
 import { AddChip } from "@/lib/components/ui/AddChip";
 import { MenuItem } from "./hamburger/MenuItem";
-import { CardEntity } from "@/lib/types/card";
+import { CardEntity, CardPageWithRole } from "@/lib/types/card";
 import { PUBLIC_PROFILE, SETTINGS, PAGE_NEW, EXPLORE_PAGE } from "@/lib/const/routes";
 import { hasSession } from "@/lib/utils/auth-client";
 import { UserHomeIcon, SettingsIcon, LogoutIcon } from "@/lib/components/icons/icons";
@@ -73,7 +73,11 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 	// updates this prop (SessionRecheck refreshes when the session read confirms it).
 	const isLoggedIn = hasSession(sessionProp);
 
-	const { activeEntity, activePageId, activeRole, currentUser, pages, switchProfile, fetchPages, loading, error } = useActiveProfile();
+	const { activeEntity, activePageId, activeRole, currentUser, switchProfile, fetchPages, loading, error } = useActiveProfile();
+	// The list from the last time this menu was opened. Null until that fetch returns, so a role
+	// lost in another tab is not still offered from the previous open.
+	const [offered, setOffered] = useState<CardPageWithRole[] | null>(null);
+	const openSeq = useRef(0);
 	const { unreadData } = useUnreadCount();
 	const { data: notifData } = useNotificationCount();
 
@@ -95,12 +99,17 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 
 	const close = () => setIsOpen(false);
 	const handleToggle = () => {
-		// Lazily load pages when opening
-		if (!isOpen) fetchPages();
+		if (!isOpen) {
+			const seq = ++openSeq.current;
+			setOffered(null);
+			void fetchPages().then((list) => {
+				if (openSeq.current === seq) setOffered(list);
+			});
+		}
 		setIsOpen((o) => !o);
 	};
 
-	const switchablePages = pages.filter((p) => p.id !== activeEntity.id);
+	const switchablePages = (offered ?? []).filter((p) => p.id !== activeEntity.id);
 	const showPersonalUser = isActingAsPage && currentUser;
 	const hasSwitchOptions = showPersonalUser || switchablePages.length > 0;
 

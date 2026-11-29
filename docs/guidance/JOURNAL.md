@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sat 11/28/2026 16:28 PST
+The profile you are on now lives in one cookie the server checks, and a stale tab speaks as the profile it shows. Passed QA on v0.5.3 and filed three minor bugs as their own tickets. Finished the v0.5.3 release notes and fixed a checklist line in the visibility rules that contradicted the new rule. Confirmed a forged profile cookie falls back to your own profile.
+
 #### Entry: Sat 11/28/2026 13:17 PST
 QA'd v0.5.3 live and it failed. The ticket has the results and is back in progress. The worst bug is that a stale tab can post publicly as a page while showing your name. Not found also sticks after switching back to a draft, and Follow labels lag behind the nav. A local rehearsal of the invite backfill turned all seven past invitees into profiles.
 

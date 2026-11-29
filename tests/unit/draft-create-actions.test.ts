@@ -7,7 +7,14 @@ import { describe, test, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
-vi.mock("@/lib/utils/server/visibility", () => ({ viewerContextFor: vi.fn() }));
+vi.mock("@/lib/utils/server/visibility", () => ({
+	viewerFor: vi.fn(async (userId: string, pageId: string | null) => ({
+		userId, actingPageId: pageId, memberPageIds: pageId ? [pageId] : [],
+	})),
+	actingViewer: vi.fn(async (userId: string, pageId: string) => ({
+		userId, actingPageId: pageId, memberPageIds: [pageId],
+	})),
+}));
 vi.mock("@/lib/utils/server/post", () => ({ createPost: vi.fn(), removePost: vi.fn(), updatePost: vi.fn() }));
 vi.mock("@/lib/utils/server/event", () => ({ createEvent: vi.fn(), removeEvent: vi.fn(), updateEvent: vi.fn() }));
 vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
@@ -17,14 +24,12 @@ vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 import { createDraftPostAction } from "@/lib/actions/post";
 import { createDraftEventAction } from "@/lib/actions/event";
 import { getSessionContext } from "@/lib/utils/server/session";
-import { viewerContextFor } from "@/lib/utils/server/visibility";
 import { createPost } from "@/lib/utils/server/post";
 import { createEvent } from "@/lib/utils/server/event";
 
-/** The session, and the profile `viewerFor` verified it is on (null = personal). */
+/** The browsing profile. The voice comes from the action's `as`, not from this. */
 function onProfile(actingPageId: string | null) {
 	vi.mocked(getSessionContext).mockResolvedValue({ userId: "laurel", activePageId: actingPageId });
-	vi.mocked(viewerContextFor).mockResolvedValue({ userId: "laurel", actingPageId, memberPageIds: actingPageId ? [actingPageId] : [] });
 }
 
 beforeEach(() => {

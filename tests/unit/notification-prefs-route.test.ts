@@ -17,10 +17,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/permission", () => ({ canPostAsPage: vi.fn() }));
 vi.mock("@/lib/utils/server/visibility", () => ({
-	viewerContextFor: vi.fn(async (ctx: { userId: string; activePageId: string | null }) => ({
-		userId: ctx.userId,
-		actingPageId: ctx.activePageId,
-		memberPageIds: [],
+	viewerFor: vi.fn(async (userId: string, pageId: string | null) => ({
+		userId, actingPageId: pageId, memberPageIds: [],
+	})),
+	actingViewer: vi.fn(async (userId: string, pageId: string) => ({
+		userId, actingPageId: pageId, memberPageIds: [pageId],
 	})),
 }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
@@ -31,6 +32,7 @@ import { GET } from "@/app/api/me/notification-preferences/route";
 import { updateNotificationPrefsAction } from "@/lib/actions/settings";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { canPostAsPage } from "@/lib/utils/server/permission";
+import { actingViewer } from "@/lib/utils/server/visibility";
 import { prisma } from "@/lib/utils/server/prisma";
 
 const session = vi.mocked(getSessionContext);
@@ -94,21 +96,22 @@ describe("updateNotificationPrefsAction", () => {
 		if (result.ok) expect(result.data.categories).toHaveProperty("RSVPS");
 	});
 
-	test("acting as a managed page writes that page's context", async () => {
-		session.mockResolvedValue({ userId: "alice", activePageId: "pageX" });
-		canPost.mockResolvedValue(true);
+	test("a tab showing a page writes that page, without checking the role again", async () => {
+		session.mockResolvedValue({ userId: "alice", activePageId: null });
 		await updateNotificationPrefsAction({ master: true, as: "pageX" });
+		expect(canPost).not.toHaveBeenCalled();
 		expect(tx.notificationPreference.create.mock.calls[0][0].data).toMatchObject({
 			userId: "alice",
 			contextPageId: "pageX",
 		});
 	});
 
-	test("acting as a page you don't manage → forbidden, nothing written", async () => {
+	test("a page the tab can't act as → forbidden, nothing written", async () => {
 		session.mockResolvedValue({ userId: "alice", activePageId: "pageX" });
-		canPost.mockResolvedValue(false);
+		vi.mocked(actingViewer).mockResolvedValueOnce(null);
 		const result = await updateNotificationPrefsAction({ master: true, as: "pageX" });
 		expect(result).toMatchObject({ ok: false, error: "forbidden" });
+		expect(canPost).not.toHaveBeenCalled();
 		expect(tx.notificationPreference.create).not.toHaveBeenCalled();
 	});
 

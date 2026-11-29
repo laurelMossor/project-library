@@ -10,28 +10,27 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ---
 
-## v0.5.3 — Invites that resolve, and adding people to group messages (10/21/26)
+## v0.5.3 — Invites that resolve, and one profile at a time (11/28/26)
 
-Invite, follow, and group-message fixes on `today-things`.
+Invite, visibility, profile-switching, and group-message work from PR #67 (`today-things`).
 
-- **Invitees who joined show as people** — someone who creates their account from a page's invite link shows as their profile (pending) instead of an email address; an address that already had an account stays an email row, so the list never reveals who has one; past signups convert on deploy.
-- **Adding someone to a group message** — posts an "Alice added Sam" line; the group message moves to the top of the inbox; it's unread and emailed only for the person added; late joiners see "messages from before you joined aren't shown" instead of "No messages yet".
-- **Follow as a page** — following while acting as a page follows as the page, on profiles and on Find people.
-- **One profile picker** — adding people to a group message uses the same picker as page Members; the search clears after each pick and Save closes the Members window.
-- **You see and speak as one profile** — the profile you're on is a cookie the server checks on every request; switching updates the nav and the page together; a tab that still shows the old profile cannot comment, follow, start a draft, or save notification settings as that profile.
-- **A draft stays where it lives** — picking yourself as the author no longer moves a page draft onto your public profile; only the person who started it can take that voice.
-- **A profile invite stays a profile** — emailing someone already listed on the page, or someone who joined from the page's link, does not replace them with an email row.
+- **You see what your profile can see** — yourself: your content, follows, and pages; acting as a page: its content and follows.
+- **One profile at a time** — the server tracks the profile you're on; "Posting as" and "Commenting as" switch the nav too.
+- **Follow as a page** — following while acting as a page follows as the page.
+- **Adding to a group message** — posts an "Alice added Sam" line; unread and emailed only for the person added.
+- **One profile picker** — group messages and page Members share it.
 
 ### Bug Fixes
 
-- **Invite by profile** — inviting someone's account replaces any email invite the page sent them, so they show in the member list instead of disappearing behind the email row.
-- **Cancel email invite** — clears every invite row for that address on the page.
-- **Repeat invites and requests** — re-inviting someone with a pending invite, or repeating a join or follow request, no longer sends another notification.
-- **Silent clicks** — an action that can't reach the server now says to refresh instead of doing nothing.
-- **Wrong name on a publish** — a comment, draft, or follow uses the profile on screen; a stale tab is asked to reload instead of posting as whoever you switched to.
-- **Not found after a switch** — switching from a missing page reloads onto the profile you picked.
-- **Message the voice** — Message on a page's own post opens a conversation with the page; a member's post on that page still messages the member.
-- **Mentions** — a tag in a post or event says "tagged you in a post" or "in an event", without the title.
+- **Invites that resolve** — someone who joins from a page's invite link shows as their profile; past signups convert on deploy.
+- **Invite rows** — a profile no longer hides behind an email row; Cancel clears every row for that address.
+- **Repeat invites and requests** — no longer send another notification.
+- **Draft privacy** — picking yourself as author no longer moves a page draft to your profile.
+- **Removed authors** — someone removed from a private page no longer sees their posts there.
+- **Silent clicks** — an action that can't reach the server now says so.
+- **Message** — Message on a page's own post opens the page, not the person who wrote it.
+- **Notification settings** — save to the profile on screen, even if another tab has switched.
+- **Polish** — page draft banner; edit prompts hidden from non-editors; "Invites sent" clears on cancel.
 
 ---
 
