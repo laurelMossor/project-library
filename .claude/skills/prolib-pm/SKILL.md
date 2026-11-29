@@ -100,7 +100,7 @@ to correct.** Read [references/story-mapping.md](references/story-mapping.md) an
 - Use it for a milestone or a feature with several steps. Bugs, polish, and one-screen
   changes don't need a map. If *whether* or *how* is still unsettled, that's Ideating.
 - P0 = we can't ship without it. P1/P2 = nice to have, we can ship without it. These are
-  for the release; Laurel sets Priority on the Notion board.
+  for the release. New tickets match it; Laurel sets Priority on existing ones.
 - Product criteria stay high level. `/prolib-qa` writes the granular ones from them.
 - No ticket is filed or edited until the conversation is done and Laurel says to write it. Sequencing and briefs are Planning.
 
@@ -116,7 +116,7 @@ to correct.** Read [references/story-mapping.md](references/story-mapping.md) an
   - **Why it matters** — who's affected, how much.
   - **Where to look** — a few file paths, as starting points.
   - **Decided / open** — anything already settled, and the questions still open.
-  - Epic, Priority (blank if it came from a story map), Status. No granular acceptance criteria — /prolib-qa drafts those. A
+  - Epic, Priority (matching the PRD if it came from a story map), Status. No granular acceptance criteria — /prolib-qa drafts those. A
     ticket from a story map also carries its story and **Product criteria**.
 - **STATUS.md** — when Laurel reports work complete: move it from "In flight" to
   "Recent work" with the date, delete resolved blockers (history lives in JOURNAL), add

@@ -36,21 +36,23 @@ That much works today. But after someone RSVPs, they leave with nothing to refer
 | **P0** | Attendee list | RSVP counts on the event page; names and emails visible to the host only. | Done |
 | **P0** | [RSVP notification](https://app.notion.com/p/Activity-Notifications-dispatcher-in-app-bell-reminders-379453d029b081239c83fdb6ae1a39a4) | Notifies the host of each new RSVP. | Done |
 | **P0** | [RSVP email](https://app.notion.com/p/People-who-RSVP-don-t-get-an-email-426453d029b081c08f0ef7bcd02e206a) | Confirmation email with event details, sent to each person who RSVPs. | Not started |
-| **P0** | Add to calendar | Adds the event to a guest's personal calendar. | Not started |
+| **P0** | [Add to calendar](https://app.notion.com/p/427453d029b08134b9f8dc178cf3dc63) | Adds the event to a guest's personal calendar. | Not started |
 | **P0** | [End time](https://app.notion.com/p/End-time-on-events-3bd453d029b081c7a225fa0a785e8dee) | Optional end time on an event. | Not started |
-| **P0** | [Event updates](https://app.notion.com/p/Post-event-updates-broadcast-to-attendees-3bd453d029b081cfb7d2cf8266ad0eac) | Host-written updates posted to the event page. | Not started |
-| **P0** | [Update notifications](https://app.notion.com/p/Post-event-updates-broadcast-to-attendees-3bd453d029b081cfb7d2cf8266ad0eac) | Sends updates and time or location changes to people who RSVPed: email, plus the bell for members. | Not started |
+| **P0** | [Event updates](https://app.notion.com/p/3bd453d029b081cfb7d2cf8266ad0eac) | Host-written updates posted to the event page. | Not started |
+| **P0** | [Update notifications](https://app.notion.com/p/427453d029b08150be9cfe6788c93f06) | Sends updates and time or location changes to people who RSVPed: email, plus the bell for members. | Not started |
 | **P0** | [Event cancellation](https://app.notion.com/p/Cancel-event-flow-3bd453d029b081909efbc177790a6cb7) | Marks the event page as cancelled and notifies people who RSVPed. | Not started |
 | **P1** | [Comments](https://app.notion.com/p/Comments-infrastructure-36d453d029b0813282b2fa8c02662962) | Comment thread on the event page. | Done |
 | **P1** | Message the host | Opens a message to the host from the event page. Account required. | Done |
 | **P1** | [Event discovery](https://app.notion.com/p/Map-View-336453d029b080089f28c2695a408dd6) | Listed events appear on Explore, in the collection and on the map. | Done |
 | **P1** | Tags | Host-added tags on the event. | Done |
-| **P1** | RSVP changes by email | Link in the RSVP email for changing a response without an account. | Not started |
+| **P1** | [RSVP changes by email](https://app.notion.com/p/427453d029b08164b6dcccb092180970) | Link in the RSVP email for changing a response without an account. | Not started |
 | **P1** | [Attendance limit and waitlist](https://app.notion.com/p/Event-attendance-limits-and-waitlist-357453d029b080ef8ad4f8be9f4ad83e) | Optional cap on attendance, with a waitlist once the event is full. | Not started |
 | **P1** | [Co-hosts](https://app.notion.com/p/Co-hosts-event-level-3bd453d029b0812ba301cac2be53735f) | Additional people who can manage a specific event, separate from page roles. | Not started |
 | **P1** | [Reminders](https://app.notion.com/p/Event-reminders-24hr-day-of-3bd453d029b081f0ba5bda94006f61b8) | Automatic reminder before the event: email for guests; the bell for members, plus email if email notifications are on. | Not started |
+| **P1** | [Visibility per event](https://app.notion.com/p/427453d029b081d78d26c629379ad033) | Hosts choose who can see each event, starting from their profile or page setting. Required for private events. | Not started |
+| **P1** | [Private events](https://app.notion.com/p/3ff453d029b080359e84e9d02a60f832) | Invite only: opens for people who are invited or have the link, and doesn't show on Explore or the host's profile. | Not started |
 | **P2** | [Address reveal](https://app.notion.com/p/Address-reveal-on-RSVP-3bd453d029b0816fbcf6ee205053fe5a) | Hides the event address until a person RSVPs. | Not started |
-| **P2** | Share to socials | Sharing to social platforms from the event page. | Not started |
+| **P2** | [Share to socials](https://app.notion.com/p/427453d029b081b38346db56c842c9a9) | Sharing to social platforms from the event page. | Not started |
 | **P2** | [Time filter](https://app.notion.com/p/Filter-events-by-time-window-3bd453d029b0818389c9d269a0aea6cc) | Filters events by date range, such as this weekend. | Not started |
 
 ## Key logic
@@ -61,6 +63,8 @@ That much works today. But after someone RSVPs, they leave with nothing to refer
 - **Event cancellation:** once people have RSVPed, hosts are offered cancel instead of delete.
 - **Waitlist:** an open spot goes to the first person waiting, who is emailed.
 - **Add to calendar:** with no end time, the entry is two hours long.
+- **Visibility per event:** listed, unlisted, or followers only (today's private, renamed), plus private once private events exist. The picker says who will be able to see the event.
+- **Private events:** the event's regular link works as the invitation, with or without an account. Existing profiles and emails can also be invited.
 
 ## Out of scope
 
@@ -68,5 +72,4 @@ N/A
 
 ## Open questions
 
-- **[Private events](https://app.notion.com/p/Should-there-be-totally-private-content-Like-people-that-weren-t-invited-to-your-private-event-shou-3ff453d029b080359e84e9d02a60f832):** how do people who weren't invited not see one? Today it shows to all the host's followers, and there's no way to invite someone to a single event.
 - **Address reveal:** how should it work?

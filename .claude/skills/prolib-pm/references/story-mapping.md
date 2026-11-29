@@ -89,8 +89,8 @@ journey without it, and could anyone be harmed, exposed, or misled without it? P
 plain version of every step over a polished version of some. For a new idea, ask "Can we
 ship without it?" rather than debating whether it's good.
 
-The Notion board's Priority field is separate: Laurel sets it from what's next. Don't change
-it or propose changes to it from here.
+On tickets that already exist, the Notion board's Priority is separate: Laurel sets it from
+what's next. Don't change it or propose changes to it from here.
 
 **Stories and criteria.** Only for P0s that are partial or missing. Say who, what they want,
 and why: *As a [specific person], I want to [action] so that [reason].* Describe the need,
@@ -117,5 +117,5 @@ the journey have no way through? Is a P0 really a P1? Is it already built?
 - Link to the PRD and the tickets from the release ticket instead of copying them.
 - A P0 ticket uses the Organizing shape, plus its story and a **Product criteria** heading
   of plain bullets (checkboxes belong to QA).
-- P1s and P2s stay in the PRD. Link a ticket if one already exists.
-- Leave Priority blank on new tickets and untouched on existing ones.
+- Every unbuilt feature in the PRD gets its own ticket. One ticket never covers two features.
+- A new ticket's Priority matches the PRD. Leave it untouched on existing tickets.
