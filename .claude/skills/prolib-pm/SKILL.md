@@ -36,7 +36,7 @@ the switch.
 |---|---|---|
 | **Planning** | what to do next, in what order, and to hand it off | A recommended sequence, then briefs |
 | **Ideating** | how something *should* work, or whether to do it at all | A recommendation with reasoning, open questions, optionally a spec |
-| **Mapping** | what one person's journey needs, and what has to ship now | P0/P1/P2 and product criteria on the release ticket, worked out in conversation |
+| **Mapping** | what one person's journey needs, and what has to ship now | A short PRD with P0/P1/P2, and product criteria for the tickets, worked out in conversation |
 | **Organizing** | for the backlog/STATUS to reflect reality | Ticket edits, new tickets, a STATUS update |
 
 Always: **present, recommend, wait.** When there's a genuine fork, use `AskUserQuestion`
@@ -93,7 +93,9 @@ to correct.** Read [references/story-mapping.md](references/story-mapping.md) an
 
 - Open with a few lines of context, then one topic per message with a draft and one
   question. Laurel decides when a topic is finished and what comes next.
-- Work from the release ticket on the Notion board. Drafts stay in chat; no new files.
+- Work from the release ticket on the Notion board. Drafts stay in chat. The final output is
+  one short PRD in `docs/scratch/` ([references/prd-template.md](references/prd-template.md)),
+  written when Laurel asks; no other files.
 
 - Use it for a milestone or a feature with several steps. Bugs, polish, and one-screen
   changes don't need a map. If *whether* or *how* is still unsettled, that's Ideating.

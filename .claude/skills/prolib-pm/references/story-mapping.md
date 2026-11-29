@@ -27,9 +27,11 @@ whether it still holds instead of quoting it as Laurel's position.
 
 ## Where the work lives
 
-**The release ticket on the Notion board.** Drafts and discussion stay in chat. Don't create
-files. Reworking the release ticket can be part of the conversation. If
-there isn't one, ask where this should live.
+**The release ticket on the Notion board, then a PRD.** Drafts and discussion stay in chat.
+The final output is one short PRD ([prd-template.md](prd-template.md)), written when Laurel
+asks for it; create no other files. If a PRD for the feature already exists, ask before
+replacing it. Reworking the release ticket can be part of the conversation. If there isn't
+one, ask where this should live.
 
 **Don't write to Notion until the conversation is done.** That includes filing, editing, and
 splitting tickets, and the release ticket itself. When Laurel mentions a ticket change along
@@ -108,9 +110,12 @@ granular scenarios from these. An unanswered case is an open question for Laurel
 Run the antagonist pass first: is anything here mine rather than Laurel's? Does any step of
 the journey have no way through? Is a P0 really a P1? Is it already built?
 
+- Write the PRD from [prd-template.md](prd-template.md), and mark anything Laurel hasn't
+  agreed to as a draft.
+- List the PRD's unbuilt features that have no ticket.
 - Show the Ticket changes list before writing it. Match against existing tickets first.
-- Link to tickets from the release ticket instead of copying their status.
+- Link to the PRD and the tickets from the release ticket instead of copying them.
 - A P0 ticket uses the Organizing shape, plus its story and a **Product criteria** heading
   of plain bullets (checkboxes belong to QA).
-- P1s and P2s stay on the release ticket. Link a ticket if one already exists.
+- P1s and P2s stay in the PRD. Link a ticket if one already exists.
 - Leave Priority blank on new tickets and untouched on existing ones.

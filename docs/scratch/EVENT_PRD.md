@@ -1,237 +1,72 @@
-# Events — Product Outline
+# Events (PRD)
 
-**Product:** Project Library  
-**Feature:** Events  
-**Last updated:** August 2026  
-**Status:** P0 core loop shipped; MEATUP release in progress
+**Release:** [🥩 MEATUP](https://app.notion.com/p/MEATUP-RELEASE-359453d029b0802885b9dd8e914eac3c) · **Status:** Draft, priorities not yet agreed · **Updated:** 2026-11-29
 
-> **This doc is product intent, not the backlog.** Live task scope is tracked in the
-> 🥩 MEATUP RELEASE ticket and its child tickets in ProLib Tickets (Notion). Where this
-> outline and the tickets disagree, the tickets win.
+## Summary
 
----
+Events let people on the Project Library bring others into what they're making. A host makes an event page, shares the link, and anyone can RSVP without an account.
 
-## Problem
+That much works today. But after someone RSVPs, they leave with nothing to refer back to, and the host has no good way to reach them when plans change. This release closes that gap.
 
-Community organizers rely on a patchwork of tools to run events — one for the invite page, another for RSVPs, another for updates, another for volunteer coordination. Each tool owns a piece of the picture but none of them live where the organizer already does their work. The result is fragmented data, duplicated effort, and lost context.
+## Who it's for
 
-Partiful solved the *social invite* well for casual personal events, but it wasn't designed for organizers who run recurring programming, coordinate volunteers, or need to communicate logistics to attendees after the RSVP. There's a gap between "party invite" and "full event platform" that community organizers fall into.
+- **Host**, on their own or through a page they help run. Wants to put on an event, know who's coming, and keep them informed if something changes.
+- **Guest**, who got the link and may not have an account. Wants to decide whether to go, say so, and have what they need to get there.
 
-## Opportunity
+## How it goes
 
-Events is a natural extension of the Project Library. Organizers are already using the platform to document and share their work. Events gives them a reason to bring people *into* that work — turning the Project Library from a publishing tool into a coordination tool.
+**Host:** creates the event → chooses how it runs → publishes and shares the link → sees who's coming → posts updates that reach people → holds the event, or cancels it and people are told.
 
-## Target user
+**Guest:** opens the link → looks it over → RSVPs, or joins the waitlist if it's full → gets an email, and can add it to their calendar → hears about changes and gets a reminder → goes, or changes their answer.
 
-Grassroots community organizers running small-to-medium events (5–200 attendees): neighborhood cleanups, mutual aid distributions, workshops, town halls, cultural events, recurring meetings. They are typically:
+## Features
 
-- Working without institutional support or dedicated event staff
-- Mobile-first (planning and managing from their phone, often on-site)
-- Coordinating a mix of committed volunteers and casual attendees
-- Sensitive to tools that feel corporate, extractive, or overly complex
+**P0:** can't ship without it. **P1:** nice to have, first to follow. **P2:** nice to have, later.
 
-## Design principles
+| | Feature | Description | Status |
+|---|---|---|---|
+| **P0** | [Event page](https://app.notion.com/p/Implement-Event-2d6453d029b080729ca7ce5a78a713c4) | Public page with title, start time and timezone, location, and description. Hosts create and edit directly on the page, starting from a draft. | Done |
+| **P0** | [Cover image](https://app.notion.com/p/Images-in-Events-2d9453d029b080429b31eb0bccb30f42) | Host-uploaded banner image on the event page. | Done |
+| **P0** | [Location map](https://app.notion.com/p/Events-without-recognized-location-should-have-no-Map-or-be-notified-to-find-a-location-it-s-defaul-3b7453d029b0805b909af0fe5d9f7bd0) | Map on the event page when the location is a recognized place. | Done |
+| **P0** | [Host as a person or page](https://app.notion.com/p/Members-can-post-TO-page-not-AS-page-3ee453d029b0807fb9ccfab95459b8b7) | Events can be hosted by an individual or by a page the host helps run. | Done |
+| **P0** | [Visibility](https://app.notion.com/p/Three-tier-visibility-model-query-enforcement-36d453d029b081f287d2ccddd8003db4) | Listed, unlisted, or private, inherited from the host's settings. | Done |
+| **P0** | Shareable link | Copy-link button on published events. | Done |
+| **P0** | [RSVP](https://app.notion.com/p/Richer-RSVP-state-model-36d453d029b08191a94fd3c8f71b5706) | Going, maybe, or can't make it, with an optional plus-one. No account required. | Done |
+| **P0** | [Member RSVP](https://app.notion.com/p/Authenticated-member-RSVP-Rsvp-userId-38d453d029b081c092c6fb5c85536720) | Logged-in RSVPs are tied to the member's account. | Done |
+| **P0** | Attendee list | RSVP counts on the event page; names and emails visible to the host only. | Done |
+| **P0** | [RSVP notification](https://app.notion.com/p/Activity-Notifications-dispatcher-in-app-bell-reminders-379453d029b081239c83fdb6ae1a39a4) | Notifies the host of each new RSVP. | Done |
+| **P0** | [RSVP email](https://app.notion.com/p/People-who-RSVP-don-t-get-an-email-426453d029b081c08f0ef7bcd02e206a) | Confirmation email with event details, sent to each person who RSVPs. | Not started |
+| **P0** | Add to calendar | Adds the event to a guest's personal calendar. | Not started |
+| **P0** | [End time](https://app.notion.com/p/End-time-on-events-3bd453d029b081c7a225fa0a785e8dee) | Optional end time on an event. | Not started |
+| **P0** | [Event updates](https://app.notion.com/p/Post-event-updates-broadcast-to-attendees-3bd453d029b081cfb7d2cf8266ad0eac) | Host-written updates posted to the event page. | Not started |
+| **P0** | [Update notifications](https://app.notion.com/p/Post-event-updates-broadcast-to-attendees-3bd453d029b081cfb7d2cf8266ad0eac) | Sends updates and time or location changes to people who RSVPed: email, plus the bell for members. | Not started |
+| **P0** | [Event cancellation](https://app.notion.com/p/Cancel-event-flow-3bd453d029b081909efbc177790a6cb7) | Marks the event page as cancelled and notifies people who RSVPed. | Not started |
+| **P1** | [Comments](https://app.notion.com/p/Comments-infrastructure-36d453d029b0813282b2fa8c02662962) | Comment thread on the event page. | Done |
+| **P1** | Message the host | Opens a message to the host from the event page. Account required. | Done |
+| **P1** | [Event discovery](https://app.notion.com/p/Map-View-336453d029b080089f28c2695a408dd6) | Listed events appear on Explore, in the collection and on the map. | Done |
+| **P1** | Tags | Host-added tags on the event. | Done |
+| **P1** | RSVP changes by email | Link in the RSVP email for changing a response without an account. | Not started |
+| **P1** | [Attendance limit and waitlist](https://app.notion.com/p/Event-attendance-limits-and-waitlist-357453d029b080ef8ad4f8be9f4ad83e) | Optional cap on attendance, with a waitlist once the event is full. | Not started |
+| **P1** | [Co-hosts](https://app.notion.com/p/Co-hosts-event-level-3bd453d029b0812ba301cac2be53735f) | Additional people who can manage a specific event, separate from page roles. | Not started |
+| **P1** | [Reminders](https://app.notion.com/p/Event-reminders-24hr-day-of-3bd453d029b081f0ba5bda94006f61b8) | Automatic reminder before the event: email for guests; the bell for members, plus email if email notifications are on. | Not started |
+| **P2** | [Address reveal](https://app.notion.com/p/Address-reveal-on-RSVP-3bd453d029b0816fbcf6ee205053fe5a) | Hides the event address until a person RSVPs. | Not started |
+| **P2** | Share to socials | Sharing to social platforms from the event page. | Not started |
+| **P2** | [Time filter](https://app.notion.com/p/Filter-events-by-time-window-3bd453d029b0818389c9d269a0aea6cc) | Filters events by date range, such as this weekend. | Not started |
 
-1. **60-second event creation.** The minimum viable event is a title, a time, and a place. Everything else is optional. An organizer should be able to go from "I need to put this out there" to "here's the link" in under a minute.
+## Key logic
 
-2. **No walls for attendees.** Viewing an event page and RSVPing should never require account creation. The organizer has an account; the attendee has an invitation.
+- **RSVP:** a new RSVP from the same email replaces the earlier one.
+- **Update notifications:** time and location changes are sent automatically to everyone going, maybe, or on the waitlist. Maybe also gets updates and cancellations.
+- **Reminders:** not sent to maybe.
+- **Event cancellation:** once people have RSVPed, hosts are offered cancel instead of delete.
+- **Waitlist:** an open spot goes to the first person waiting, who is emailed.
+- **Add to calendar:** with no end time, the entry is two hours long.
 
-3. **Communication lives with the event.** Updates, reminders, and logistics messages are tied to the event they belong to — not scattered across email threads and group chats.
+## Out of scope
 
-4. **Progressive complexity.** A one-off movie night and a 6-person volunteer shift at a food bank are both "events." The interface serves both by revealing coordination features only when the organizer opts into them.
+N/A
 
-5. **Mobile-first, offline-tolerant.** Key information (attendee list, event details, schedule) should be accessible in low-connectivity environments.
+## Open questions
 
----
-
-## Feature overview
-
-### Event creation & page
-
-The atomic unit. An organizer creates an event; the system generates a shareable public page.
-
-**Required fields:**
-- Title
-- Date and time (with timezone)
-- Location (freeform text, optional map pin)
-
-**Optional fields:**
-- Cover image or color/pattern
-- Description (rich text, short-form)
-- Category or tags
-- Co-hosts (other organizers who can edit and manage)
-- Visibility: public (discoverable) or unlisted (link-only)
-
-**The event page itself:**
-- Mobile-first, fast-loading, no-login shareable link
-- Designed to feel like a poster — visual, scannable, warm
-- Prominent RSVP action
-- Location with tap-to-navigate (opens native maps)
-- "Add to calendar" (.ics download)
-
-### RSVP
-
-The conversion moment. This must be as frictionless as possible.
-
-**Attendee-facing:**
-- Response options: Going / Maybe / Can't make it
-- Required: name
-- Optional (organizer-configured): email, phone, +1 count, a single custom question (e.g., "Any dietary restrictions?" or "How did you hear about this?")
-- No account creation required — ever
-
-**Organizer-facing:**
-- RSVP count summary (going / maybe / can't make it)
-- Attendee list with contact info and any custom question responses
-- Export to CSV
-- Ability to manually add attendees (for people who RSVP'd in person or via text)
-
-### Attendee communication
-
-One-directional, event-scoped messaging from organizer to attendees.
-
-- Send an update to all RSVPs, or filter by response type (e.g., only "Going")
-- Delivery channel matches what the attendee provided (email or SMS)
-- Use cases: parking updates, time changes, cancellations, day-of reminders, post-event thank-you
-- Updates also appear on the event page as a timeline/feed so latecomers can catch up
-- Automatic reminder option: organizer can toggle a reminder sent 24 hours before the event
-
-### Roles & volunteer coordination
-
-Optional layer — hidden until the organizer enables it for a given event.
-
-- Organizer defines named roles (e.g., "Setup crew," "Registration table," "Speaker")
-- Each role has: name, description, time slot (optional), capacity (number of slots)
-- Organizer can also assign people directly
-- Dashboard view: which roles are filled, which still need people
-
-### Event notes
-
-Lightweight private note section, attached to the event record.
-
-- Private to the organizer (and co-hosts)
-- Freeform text: Notes about what worked, To Dos
-- Attendance reality check: actual turnout vs. RSVP count (manual entry, single number)
-- Optional: attach a few photos
-
----
-
-## Information architecture
-
-```
-Project Library
-└── [User profile or Page]
-    └── Events
-        ├── Upcoming
-        │   └── Event page
-        │       ├── Details
-        │       ├── RSVP
-        │       ├── Updates (timeline)
-        ├── Past
-        │   └── Event page (read-only, with post-event notes)
-```
-
-Events are authored by an organizer and live within their profile or organization page. They are *not* nested under posts — they are a peer content type. However, an organizer can reference or embed an event in a post (e.g., a recap post that links to the event record).
-
-## Event creation flow — detailed spec
-
-### Core design philosophy
-
-The event page *is* the creation surface. There is no separate form that produces an event page as output. The organizer builds the event by editing the page directly — typing the title where the title will appear, picking a time that slots into place where attendees will see it. The creation flow and the finished artifact are the same thing. This eliminates the cognitive gap between "what am I filling in" and "what will people see."
-
-After creation, editing works the same way. Tap the title, change it. Tap the time, adjust it. There is no "edit event" button that routes to a different form view. The event page is always the source of truth, always directly manipulable by its organizer.
-
-### The creation entry point
-
-The organizer taps "New event." Instead of routing to a form page, they land on a *live event page in draft state*. It already looks like a real event — it has a generated cover (color, gradient, or pattern — something that looks intentional, not like an empty placeholder), placeholder text in the correct typography, and a visual layout identical to what attendees will see.
-
-A subtle banner or badge indicates draft status: "Draft — only you can see this."
-
-### What the organizer sees on first load
-
-The page is pre-populated with sensible defaults and guiding placeholder text:
-
-- **Cover area:** A generated color/gradient fill. Tappable to upload a photo, choose from curated illustrations/patterns, or pick a different color. The default should already look good enough that an organizer could publish without changing it.
-- **Title:** Large, prominent placeholder text — *"Event name"* — rendered in the final display typography. Tapping it opens inline editing. This is the only field that must be filled before publishing.
-- **Date & time:** Defaults to the upcoming Saturday at a reasonable time (e.g., next Saturday, 2:00 PM, in the organizer's local timezone). Displayed as it will appear to attendees. Tapping opens a date/time picker. The default means the organizer only adjusts rather than starting from zero.
-- **Location:** Placeholder text — *"Add a location"* — tappable. Accepts freeform text. Optional map pin via search/autocomplete, but plain text is fine ("Maria's backyard," "the park on 5th and Oak"). Not required — some events legitimately don't have a confirmed location yet.
-- **Description:** Placeholder — *"What should people know?"* — rendered in the body text style of the final page. Tappable to edit inline. Rich text (bold, italic, links) but no complex formatting. Not required.
-
-### Progressive disclosure of optional features
-
-Below the core fields, additional options are available but collapsed or visually de-emphasized. They do not clutter the initial creation surface. The organizer can expand them if relevant:
-
-- **Co-hosts** — add other organizers who can edit and manage
-- **RSVP settings** — configure what info to collect (name, email, phone, custom question, +1 count), toggle whether RSVP is enabled at all
-- **Visibility** — public (discoverable) vs. unlisted (link-only) (V3)
-
-These options should feel like *enrichments* the organizer can add, not *steps* they must consider. The default configuration (RSVP on, collect name + email, unlisted) should be correct for 80% of events.
-
-### The publish moment
-
-A persistent "Publish" button is visible throughout the creation flow. It becomes active once the minimum publishable event exists: a title and a date/time. Location and description are encouraged (gentle visual indicators like incomplete dots or a "your event is stronger with a description" nudge) but not gating.
-
-When the organizer taps Publish:
-
-1. A brief confirmation appears — not a modal interrupting the flow, but a state change on the page itself. The draft banner transitions to a "Live" state.
-2. The **shareable link is front and center**, with a prominent "Copy link" button as the primary action. The organizer's immediate next move is almost always sharing the link somewhere (a group chat, social media, a text thread), so that action should be one tap away.
-3. Secondary actions: "Share to..." (native share sheet on mobile), "View as attendee" (preview the public-facing version).
-
-This moment should feel like a small celebration — not a form submission. The organizer just made something real.
-
-### Inline editing after publish
-
-Once live, the organizer can return to the event page at any time and edit it directly. Tapping any content area (title, time, location, description, cover) enters an inline editing state for that element. Changes save automatically or with a subtle "Save" confirmation. No separate edit mode, no form page, no route change.
-
-The attendee-facing page and the organizer's editing surface are the same page with different permissions. The organizer sees edit affordances (tap targets, hover states, an "edit" icon on each section); attendees see the finished result.
-
-### Mobile-first considerations
-
-- The creation surface must work well on a phone screen. All tap targets are generously sized. The date/time picker is a native or well-designed mobile component, not a desktop-style calendar widget.
-- Cover image upload should support taking a photo directly from the camera, not just selecting from the library.
-- The flow should work on spotty connectivity. If the organizer starts creating an event and loses signal, their work should be preserved locally and synced when connectivity returns.
-
-### Visual and tonal direction
-
-The event page should feel like a **poster or invitation**, not a form or a database record. Warm, expressive, slightly playful. Typography should be confident and readable. The cover area should be generous — it sets the emotional tone. The overall impression should be "someone made this for you," not "someone filled out a form."
-
-Avoid: grey form inputs, visible field labels above each element, "required" asterisks, corporate UI patterns. Aim for the feeling of composing an invitation by hand — intentional, personal, crafted.
-
----
-
-## Key screens
-
-1. **Event page (draft / creation)** — the creation surface described above. A live preview of the event page in draft state, with inline editing on all fields, a generated default cover, and a persistent Publish button. Indistinguishable from the published event page except for a draft indicator and the publish action.
-
-2. **Event page (published / public)** — the shareable link. Visually identical to the draft version, minus editing affordances. Mobile-optimized. Info → RSVP → Updates (V2) → Roles (V2).
-
-3. **Event page (published / organizer view)** — the same page, but with inline edit affordances visible and an organizer toolbar or panel for management actions: view RSVPs, send update, copy link, duplicate, delete.
-
-4. **Events list** — organizer's view of all their upcoming and past events. Card-based, sorted by date. Quick actions: duplicate, edit, share link.
-
-5. **RSVP confirmation (attendee)** — not a full screen, just a clear confirmation state on the event page. "You're going. We'll send a reminder 24 hours before." With an option to change response or add to calendar.
-
-## Scoping & sequencing
-
-**P0 — Core loop:** ✅ Done (verified in code)
-- ✅ Event creation (required fields + description + cover image)
-- ✅ Public event page with shareable link
-- ✅ RSVP (going/maybe/can't, name + email) — `RsvpStatus` enum + `Rsvp` model live
-- ✅ Attendee list — organizer-gated
-
-**P1 — Communication & coordination:** (tracked under MEATUP)
-- Attendee messaging (email) → ticket "Post event updates + broadcast to attendees"
-- Add to calendar (.ics) → folded into "Improved Share Event (or Post)"
-- Co-hosts (Editor role on the event resource) → ticket "Co-hosts (event-level)"
-- Event notes and photos — event **photos** shipped; **private organizer notes** not yet built and *not* ticketed (backlog; add if it earns MEATUP scope)
-
-**P3 — Depth:**
-- SMS delivery channel
-- Custom RSVP question
-- Automatic 24-hour reminder → now a MEATUP ticket "Event reminders (24hr / day-of)" (email infra shipped, unblocked)
-- ~~Public/unlisted visibility toggle~~ ✅ **Done** — two-field `contentVisibility` (LISTED/UNLISTED/PRIVATE) shipped with Netwerk
-
-## Notes
-Discovery: Events appear on the explore page if they are public
-Identity: For the closed beta of Project Library, I will not be considering privacy related features like tracking attendance
-Notifications: Implicit in your RSVP is that in order to recieve information or updates to the event, they'll need to leave an phone number or email, or create an account/login. There is no opt-out at this stage. 
-Customization: Users should be able to use a small preset of cover images or upload their own. More options can be included later. 
+- **[Private events](https://app.notion.com/p/Should-there-be-totally-private-content-Like-people-that-weren-t-invited-to-your-private-event-shou-3ff453d029b080359e84e9d02a60f832):** how do people who weren't invited not see one? Today it shows to all the host's followers, and there's no way to invite someone to a single event.
+- **Address reveal:** how should it work?
