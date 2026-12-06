@@ -45,10 +45,14 @@ describe("resolveContentPlacement", () => {
     });
   });
 
-  test("a reply copies its parent's placement", async () => {
+  test("a reply copies its parent's placement, and still checks the person may post there", async () => {
     const parent = { pageId: "page-1", asPageId: null, showOnAuthorProfile: true };
     expect(await resolveContentPlacement("u1", { parent, pageId: "other" })).toEqual(parent);
-    expect(getUserPermission).not.toHaveBeenCalled();
+    expect(getUserPermission).toHaveBeenCalledWith("u1", "page-1", "PAGE");
+    expect(getUserPermission).not.toHaveBeenCalledWith("u1", "other", "PAGE");
+
+    vi.mocked(getUserPermission).mockResolvedValue(null);
+    await expect(resolveContentPlacement("u1", { parent })).rejects.toBeInstanceOf(PlacementError);
   });
 
   test("a member can't post to a page that has member posts off", async () => {

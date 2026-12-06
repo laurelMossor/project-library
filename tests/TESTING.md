@@ -29,6 +29,14 @@ identity context (`ActiveProfileContext`, `active-page-route`).
 
 ---
 
+## Database tests
+
+```bash
+npm run test:db
+```
+
+Vitest against the local dev database only (`tests/db/`, `fileParallelism: false`). The run resets that database and the global setup seeds it again afterward. `visibility-matrix.test.ts` checks who can open a post or event. `setting-change.test.ts` checks a Content Visibility change moves only the matching posts and events. `draft-tier.test.ts` checks a draft's chosen visibility, a move, and the refusals.
+
 ## E2E Tests (Playwright)
 
 Run against `http://localhost:3000`, serially (`workers: 1`) since they share

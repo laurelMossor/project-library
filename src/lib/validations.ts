@@ -4,6 +4,7 @@ import type { EventCreateInput, EventUpdateInput } from "./types/event";
 import type { PostCreateInput, PostUpdateInput } from "./types/post";
 import type { RsvpCreateInput } from "./types/rsvp";
 import { ALL_ROLES } from "./const/roles";
+import { isTier } from "./const/content-visibility";
 import { isReservedHandle } from "./const/reserved-handles";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS, type MessagingIdentityRef } from "./const/messaging";
 
@@ -201,8 +202,8 @@ export function validateProfileData(data: ProfileData): { valid: boolean; error?
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!["LISTED", "UNLISTED", "PRIVATE"].includes(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or PRIVATE" };
+		if (!isTier(data.contentVisibility)) {
+			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
 		}
 	}
 
@@ -561,6 +562,52 @@ export function validatePostUpdateData(data: PostUpdateInput): { valid: boolean;
 	return { valid: true };
 }
 
+// One save of a post or event: the types it may send
+
+const isAbsentOr = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value);
+const isString = (value: unknown) => typeof value === "string";
+const isStringOrNull = (value: unknown) => value === null || typeof value === "string";
+const isBoolean = (value: unknown) => typeof value === "boolean";
+const isStringArray = (value: unknown) => Array.isArray(value) && value.every(isString);
+const isNumberOrStringOrNull = (value: unknown) => value === null || typeof value === "number" || typeof value === "string";
+
+const CONTENT_CHANGE_TYPES: Record<string, (value: unknown) => boolean> = {
+	pageId: isAbsentOr((value) => value === null || (isString(value) && (value as string).length > 0)),
+	asPageId: isAbsentOr((value) => value === null || (isString(value) && (value as string).length > 0)),
+	showOnAuthorProfile: isAbsentOr(isBoolean),
+	status: isAbsentOr((value) => value === "DRAFT" || value === "PUBLISHED"),
+	pinned: isAbsentOr(isBoolean),
+	contentVisibility: isAbsentOr(isTier),
+	title: isAbsentOr(isStringOrNull),
+	content: isAbsentOr(isString),
+	tags: isAbsentOr(isStringArray),
+	topics: isAbsentOr(isStringArray),
+};
+
+const EVENT_CHANGE_TYPES: Record<string, (value: unknown) => boolean> = {
+	...CONTENT_CHANGE_TYPES,
+	eventDateTime: isAbsentOr((value) => isString(value) || value instanceof Date),
+	eventTimezone: isAbsentOr(isStringOrNull),
+	location: isAbsentOr(isString),
+	latitude: isAbsentOr(isNumberOrStringOrNull),
+	longitude: isAbsentOr(isNumberOrStringOrNull),
+};
+
+/**
+ * The shape of a post or event save: where it's posted (`pageId`, `asPageId`, `showOnAuthorProfile`),
+ * `status`, `pinned`, `contentVisibility`, and its text. Types only: lengths and the text rules are
+ * validatePostUpdateData / validateEventUpdateData, and keys not listed here are the caller's to drop.
+ */
+export function validateContentChange(kind: "post" | "event", data: unknown): { valid: boolean; error?: string } {
+	if (typeof data !== "object" || data === null || Array.isArray(data)) {
+		return { valid: false, error: "Invalid update" };
+	}
+	const types = kind === "post" ? CONTENT_CHANGE_TYPES : EVENT_CHANGE_TYPES;
+	const fields = data as Record<string, unknown>;
+	const invalid = Object.keys(types).find((key) => !types[key](fields[key]));
+	return invalid ? { valid: false, error: `Invalid update: ${invalid}` } : { valid: true };
+}
+
 // Message validation utilities
 
 // Validate message content: required, non-empty, max 5000 characters
@@ -898,8 +945,8 @@ export function validatePageUpdateData(data: {
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!["LISTED", "UNLISTED", "PRIVATE"].includes(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or PRIVATE" };
+		if (!isTier(data.contentVisibility)) {
+			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
 		}
 	}
 

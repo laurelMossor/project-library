@@ -1,11 +1,10 @@
-import { prisma } from "@/lib/utils/server/prisma";
 import { auth } from "@/lib/auth";
 import { notFound } from "next/navigation";
-import { postWithUserFields } from "@/lib/utils/server/fields";
 import { getImagesForTarget } from "@/lib/utils/server/image-attachment";
 import { getPostComments } from "@/lib/utils/server/comment";
 import { PostPageClient } from "@/lib/components/post/PostPageClient";
-import { getViewerContext, isPostViewable, voicesThatCanView } from "@/lib/utils/server/visibility";
+import { getPostVisibleTo } from "@/lib/utils/server/post";
+import { getViewerContext, postedOnProfileFor, voicesThatCanView } from "@/lib/utils/server/visibility";
 import { canEditContent, canModerateContent } from "@/lib/utils/server/permission";
 
 type Props = {
@@ -16,20 +15,8 @@ export default async function PostDetailPage({ params }: Props) {
 	const { id } = await params;
 	const [session, viewer] = await Promise.all([auth(), getViewerContext()]);
 
-	const post = await prisma.post.findUnique({
-		where: { id },
-		select: postWithUserFields,
-	});
-
-	if (!post) {
-		notFound();
-	}
-
-	// The one detail gate, as the profile the viewer is on: a DRAFT only to a profile that may edit
-	// it, then the content's own visibility. Not viewable → 404.
-	if (!(await isPostViewable(post, viewer))) {
-		notFound();
-	}
+	const post = await getPostVisibleTo(id, viewer);
+	if (!post) notFound();
 
 	// Once it's visible, the edit controls come from the person's roles.
 	const isLoggedIn = !!session?.user?.id;
@@ -43,10 +30,12 @@ export default async function PostDetailPage({ params }: Props) {
 
 	// Published posts carry a comment thread; drafts can't be commented on yet.
 	const isPublished = post.status === "PUBLISHED";
-	const [images, comments, commentVoices] = await Promise.all([
+	const topLevelDraft = canEdit && post.status === "DRAFT" && !post.parentPostId && !post.eventId;
+	const [images, comments, commentVoices, postedOn] = await Promise.all([
 		getImagesForTarget("POST", id),
 		isPublished ? getPostComments(id) : Promise.resolve([]),
 		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "POST", id }) : Promise.resolve([]),
+		topLevelDraft ? postedOnProfileFor(post, viewer) : Promise.resolve(null),
 	]);
 
 	return (
@@ -58,6 +47,7 @@ export default async function PostDetailPage({ params }: Props) {
 			canModerate={canModerate}
 			isLoggedIn={isLoggedIn}
 			commentVoices={commentVoices}
+			postedOn={postedOn}
 		/>
 	);
 }

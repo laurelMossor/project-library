@@ -10,6 +10,12 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ---
 
+## Unreleased — A visibility for each draft
+
+- **Choose who can see a draft** — Listed, Unlisted, or Followers only, on the draft, as the form shows it. Save and Publish send that choice. A member post can't reach more people than its page allows.
+- **Content Visibility moves matching posts** — changing it moves posts and events that were on the old one, including when a private profile becomes Followers only. The rest stay.
+- **Moving a draft carries its visibility** — Post to and Posting as bring the visibility along, and a member post is lowered to what the new place allows.
+
 ## v0.5.3 — Invites that resolve, and one profile at a time (11/28/26)
 
 Invite, visibility, profile-switching, and group-message work from PR #67 (`today-things`).

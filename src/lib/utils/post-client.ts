@@ -36,9 +36,10 @@ export async function getPostUpdates(parentPostId: string): Promise<PostItem[]> 
  * Client-side utility that calls the /api/posts endpoint
  */
 export async function fetchPosts(search?: string): Promise<PostCollectionItem[]> {
-	const params = new URLSearchParams({ toplevel: "true" });
+	const params = new URLSearchParams();
 	if (search) params.set("search", search);
-	const url = `${API_POSTS}?${params.toString()}`;
+	const query = params.toString();
+	const url = query ? `${API_POSTS}?${query}` : API_POSTS;
 
 	const res = await fetch(url);
 

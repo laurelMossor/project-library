@@ -29,7 +29,7 @@ import {
   getActingRole,
   isSelfServiceRole,
   wouldRemoveLastAdmin,
-  getMemberPageIds,
+  getPageRoles,
   getSoleAdminPages,
   getSuccessorAdminIds,
 } from "@/lib/utils/server/permission";
@@ -270,17 +270,22 @@ describe("wouldRemoveLastAdmin", () => {
 });
 
 // ---------------------------------------------------------------------------
-// getMemberPageIds — the "membership edge" set: ANY role, no filter (must keep MEMBER)
+// getPageRoles — every role, no filter (must keep MEMBER). One read feeds both viewer lists.
 // ---------------------------------------------------------------------------
-describe("getMemberPageIds", () => {
+describe("getPageRoles", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test("returns every page the user holds any role on, with NO role filter", async () => {
+  test("returns every page role, with NO role filter", async () => {
     vi.mocked(prisma.permission.findMany).mockResolvedValue([
-      { resourceId: "p-admin" }, { resourceId: "p-editor" }, { resourceId: "p-member" },
+      { resourceId: "p-admin", role: "ADMIN" },
+      { resourceId: "p-editor", role: "EDITOR" },
+      { resourceId: "p-member", role: "MEMBER" },
     ] as never);
-    expect(await getMemberPageIds("user-1")).toEqual(["p-admin", "p-editor", "p-member"]);
-    // The query must NOT constrain `role` — a MEMBER edge still grants private access.
+    expect(await getPageRoles("user-1")).toEqual([
+      { pageId: "p-admin", role: "ADMIN" },
+      { pageId: "p-editor", role: "EDITOR" },
+      { pageId: "p-member", role: "MEMBER" },
+    ]);
     const where = vi.mocked(prisma.permission.findMany).mock.calls[0][0]?.where as Record<string, unknown>;
     expect(where).toEqual({ userId: "user-1", resourceType: ResourceType.PAGE });
     expect(where).not.toHaveProperty("role");
@@ -288,7 +293,7 @@ describe("getMemberPageIds", () => {
 
   test("no rows → empty array", async () => {
     vi.mocked(prisma.permission.findMany).mockResolvedValue([] as never);
-    expect(await getMemberPageIds("user-1")).toEqual([]);
+    expect(await getPageRoles("user-1")).toEqual([]);
   });
 });
 

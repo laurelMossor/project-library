@@ -3,12 +3,12 @@
  *
  * Model: profileVisibility {PUBLIC, PRIVATE} governs the profile page (PRIVATE = an
  * identity-only stub + request affordance, discoverable in search). contentVisibility
- * {LISTED, UNLISTED, PRIVATE} governs where a profile's posts surface.
+ * {LISTED, UNLISTED, FOLLOWERS_ONLY} governs where a profile's posts surface.
  *
  * Seed fixtures:
- *   - secret-workshop      (profileVisibility PRIVATE, contentVisibility PRIVATE; creator sam, follower alice)
+ *   - secret-workshop      (profileVisibility PRIVATE, contentVisibility FOLLOWERS_ONLY; creator sam, follower alice)
  *   - unlisted-zine        (profileVisibility PUBLIC,  contentVisibility UNLISTED; creator alice)
- *   - private-pat.example  (profileVisibility PRIVATE, contentVisibility PRIVATE; follower alice)
+ *   - private-pat.example  (profileVisibility PRIVATE, contentVisibility FOLLOWERS_ONLY; follower alice)
  *   - portland-makers-guild (PUBLIC + LISTED)
  *
  * Determinism: gated content surfaces are asserted positively (the stub notice, or the
@@ -17,6 +17,8 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { STORAGE_STATE } from "./helpers/auth";
+import { startDraft, CONTENT } from "./helpers/content";
+import { switchToPage, switchToPersonal } from "./helpers/profile";
 
 const SEARCH_BOX = "Search by name or handle...";
 
@@ -146,5 +148,148 @@ test.describe("PUBLIC page", () => {
   test("appears in search results", async ({ page }) => {
     await search(page, "portland");
     await expect(page.getByText("Portland Makers Guild")).toBeVisible({ timeout: 8_000 });
+  });
+});
+
+async function fillDraft(page: Page, kind: "post" | "event", title: string) {
+  const cfg = CONTENT[kind];
+  await page.getByRole("button", { name: cfg.title.label }).first().click();
+  await page.getByPlaceholder(cfg.title.placeholder).fill(title);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: cfg.body.label }).first().click();
+  await page.getByPlaceholder(cfg.body.placeholder).fill("Written by the visibility walkthrough.");
+  await page.keyboard.press("Escape");
+}
+
+async function chooseVisibility(page: Page, next: RegExp) {
+  await page.getByText("Who can see this", { exact: true }).locator("xpath=../..").getByRole("button").click();
+  await page.getByRole("radio", { name: next }).click();
+}
+
+function postingAs(page: Page) {
+  return page.getByText("Posting as", { exact: true }).locator("xpath=../..").getByRole("button", { name: /@/ });
+}
+
+test.describe("a draft's visibility", () => {
+  test.describe("sam publishes one followers-only post", () => {
+    test.use({ storageState: STORAGE_STATE.sam });
+    test("an unauthed visitor cannot open it and it is not on Explore", async ({ page, browser }) => {
+      const title = "Sam followers only walkthrough";
+      await startDraft(page, "post");
+      await chooseVisibility(page, /Followers only/);
+      await fillDraft(page, "post", title);
+      await page.getByRole("button", { name: "Save and publish" }).click();
+      await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+      const url = page.url();
+
+      await page.goto("/explore");
+      await expect(page.getByRole("heading", { name: "Explore", level: 1 })).toBeVisible();
+      await expect(page.getByText(title)).not.toBeVisible();
+
+      const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+      const anonPage = await anon.newPage();
+      await anonPage.goto(url);
+      await expect(anonPage.getByRole("heading", { name: "Page not found" })).toBeVisible({ timeout: 20_000 });
+      await expect(anonPage.getByText(title)).not.toBeVisible();
+      await anon.close();
+
+      await page.goto(url);
+      await page.getByRole("button", { name: "Delete Post" }).click();
+      await page.getByRole("button", { name: "Delete" }).click();
+    });
+  });
+
+  test.describe("posting as a followers-only page, then as yourself", () => {
+    test.use({ storageState: STORAGE_STATE.sam });
+    test("a listed draft posted as the page becomes followers only", async ({ page }) => {
+      await startDraft(page, "post");
+      await postingAs(page).click();
+      await page.getByRole("option", { name: /Secret Workshop/ }).click();
+      await expect(page.getByText("Draft — admins and editors of Secret Workshop can see this")).toBeVisible({ timeout: 15_000 });
+
+      await chooseVisibility(page, /^Listed/);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText(/unsaved change/)).not.toBeVisible({ timeout: 15_000 });
+
+      await postingAs(page).click();
+      await page.getByRole("option", { name: /Sam Example/ }).click();
+      await expect(page.getByText("Who can see this", { exact: true }).locator("xpath=../..").getByRole("button")).toHaveText(/Followers only/, { timeout: 15_000 });
+
+      await page.getByRole("button", { name: "Delete Post" }).click();
+      await page.getByRole("button", { name: "Delete" }).click();
+    });
+  });
+
+  test.describe("a page can host a listed event while followers only", () => {
+    test.use({ storageState: STORAGE_STATE.alice });
+    test("Portland Makers Guild publishes a listed event, then the setting is put back", async ({ page, browser }) => {
+      const title = "Guild listed while followers only";
+      try {
+        await page.goto("/explore");
+        await switchToPage(page, "Portland Makers Guild", "admin");
+        await expect(page.locator('button[aria-label="Profile menu"]')).toContainText("Portland Makers Guild");
+        await page.goto("/settings/profile");
+        await page.getByRole("radio", { name: /Only followers and members of Portland Makers Guild/ }).click();
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect(page.getByText(/unsaved change/)).not.toBeVisible({ timeout: 15_000 });
+
+        await page.goto("/events/new");
+        await page.waitForURL(/\/events\/[^/]+$/, { timeout: 15_000 });
+        await expect(page.getByText("Draft — admins and editors of Portland Makers Guild can see this")).toBeVisible();
+        await chooseVisibility(page, /^Listed/);
+        await fillDraft(page, "event", title);
+        await page.getByRole("button", { name: "Save and publish" }).click();
+        await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+        const url = page.url();
+
+        const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+        const anonPage = await anon.newPage();
+        await anonPage.goto(url);
+        await expect(anonPage.getByRole("heading", { name: title })).toBeVisible({ timeout: 15_000 });
+        await anon.close();
+
+        await page.getByRole("button", { name: "Delete Event" }).click();
+        await page.getByRole("button", { name: "Delete" }).click();
+        await page.waitForURL(/\/explore/);
+      } finally {
+        await page.goto("/explore");
+        await switchToPage(page, "Portland Makers Guild", "admin");
+        await page.goto("/settings/profile");
+        const listed = page.getByRole("radio", { name: /Anyone\. Shows on Explore and Portland Makers Guild/ });
+        if (!(await listed.isChecked())) {
+          await listed.click();
+          await page.getByRole("button", { name: "Save", exact: true }).click();
+          await expect(page.getByText(/unsaved change/)).not.toBeVisible({ timeout: 15_000 });
+        }
+        await switchToPersonal(page);
+      }
+    });
+  });
+
+  test.describe("an unlisted event on a private page", () => {
+    test.use({ storageState: STORAGE_STATE.sam });
+    test("opens with no account, and its page is the locked profile", async ({ page, browser }) => {
+      const title = "Secret Workshop unlisted event";
+      await startDraft(page, "event");
+      await postingAs(page).click();
+      await page.getByRole("option", { name: /Secret Workshop/ }).click();
+      await expect(page.getByText("Draft — admins and editors of Secret Workshop can see this")).toBeVisible({ timeout: 15_000 });
+      await chooseVisibility(page, /^Unlisted/);
+      await fillDraft(page, "event", title);
+      await page.getByRole("button", { name: "Save and publish" }).click();
+      await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+      const url = page.url();
+
+      const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+      const anonPage = await anon.newPage();
+      await anonPage.goto(url);
+      await expect(anonPage.getByRole("heading", { name: title })).toBeVisible({ timeout: 15_000 });
+      await anonPage.getByRole("link", { name: /Secret Workshop/ }).first().click();
+      await expect(anonPage.getByText("This profile is private")).toBeVisible({ timeout: 15_000 });
+      await anon.close();
+
+      await page.getByRole("button", { name: "Delete Event" }).click();
+      await page.getByRole("button", { name: "Delete" }).click();
+    });
   });
 });

@@ -36,7 +36,13 @@ import { refresh } from "next/cache";
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(getSessionContext).mockResolvedValue({ userId: "laurel", activePageId: null });
-	vi.mocked(actingViewer).mockResolvedValue({ userId: "laurel", actingPageId: "page-a", memberPageIds: ["page-a"] });
+	vi.mocked(actingViewer).mockResolvedValue({
+		userId: "laurel",
+		actingPageId: "page-a",
+		ownUserIds: [],
+		memberPageIds: ["page-a"],
+		canPostAsPageIds: ["page-a"],
+	});
 	vi.mocked(prisma.post.findUnique).mockResolvedValue({ userId: "laurel" } as never);
 	vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "laurel" } as never);
 });
@@ -73,10 +79,10 @@ describe("switchProfileAction", () => {
 		expect(updateEvent).not.toHaveBeenCalledWith(expect.anything(), "e1", expect.objectContaining({ pageId: null }));
 	});
 
-	test("a draft you didn't start cannot be spoken as yourself", async () => {
-		vi.mocked(prisma.post.findUnique).mockResolvedValue({ userId: "sam" } as never);
+	test("a draft you didn't start is refused by the save, and the profile does not switch", async () => {
+		vi.mocked(updatePost).mockRejectedValue(new DomainError("You can only edit your own posts", "forbidden"));
 		expect(await switchProfileAction({ pageId: null, content: { kind: "post", id: "p1" } })).toMatchObject({ ok: false, error: "forbidden" });
-		expect(updatePost).not.toHaveBeenCalled();
+		expect(updatePost).toHaveBeenCalledWith(expect.anything(), "p1", { asPageId: null });
 		expect(writeActingPage).not.toHaveBeenCalled();
 	});
 

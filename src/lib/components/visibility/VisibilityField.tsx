@@ -1,39 +1,69 @@
 "use client";
 
-import { VisibilitySelector, type SelectorOption } from "./VisibilitySelector";
+import { VisibilitySelector } from "./VisibilitySelector";
 import { SettingsSection } from "@/lib/components/profile/profile-settings/SettingsSection";
 import { useInlineField } from "@/lib/hooks/useInlineField";
 import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
 import type { ProfileVisibility, ContentVisibility } from "@prisma/client";
+import {
+	allowedContentSetting,
+	contentSettingsFor,
+	CONTENT_TIERS,
+	isTierAllowed,
+	tierDescription,
+	tiersMovedBy,
+} from "@/lib/const/content-visibility";
 
-const PROFILE_OPTIONS: SelectorOption<ProfileVisibility>[] = [
+/**
+ * What a settings save sends when either visibility field changed: both, as the form shows them.
+ * The content field itself is not overwritten, so toggling Private and back still has the previous choice.
+ */
+export function shownVisibilityFields(
+	stored: { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility },
+	fields: Record<string, unknown>,
+): Record<string, unknown> {
+	if (fields.profileVisibility === undefined && fields.contentVisibility === undefined) return fields;
+	const profile = (fields.profileVisibility ?? stored.profileVisibility) as ProfileVisibility;
+	const content = (fields.contentVisibility ?? stored.contentVisibility) as ContentVisibility;
+	return { ...fields, profileVisibility: profile, contentVisibility: allowedContentSetting(profile, content) };
+}
+
+/**
+ * What a Content Visibility change will move, in words. Worked out from `tiersMovedBy`, the rule the
+ * save applies, so the two can't disagree. On a page, a member post can't be wider than the setting,
+ * so narrowing it also moves member posts that only the old setting allowed.
+ */
+export function moveNotice(c: {
+	profileType: "USER" | "PAGE";
+	isPrivate: boolean;
+	from: ContentVisibility;
+	to: ContentVisibility;
+}): string | null {
+	if (c.from === c.to) return null;
+	const oldLabel = CONTENT_TIERS[c.from].label;
+	const newLabel = CONTENT_TIERS[c.to].label;
+	const own = c.isPrivate
+		? `Your ${oldLabel} posts and events will become ${newLabel}.`
+		: `Posts and events that are ${oldLabel} will become ${newLabel}.`;
+	if (c.profileType !== "PAGE") return own;
+	const ownMoves = tiersMovedBy("PROFILE_ITSELF", c.from, c.to);
+	const memberMoves = tiersMovedBy("PERSON_ON_PAGE", c.from, c.to)
+		.filter((tier) => !ownMoves.includes(tier) && isTierAllowed(tier, "PERSON_ON_PAGE", c.from));
+	if (memberMoves.length === 0) return own;
+	const labels = memberMoves.map((tier) => CONTENT_TIERS[tier].label).join(" or ");
+	return `${own} Member posts that are ${labels} will also become ${newLabel}.`;
+}
+
+const PROFILE_OPTIONS = [
 	{
-		value: "PUBLIC",
+		value: "PUBLIC" as const,
 		label: "Public",
 		description: "Your full profile is visible to anyone and discoverable in search.",
 	},
 	{
-		value: "PRIVATE",
+		value: "PRIVATE" as const,
 		label: "Private",
 		description: "People only see your name and can request to follow you.",
-	},
-];
-
-const CONTENT_OPTIONS: SelectorOption<ContentVisibility>[] = [
-	{
-		value: "LISTED",
-		label: "Listed",
-		description: "Your posts appear in Explore and on your profile.",
-	},
-	{
-		value: "UNLISTED",
-		label: "Unlisted",
-		description: "Your posts show only on your profile, not in Explore.",
-	},
-	{
-		value: "PRIVATE",
-		label: "Private",
-		description: "Your posts are only visible to those who follow you.",
 	},
 ];
 
@@ -44,48 +74,52 @@ type Props = {
 	contentSectionTitle: string;
 	initialProfileVisibility: ProfileVisibility;
 	initialContentVisibility: ContentVisibility;
+	/** Whose posts the descriptions name. */
+	profile: { type: "USER" | "PAGE"; name: string };
+	/** Setup and a new page have nothing to move yet. */
+	showMoveNotice?: boolean;
 };
 
 /**
- * The two independent visibility controls (profile access + content distribution) wired into
- * the surrounding InlineEditSession: changes batch with every other field and save via the
- * shared Save bar. Rendered as two titled SettingsSection blocks. Kept as one component instance
- * so both fields share the session — the PRIVATE≠LISTED guard reads/writes both. Shared by user
- * and page profiles so the two stay in lockstep.
+ * The two visibility controls, batched with the surrounding InlineEditSession.
+ * A private profile may only be Followers only. The form shows that; the server saves it.
  */
 export function VisibilityField({
 	profileSectionTitle,
 	contentSectionTitle,
 	initialProfileVisibility,
 	initialContentVisibility,
+	profile,
+	showMoveNotice = true,
 }: Props) {
 	const session = useInlineEditSession();
 	const canEdit = session?.canEdit ?? false;
-	const profile = useInlineField<ProfileVisibility>("profileVisibility", initialProfileVisibility);
+	const profileField = useInlineField<ProfileVisibility>("profileVisibility", initialProfileVisibility);
 	const content = useInlineField<ContentVisibility>("contentVisibility", initialContentVisibility);
 
-	// The two fields are independent EXCEPT for one guard: a PRIVATE profile can't have LISTED
-	// content (a locked profile whose posts flood public feeds is incoherent). While the profile
-	// is private, Listed is removed from the content options, and switching to private snaps a
-	// currently-Listed default down to Private (a narrowing — never a widen). Switching back to
-	// public re-enables Listed and leaves the content value untouched (no forced reset — this is
-	// what removes the old silent mass-widening on save).
-	const isPrivateProfile = profile.value === "PRIVATE";
-	const contentOptions = isPrivateProfile
-		? CONTENT_OPTIONS.filter((o) => o.value !== "LISTED")
-		: CONTENT_OPTIONS;
+	const shownContent = allowedContentSetting(profileField.value, content.value);
+	const contentOptions = contentSettingsFor(profileField.value).map((tier) => ({
+		value: tier,
+		label: CONTENT_TIERS[tier].label,
+		description: tierDescription(tier, profile),
+		group: CONTENT_TIERS[tier].group === "PRIVATE" ? "Private" : "Public",
+	}));
 
-	function onProfileChange(next: ProfileVisibility) {
-		profile.setValue(next);
-		if (next === "PRIVATE" && content.value === "LISTED") content.setValue("PRIVATE");
-	}
+	const notice = showMoveNotice
+		? moveNotice({
+			profileType: profile.type,
+			isPrivate: profileField.value === "PRIVATE",
+			from: initialContentVisibility,
+			to: shownContent,
+		})
+		: null;
 
 	return (
 		<>
 			<SettingsSection title={profileSectionTitle}>
 				<VisibilitySelector
-					value={profile.value}
-					onChange={onProfileChange}
+					value={profileField.value}
+					onChange={profileField.setValue}
 					options={PROFILE_OPTIONS}
 					name="profileVisibility"
 					legend="Who can see this profile"
@@ -94,13 +128,14 @@ export function VisibilityField({
 			</SettingsSection>
 			<SettingsSection title={contentSectionTitle}>
 				<VisibilitySelector
-					value={content.value}
+					value={shownContent}
 					onChange={content.setValue}
 					options={contentOptions}
 					name="contentVisibility"
 					legend="Where your posts appear"
 					disabled={!canEdit}
 				/>
+				{notice && <p className="text-sm text-dusty-grey mt-2">{notice}</p>}
 			</SettingsSection>
 		</>
 	);

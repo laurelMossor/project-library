@@ -10,7 +10,7 @@ export const MEMBERSHIP_POLICY_OPTIONS: SelectorOption<MembershipPolicy>[] = [
 	{
 		value: "CLOSED",
 		label: "No Membership",
-		description: "Approved followers see what this page posts, including private posts. There are no members, so nobody posts to this page.",
+		description: "Approved followers see what this page posts, including followers only posts. There are no members, so nobody posts to this page.",
 	},
 	{
 		value: "INVITE_ONLY",

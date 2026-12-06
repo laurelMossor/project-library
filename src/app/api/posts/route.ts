@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/utils/server/prisma";
-import { getViewerContext, isViewerProfile, postListWhere } from "@/lib/utils/server/visibility";
+import { postsOnExplore } from "@/lib/utils/server/visibility";
+import { contentSearchClauses } from "@/lib/utils/server/search";
 import { serverError } from "@/lib/utils/errors";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
 import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
@@ -34,10 +35,6 @@ export async function GET(request: Request) {
 	if (limited) return limited;
 
 	const { searchParams } = new URL(request.url);
-	const userId = searchParams.get("userId") || undefined;
-	const pageId = searchParams.get("pageId") || undefined;
-	const eventId = searchParams.get("eventId") || undefined;
-	const toplevel = searchParams.get("toplevel"); // "true" to exclude child/event posts
 	const search = searchParams.get("search") || undefined;
 	const limit = parseNumber(searchParams.get("limit"));
 	const offset = parseNumber(searchParams.get("offset"));
@@ -47,41 +44,9 @@ export async function GET(request: Request) {
 	const enforcedLimit =
 		typeof limit === "number" && limit > 0 ? Math.min(limit, MAX_LIMIT) : 50;
 
-	const viewer = await getViewerContext();
-
-	// Determine draft visibility:
-	// - user querying their own posts from their personal profile: no status filter (see all own posts)
-	// - anything else (including acting as a page): published only
-	const isOwnUserQuery = !!userId && isViewerProfile(viewer, { type: "USER", id: userId });
-
-	// Collect all AND conditions to avoid multiple OR keys clobbering each other.
-	const andConditions: object[] = [];
-
-	// Non-own queries always see published only — drafts are only visible on your own profile page
-	if (!isOwnUserQuery) {
-		andConditions.push({ status: "PUBLISHED" as const });
-	}
-
-	// List mode is the public feed: LISTED only, for every viewer.
-	andConditions.push(postListWhere());
-
-	if (search) {
-		andConditions.push({ OR: [
-			{ title: { contains: search, mode: "insensitive" as const } },
-			{ content: { contains: search, mode: "insensitive" as const } },
-		]});
-	}
-
 	try {
 		const posts = await prisma.post.findMany({
-			where: {
-				...(userId ? { userId } : {}),
-				...(pageId ? { pageId } : {}),
-				...(eventId ? { eventId } : {}),
-				// When toplevel=true, only return posts without a parent or event
-				...(toplevel === "true" ? { parentPostId: null, eventId: null } : {}),
-				...(andConditions.length > 0 ? { AND: andConditions } : {}),
-			},
+			where: { AND: [postsOnExplore(), ...contentSearchClauses(search)] },
 			select: postCollectionFields,
 			orderBy: { createdAt: "desc" },
 			take: enforcedLimit,

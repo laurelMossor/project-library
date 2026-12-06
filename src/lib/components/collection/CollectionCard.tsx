@@ -18,6 +18,7 @@ import { MAX_PINNED_PER_PROFILE } from "@/lib/const/pin";
 import { resolveCardIdentity } from "@/lib/types/card";
 import { contentIdentity } from "@/lib/utils/content-identity";
 import { AtSignIcon, PinIcon } from "../icons/icons";
+import { TierLabel } from "@/lib/components/visibility/TierLabel";
 
 export type PinConfig = {
 	pinnedCount: number;
@@ -77,7 +78,7 @@ export function CollectionCard({ item, truncate = true, showCaptions = false, pi
 	// Pinning is the same update action as any other edit; it refreshes the profile, which re-sorts.
 	async function handleTogglePin() {
 		if (atPinLimit || pinPending) return;
-		const data = { pinnedAt: isPinned ? null : new Date().toISOString() };
+		const data = { pinned: !isPinned };
 		await (isEventItem ? pinEvent({ id: ri.id, data }) : pinPost({ id: ri.id, data }));
 	}
 
@@ -92,6 +93,7 @@ export function CollectionCard({ item, truncate = true, showCaptions = false, pi
 					<div className="flex-1 min-w-0">
 						{ri.title && <h2 className="text-xl font-semibold mb-2">{ri.title}</h2>}
 					</div>
+					<TierLabel tier={ri.contentVisibility} canEdit={ri.canEdit} />
 					{isDraft && (
 						<span className="flex-shrink-0 text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">
 							Draft

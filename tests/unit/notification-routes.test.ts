@@ -44,6 +44,8 @@ import { getNotificationsForUser } from "@/lib/utils/server/notification";
 import { createOrUpdateRsvp } from "@/lib/utils/server/rsvp";
 import { prisma } from "@/lib/utils/server/prisma";
 import { getSessionContext } from "@/lib/utils/server/session";
+import { makeViewer } from "../helpers/viewer";
+import { whereVisibleTo } from "@/lib/utils/server/visibility";
 
 const notif = vi.mocked(prisma.notification);
 const rsvp = vi.mocked(prisma.rsvp);
@@ -108,20 +110,21 @@ describe("notification routes — auth + scoping", () => {
 
 describe("getNotificationsForUser — object-title visibility gate", () => {
 	test("drops the title of an object the recipient can't view; passes a viewable one", async () => {
-		const viewer = { userId: "me", actingPageId: null, memberPageIds: [] };
+		const viewer = makeViewer({ userId: "me" });
 		const row = (id: string, objectId: string) => ({
 			id, createdAt: new Date(), readAt: null, type: "COMMENT",
 			actorUserId: null, actorPageId: null, actorName: "x", objectType: "POST", objectId,
 		});
 		notif.findMany.mockResolvedValue([row("n1", "mine"), row("n2", "secret")] as never);
+		// The query drops what this viewer can't open. The mock returns only what that where keeps.
 		vi.mocked(prisma.post.findMany).mockResolvedValue([
-			// Owned + LISTED → viewable, title passes through.
-			{ id: "mine", userId: "me", pageId: null, eventId: null, contentVisibility: "LISTED", title: "My Post" },
-			// Another user's PRIVATE post, no follow edge → not viewable, title dropped.
-			{ id: "secret", userId: "other", pageId: null, eventId: null, contentVisibility: "PRIVATE", title: "Secret" },
+			{ id: "mine", pageId: null, title: "My Post" },
 		] as never);
 
 		const items = await getNotificationsForUser("me", "personal", viewer);
+		expect(vi.mocked(prisma.post.findMany).mock.calls[0][0]?.where).toEqual(
+			whereVisibleTo(viewer, { id: { in: ["mine", "secret"] } }),
+		);
 		const byId = Object.fromEntries(items.map((i) => [i.id, i.objectTitle]));
 		expect(byId.n1).toBe("My Post");
 		expect(byId.n2).toBeNull();
@@ -134,12 +137,14 @@ describe("getNotificationsForUser — object-title visibility gate", () => {
 			id: "n1", createdAt: new Date(), readAt: null, type: "COMMENT",
 			actorUserId: null, actorPageId: null, actorName: "x", objectType: "POST", objectId: "secret",
 		}] as never);
-		vi.mocked(prisma.post.findMany).mockResolvedValue([
-			{ id: "secret", userId: "other", pageId: null, eventId: null, contentVisibility: "PRIVATE", title: "Secret" },
-		] as never);
-		// The person follows "other"; pageY does not.
-		vi.mocked(prisma.follow.findFirst).mockImplementation((async (args: { where: { followerId: string | null } }) =>
-			args.where.followerId === "me" ? { id: "f1" } : null) as never);
+		// The person follows the author; the page does not. The where is what decides, so the mock
+		// returns the row only for the personal viewer's clause.
+		vi.mocked(prisma.post.findMany).mockImplementation((async (args: { where?: unknown }) => {
+			const personal = whereVisibleTo(makeViewer({ userId: "me" }), { id: { in: ["secret"] } });
+			return JSON.stringify(args.where) === JSON.stringify(personal)
+				? [{ id: "secret", pageId: null, title: "Secret" }]
+				: [];
+		}) as never);
 
 		const titleIn = async (context: string) => {
 			const body = await (await listGET(new Request(`http://x/api/notifications?context=${context}`))).json();

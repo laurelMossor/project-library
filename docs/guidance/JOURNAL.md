@@ -11,6 +11,12 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sun 12/06/2026 14:10 PST
+Reviewed `meatup-14` and landed the fixes. Saves now wait for a visibility setting change, so overlapping saves can't leave a private profile with Unlisted content or a member post wider than its page. A member who left a page can no longer publish a reply or event update there. A reply or update now publishes only after its parent. The page settings notice names the member posts a change will move, checked live in the app.
+
+#### Entry: Sun 12/06/2026 13:51 PST
+A draft can now choose who can see it. Publishing locks that choice. Changing a profile's Content Visibility moves only the posts and events that were already on the old setting. Private content is now called Followers only, and a private profile can only use that setting. Pushed on `meatup-14` for review.
+
 #### Entry: Sat 11/28/2026 16:28 PST
 The profile you are on now lives in one cookie the server checks, and a stale tab speaks as the profile it shows. Passed QA on v0.5.3 and filed three minor bugs as their own tickets. Finished the v0.5.3 release notes and fixed a checklist line in the visibility rules that contradicted the new rule. Confirmed a forged profile cookie falls back to your own profile.
 

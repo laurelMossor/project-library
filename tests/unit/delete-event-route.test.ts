@@ -9,8 +9,6 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 	requireViewableEvent: vi.fn(),
 	canViewEvent: vi.fn(),
 	isContentOwner: vi.fn(),
-	resolveParentVisibility: vi.fn(),
-	syncDescendantVisibility: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
 	canEditContent: vi.fn(),
@@ -25,7 +23,7 @@ import { requireViewableEvent } from "@/lib/utils/server/visibility";
 import { canModerateContent } from "@/lib/utils/server/permission";
 import { removeStoragePaths } from "@/lib/utils/server/storage";
 
-const viewer = { userId: "u1", actingPageId: null, memberPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [] };
 
 beforeEach(() => vi.clearAllMocks());
 

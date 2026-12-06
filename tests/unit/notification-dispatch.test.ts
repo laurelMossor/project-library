@@ -11,8 +11,8 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		permission: { findMany: vi.fn(), findUnique: vi.fn(async () => null) },
 		notification: { createManyAndReturn: vi.fn() },
 		// Read only by the MENTION visibility gate (the real visibility layer runs).
-		post: { findUnique: vi.fn() },
-		event: { findUnique: vi.fn() },
+		post: { findUnique: vi.fn(), findFirst: vi.fn() },
+		event: { findUnique: vi.fn(), findFirst: vi.fn() },
 		follow: { findFirst: vi.fn() },
 	},
 }));
@@ -24,6 +24,31 @@ vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 import { emitActivity } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
 import { enqueueEmails } from "@/lib/utils/server/email-outbox";
+
+let postRow: Record<string, unknown> | null = null;
+let eventRow: Record<string, unknown> | null = null;
+
+/** The query is the gate. Answer it from the stored row and the follow mock. */
+async function rowMatches(row: Record<string, unknown> | null, where: unknown): Promise<boolean> {
+	if (!row) return false;
+	const text = JSON.stringify(where);
+	if (row.status === "DRAFT") {
+		const voice = row.asPageId
+			? text.includes(`"asPageId":{"in":["${row.asPageId}"]}`)
+			: text.includes(`"userId":{"in":["${row.userId}"]}`);
+		return voice;
+	}
+	if (row.contentVisibility === "LISTED" || row.contentVisibility === "UNLISTED") return true;
+	const pages = text.match(/"pageId":\{"in":\[(.*?)\]\}/)?.[1] ?? "";
+	if (row.pageId && pages.includes(`"${row.pageId}"`)) return true;
+	const follow = text.match(/"followerId":(null|"[^"]*"),"followerPageId":(null|"[^"]*")/);
+	if (!follow) return false;
+	const id = (raw: string) => (raw === "null" ? null : raw.slice(1, -1));
+	const edge = await prisma.follow.findFirst({
+		where: { followerId: id(follow[1]), followerPageId: id(follow[2]) },
+	} as never);
+	return edge !== null;
+}
 
 const createManyAndReturn = vi.mocked(prisma.notification.createManyAndReturn);
 const permFindMany = vi.mocked(prisma.permission.findMany);
@@ -49,6 +74,12 @@ beforeEach(() => {
 	createManyAndReturn.mockImplementation((async ({ data }: any) =>
 		data.map((d: any, i: number) => ({ id: `n${i}`, recipientUserId: d.recipientUserId, contextPageId: d.contextPageId, type: d.type }))) as never);
 	enqueue.mockResolvedValue(undefined as never);
+	postRow = null;
+	eventRow = null;
+	vi.mocked(prisma.post.findFirst).mockImplementation((async (args: { where: unknown }) =>
+		(await rowMatches(postRow, args.where)) ? postRow : null) as never);
+	vi.mocked(prisma.event.findFirst).mockImplementation((async (args: { where: unknown }) =>
+		(await rowMatches(eventRow, args.where)) ? eventRow : null) as never);
 });
 
 describe("emitActivity fan-out", () => {
@@ -114,11 +145,12 @@ describe("emitActivity fan-out", () => {
 });
 
 describe("comment.mentioned — only recipients who can see the post", () => {
-	const post = (contentVisibility: "LISTED" | "PRIVATE") =>
-		vi.mocked(prisma.post.findUnique).mockResolvedValue({
+	const post = (contentVisibility: "LISTED" | "FOLLOWERS_ONLY", status: "PUBLISHED" | "DRAFT" = "PUBLISHED") => {
+		postRow = {
 			id: "p1", userId: "owner", pageId: null, asPageId: null, showOnAuthorProfile: true,
-			eventId: null, parentPostId: null, status: "PUBLISHED", contentVisibility,
-		} as never);
+			eventId: null, parentPostId: null, status, contentVisibility,
+		};
+	};
 	const object = { type: "POST" as const, id: "p1", commentId: "c1" };
 
 	beforeEach(() => {
@@ -137,21 +169,21 @@ describe("comment.mentioned — only recipients who can see the post", () => {
 	});
 
 	test("a tag on a PRIVATE post the tagged user can't see notifies nobody", async () => {
-		post("PRIVATE"); // sam doesn't follow the owner → can't see it
+		post("FOLLOWERS_ONLY"); // sam doesn't follow the owner → can't see it
 		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "USER", id: "sam" }, object);
 		expect(createManyAndReturn).not.toHaveBeenCalled();
 		expect(enqueue).not.toHaveBeenCalled();
 	});
 
 	test("a tag on a PRIVATE post reaches a tagged follower of the owner", async () => {
-		post("PRIVATE");
+		post("FOLLOWERS_ONLY");
 		vi.mocked(prisma.follow.findFirst).mockResolvedValue({ id: "f1" } as never);
 		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "USER", id: "sam" }, object);
 		expect(writtenRows().map((r) => r.recipientUserId)).toEqual(["sam"]);
 	});
 
 	test("a page @-mention reaches managers when only the page follows the private author", async () => {
-		post("PRIVATE");
+		post("FOLLOWERS_ONLY");
 		pageManagers([{ userId: "admin", role: "ADMIN", resourceId: "pageY" }]);
 		vi.mocked(prisma.permission.findUnique).mockResolvedValue({ role: "ADMIN" } as never);
 		vi.mocked(prisma.follow.findFirst).mockResolvedValue({ id: "f1" } as never);
@@ -172,8 +204,8 @@ describe("comment.mentioned — only recipients who can see the post", () => {
 		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "PAGE", id: "pageY" }, object);
 		expect(writtenRows().map((r) => r.recipientUserId).sort()).toEqual(["admin", "editor"]);
 		expect(writtenRows().every((r) => r.type === "MENTION" && r.contextPageId === "pageY")).toBe(true);
-		// One read of the post serves every recipient's check.
-		expect(prisma.post.findUnique).toHaveBeenCalledTimes(1);
+		// One query per recipient, the same rule as opening the post.
+		expect(prisma.post.findFirst).toHaveBeenCalledTimes(2);
 	});
 
 	test("the person who wrote it is never notified, even through a page they manage", async () => {
@@ -188,30 +220,28 @@ describe("comment.mentioned — only recipients who can see the post", () => {
 	});
 
 	test("a tag on a DRAFT post reaches no one but its owner", async () => {
-		vi.mocked(prisma.post.findUnique).mockResolvedValue({
-			id: "p1", userId: "owner", pageId: null, asPageId: null, showOnAuthorProfile: true,
-			eventId: null, parentPostId: null, status: "DRAFT", contentVisibility: "LISTED",
-		} as never);
+		post("LISTED", "DRAFT");
 		await emitActivity("comment.mentioned", { type: "USER", id: "owner" }, { type: "USER", id: "sam" }, object);
 		expect(createManyAndReturn).not.toHaveBeenCalled();
 	});
 
 	test("a tag on a PRIVATE event the tagged user can't see notifies nobody", async () => {
-		vi.mocked(prisma.event.findUnique).mockResolvedValue({
+		eventRow = {
 			id: "e1", userId: "owner", pageId: null, asPageId: null, showOnAuthorProfile: true,
-			status: "PUBLISHED", contentVisibility: "PRIVATE",
-		} as never);
+			status: "PUBLISHED", contentVisibility: "FOLLOWERS_ONLY",
+		};
 		await emitActivity("comment.mentioned", { type: "USER", id: "alice" }, { type: "USER", id: "sam" }, { type: "EVENT", id: "e1", commentId: "c1" });
 		expect(createManyAndReturn).not.toHaveBeenCalled();
 	});
 });
 
 describe("content.published — page members hear in their personal bell", () => {
-	const post = (status: "PUBLISHED" | "DRAFT") =>
-		vi.mocked(prisma.post.findUnique).mockResolvedValue({
+	const post = (status: "PUBLISHED" | "DRAFT") => {
+		postRow = {
 			id: "p1", userId: "alice", pageId: "pageY", asPageId: null, showOnAuthorProfile: false,
 			eventId: null, parentPostId: null, status, contentVisibility: "LISTED",
-		} as never);
+		};
+	};
 	const object = { type: "POST" as const, id: "p1" };
 
 	beforeEach(() => {
@@ -252,10 +282,10 @@ describe("content.published — page members hear in their personal bell", () =>
 	});
 
 	test("a private page post still reaches every member except the actor", async () => {
-		vi.mocked(prisma.post.findUnique).mockResolvedValue({
+		postRow = {
 			id: "p1", userId: "alice", pageId: "pageY", asPageId: null, showOnAuthorProfile: false,
-			eventId: null, parentPostId: null, status: "PUBLISHED", contentVisibility: "PRIVATE",
-		} as never);
+			eventId: null, parentPostId: null, status: "PUBLISHED", contentVisibility: "FOLLOWERS_ONLY",
+		};
 		await emitActivity("content.published", { type: "USER", id: "alice" }, { type: "PAGE", id: "pageY" }, object, { authorUserId: "alice" });
 		const rows = writtenRows();
 		expect(rows.map((r) => r.recipientUserId).sort()).toEqual(["admin", "editor", "member"]);

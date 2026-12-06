@@ -15,7 +15,7 @@ import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
 import { NOTIFICATION_TYPE_TO_CATEGORY } from "./notification-category";
-import { filterUsersWhoCanView, viewerKey } from "./visibility";
+import { recipientsWhoCanOpen, viewerKey } from "./visibility";
 
 /** An identity that is a user or a page. */
 export type EntityRef = { type: "USER" | "PAGE"; id: string };
@@ -139,7 +139,7 @@ async function resolveRecipients(
 	// Non-owner recipients only hear about objects they can see (see NOTIFICATION_POLICY).
 	if (policy.viewGated) {
 		if (!object || "role" in object || object.type === NotificationObject.PAGE) return [];
-		const viewers = await filterUsersWhoCanView(
+		const viewers = await recipientsWhoCanOpen(
 			{ type: object.type, id: object.id },
 			recipients.map((r) => ({ userId: r.recipientUserId, contextPageId: r.contextPageId })),
 		);

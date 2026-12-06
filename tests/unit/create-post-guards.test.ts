@@ -10,28 +10,35 @@ vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
     post: { findUnique: vi.fn(), create: vi.fn() },
     event: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn() },
+    page: { findUnique: vi.fn() },
   },
+}));
+vi.mock("@/lib/utils/server/visibility", () => ({
+  collectionOf: vi.fn(),
+  requireViewableEvent: vi.fn(),
+  requireViewablePost: vi.fn(),
+  whereVisibleTo: vi.fn(),
+  isContentOwner: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
   canPostAsPage: vi.fn(),
   getUserPermission: vi.fn(),
   canEditContent: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/lib/utils/server/visibility", () => ({
-  resolveParentVisibility: vi.fn().mockResolvedValue("LISTED"),
-}));
 
-import { createPost, PostInputError } from "@/lib/utils/server/post";
+import { createPost, PostForbiddenError, PostInputError } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
-import { canEditContent, canPostAsPage } from "@/lib/utils/server/permission";
-import { resolveParentVisibility } from "@/lib/utils/server/visibility";
+import { canEditContent, canPostAsPage, getUserPermission } from "@/lib/utils/server/permission";
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.post.create).mockResolvedValue({ id: "new-post" } as never);
   vi.mocked(canPostAsPage).mockResolvedValue(true as never);
   vi.mocked(canEditContent).mockResolvedValue(true);
-  vi.mocked(resolveParentVisibility).mockResolvedValue("LISTED" as never);
+  vi.mocked(getUserPermission).mockResolvedValue("MEMBER" as never);
+  vi.mocked(prisma.user.findUnique).mockResolvedValue({ contentVisibility: "LISTED" } as never);
+  vi.mocked(prisma.page.findUnique).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY", allowMemberPosts: true } as never);
 });
 
 describe("createPost guards", () => {
@@ -78,12 +85,13 @@ describe("createPost guards", () => {
 
   test("a reply derives visibility from its PARENT POST, not the page (matches the cascade)", async () => {
     vi.mocked(prisma.post.findUnique).mockResolvedValue({
-      id: "p1", parentPostId: null, userId: "u1", pageId: "page-parent",
+      id: "p1", parentPostId: null, userId: "u1", pageId: "page-parent", contentVisibility: "FOLLOWERS_ONLY",
     } as never);
     await createPost("u1", { content: "x", parentPostId: "p1" });
-    // The parentPost branch must win — pageId/eventId are passed null so the parent post's
-    // own stored visibility is inherited, even though the reply is written with the page's id.
-    expect(resolveParentVisibility).toHaveBeenCalledWith("u1", null, null, "p1");
+    expect(prisma.post.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ contentVisibility: "FOLLOWERS_ONLY" }) })
+    );
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   test("rejects an event update when the caller cannot edit the event", async () => {
@@ -101,20 +109,33 @@ describe("createPost guards", () => {
     vi.mocked(canEditContent).mockResolvedValue(true);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
       userId: "host", pageId: "secret-page", asPageId: null, showOnAuthorProfile: false,
+      contentVisibility: "FOLLOWERS_ONLY",
     } as never);
-    vi.mocked(resolveParentVisibility).mockResolvedValue("PRIVATE" as never);
     await createPost("u1", { content: "x", eventId: "e1", pageId: "public-page", showOnAuthorProfile: true });
-    expect(resolveParentVisibility).toHaveBeenCalledWith("u1", null, "e1", null);
     expect(prisma.post.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           pageId: "secret-page",
           asPageId: null,
           showOnAuthorProfile: false,
-          contentVisibility: "PRIVATE",
+          contentVisibility: "FOLLOWERS_ONLY",
         }),
       })
     );
+  });
+
+  test("a reply or update on a page is refused once the author can no longer post there (R8)", async () => {
+    vi.mocked(getUserPermission).mockResolvedValue(null as never);
+    vi.mocked(prisma.post.findUnique).mockResolvedValue({
+      id: "p1", parentPostId: null, userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false,
+      contentVisibility: "LISTED",
+    } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false, contentVisibility: "LISTED",
+    } as never);
+    await expect(createPost("u1", { content: "x", parentPostId: "p1" })).rejects.toBeInstanceOf(PostForbiddenError);
+    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toBeInstanceOf(PostForbiddenError);
+    expect(prisma.post.create).not.toHaveBeenCalled();
   });
 
   test("a standalone post writes the client pageId null and derived visibility", async () => {

@@ -1,166 +1,137 @@
 /**
- * updatePost (src/lib/utils/server/post.ts) — the INV-3 wiring the unit tests for
- * syncDescendantVisibility don't cover:
- *  - a reply (parentPostId set) cannot have its pageId re-pointed → invalid, no write.
- *  - re-parenting a top-level post cascades the new pageId to its replies AND runs the
- *    POST-type visibility cascade, both inside the transaction.
- * Prisma, visibility, and permission helpers are mocked — no DB needed.
+ * updatePost writes only what changed. A reply's placement follows its parent.
+ * Re-parenting a draft copies the new placement and the destination's visibility onto replies.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 const tx = {
-  post: {
-    update: vi.fn().mockResolvedValue({ id: "post-1" }),
-    updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-    findUnique: vi.fn(),
-  },
+  $executeRaw: vi.fn().mockResolvedValue(0),
+  post: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+  user: { findUnique: vi.fn().mockResolvedValue({ profileVisibility: "PUBLIC", contentVisibility: "LISTED" }) },
+  page: { findUnique: vi.fn().mockResolvedValue({ profileVisibility: "PUBLIC", contentVisibility: "FOLLOWERS_ONLY" }) },
 };
 
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
-    post: { findUnique: vi.fn(), count: vi.fn().mockResolvedValue(0) },
+    post: { findFirst: vi.fn(), count: vi.fn().mockResolvedValue(0) },
     event: { count: vi.fn().mockResolvedValue(0) },
-    page: { findUnique: vi.fn().mockResolvedValue({ allowMemberPosts: false }) },
+    user: { findUnique: vi.fn().mockResolvedValue({ contentVisibility: "LISTED" }) },
+    page: { findUnique: vi.fn().mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY", allowMemberPosts: true }) },
+    imageAttachment: { count: vi.fn().mockResolvedValue(0) },
   },
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
-  canPostAsPage: vi.fn(),
+  canPostAsPage: vi.fn().mockResolvedValue(true),
   getUserPermission: vi.fn().mockResolvedValue("ADMIN"),
   canEditContent: vi.fn().mockResolvedValue(true),
   canModerateContent: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/utils/server/user", () => ({ publicUserEmbedFields: {} }));
-vi.mock("@/lib/utils/server/visibility", () => ({
-  canViewPost: vi.fn().mockResolvedValue(true),
-  isContentOwner: vi.fn().mockResolvedValue(true),
-  requireViewablePost: vi.fn(),
-  resolveParentVisibility: vi.fn().mockResolvedValue("PRIVATE"),
-  syncDescendantVisibility: vi.fn(),
-}));
+vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { updatePost } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
-import { requireViewablePost, syncDescendantVisibility } from "@/lib/utils/server/visibility";
 import { canEditContent, canPostAsPage } from "@/lib/utils/server/permission";
 
-const viewer = { userId: "u1", actingPageId: null, memberPageIds: [] };
-const patch = (id: string, data: Parameters<typeof updatePost>[2]) => updatePost(viewer, id, data);
+const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [] };
+const patch = (id: string, data: unknown) => updatePost(viewer, id, data);
+
+function row(over: Record<string, unknown> = {}) {
+  vi.mocked(prisma.post.findFirst).mockResolvedValue({
+    id: "post-1", userId: "u1", pageId: null, asPageId: null, showOnAuthorProfile: false,
+    parentPostId: null, eventId: null, status: "DRAFT", contentVisibility: "LISTED", pinnedAt: null,
+    title: "Title", content: "Body", tags: [], topics: [],
+    ...over,
+  } as never);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
-  tx.post.update.mockResolvedValue({ id: "post-1" });
   tx.post.updateMany.mockResolvedValue({ count: 1 });
   vi.mocked(canPostAsPage).mockResolvedValue(true as never);
   vi.mocked(canEditContent).mockResolvedValue(true);
+  vi.mocked(prisma.user.findUnique).mockResolvedValue({ contentVisibility: "LISTED" } as never);
+  vi.mocked(prisma.page.findUnique).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY", allowMemberPosts: true } as never);
 });
 
-describe("updatePost — INV-3 re-parent wiring", () => {
-  test("a reply cannot be re-pointed to a different page → invalid, no write", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "reply-1", userId: "u1", pageId: "page-A", eventId: null,
-      parentPostId: "parent-1", status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
+describe("updatePost", () => {
+  test("a reply's placement follows its parent", async () => {
+    row({ id: "reply-1", pageId: "page-A", parentPostId: "parent-1", status: "PUBLISHED" });
     await expect(patch("reply-1", { pageId: "page-B" })).rejects.toMatchObject({
-      code: "invalid",
-      message: expect.stringMatching(/reply inherits its page/i),
+      message: expect.stringMatching(/follows what it updates/i),
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   test("a published post's placement can't change", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "u1", pageId: "page-A", asPageId: "page-A", eventId: null,
-      parentPostId: null, status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
-    await expect(patch("post-1", { pageId: "page-B" })).rejects.toMatchObject({ code: "invalid" });
+    row({ pageId: "page-A", asPageId: null, status: "PUBLISHED" });
+    await expect(patch("post-1", { pageId: "page-B" })).rejects.toMatchObject({
+      message: expect.stringMatching(/can't change after it's published/i),
+    });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  test("re-parenting a DRAFT cascades pageId to replies AND runs the POST visibility cascade", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "u1", pageId: "page-A", asPageId: null, showOnAuthorProfile: false, eventId: null,
-      parentPostId: null, status: "DRAFT", contentVisibility: "LISTED",
-    } as never);
+  test("re-parenting a draft copies the new placement and visibility onto replies", async () => {
+    row({ pageId: "page-A" });
     await patch("post-1", { pageId: "page-B" });
-    // pageId cascade to the post's replies, with the NEW page
     expect(tx.post.updateMany).toHaveBeenCalledWith({
       where: { parentPostId: "post-1" },
-      data: { pageId: "page-B", asPageId: null, showOnAuthorProfile: false },
+      data: { pageId: "page-B", contentVisibility: "FOLLOWERS_ONLY" },
     });
-    // visibility cascade for replies, using the POST parent type + the tx client
-    expect(syncDescendantVisibility).toHaveBeenCalledWith("POST", "post-1", "PRIVATE", tx);
   });
 
-  test("a page manager can pin a member post without being able to edit it", async () => {
+  test("a page manager can pin a member post without editing it", async () => {
     vi.mocked(canEditContent).mockResolvedValue(false);
-    vi.mocked(canPostAsPage).mockResolvedValue(true);
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "alice", pageId: "page-A", asPageId: null, eventId: null,
-      parentPostId: null, status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
-    await expect(patch("post-1", { pinnedAt: "2026-10-03T00:00:00.000Z" })).resolves.toBeUndefined();
+    row({ userId: "alice", pageId: "page-A", status: "PUBLISHED", pinnedAt: null });
+    await expect(patch("post-1", { pinned: true })).resolves.toBeUndefined();
   });
 
   test("a page manager cannot edit a member post's words", async () => {
     vi.mocked(canEditContent).mockResolvedValue(false);
-    vi.mocked(canPostAsPage).mockResolvedValue(true);
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "alice", pageId: "page-A", asPageId: null, eventId: null,
-      parentPostId: null, status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
+    row({ userId: "alice", pageId: "page-A", status: "PUBLISHED" });
     await expect(patch("post-1", { content: "rewritten" })).rejects.toMatchObject({ code: "forbidden" });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  test("switching a draft's voice on the same page updates replies and does not re-derive visibility", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "u1", pageId: "page-A", asPageId: "page-A", showOnAuthorProfile: false, eventId: null,
-      parentPostId: null, status: "DRAFT", contentVisibility: "LISTED",
-    } as never);
+  test("switching from the page to yourself on the same page lowers a listed draft", async () => {
+    row({ pageId: "page-A", asPageId: "page-A" });
     await patch("post-1", { asPageId: null, showOnAuthorProfile: true });
     expect(tx.post.updateMany).toHaveBeenCalledWith({
       where: { parentPostId: "post-1" },
-      data: { pageId: "page-A", asPageId: null, showOnAuthorProfile: true },
+      data: { asPageId: null, showOnAuthorProfile: true, contentVisibility: "FOLLOWERS_ONLY" },
     });
-    expect(syncDescendantVisibility).not.toHaveBeenCalled();
   });
 
   test("an event update's placement cannot change", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "u1", pageId: null, asPageId: null, eventId: "e1",
-      parentPostId: null, status: "DRAFT", contentVisibility: "PRIVATE",
-    } as never);
+    row({ eventId: "e1", contentVisibility: "FOLLOWERS_ONLY" });
     await expect(patch("post-1", { pageId: "public-page" })).rejects.toMatchObject({
-      code: "invalid",
-      message: expect.stringMatching(/event update/i),
+      message: expect.stringMatching(/follows what it updates/i),
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   test("the author cannot unpin a page post", async () => {
     vi.mocked(canPostAsPage).mockResolvedValue(false);
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "post-1", userId: "u1", pageId: "page-A", asPageId: null, eventId: null,
-      parentPostId: null, status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
-    await expect(patch("post-1", { pinnedAt: null })).rejects.toMatchObject({ code: "forbidden" });
+    row({ pageId: "page-A", status: "PUBLISHED", pinnedAt: new Date("2026-01-01") });
+    await expect(patch("post-1", { pinned: false })).rejects.toMatchObject({ code: "forbidden" });
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  test("editing a reply's content (no pageId) is NOT blocked by the reply-page guard", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue({
-      id: "reply-1", userId: "u1", pageId: "page-A", eventId: null,
-      parentPostId: "parent-1", status: "PUBLISHED", contentVisibility: "LISTED",
-    } as never);
+  test("editing a reply's words does not copy placement", async () => {
+    row({ id: "reply-1", pageId: "page-A", parentPostId: "parent-1", status: "PUBLISHED" });
     await patch("reply-1", { content: "edited" });
-    // no re-parent → no pageId cascade, no visibility cascade
-    expect(tx.post.updateMany).not.toHaveBeenCalled();
-    expect(syncDescendantVisibility).not.toHaveBeenCalled();
+    expect(tx.post.updateMany).toHaveBeenCalledWith({
+      where: { id: "reply-1" },
+      data: { content: "edited" },
+    });
+    expect(tx.post.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
+      where: { parentPostId: "reply-1" },
+    }));
   });
 
-  test("a post the viewer can't see → not_found, never a forbidden that confirms it exists", async () => {
-    vi.mocked(requireViewablePost).mockResolvedValue(null);
+  test("a post the viewer can't see is not found", async () => {
+    vi.mocked(prisma.post.findFirst).mockResolvedValue(null);
     await expect(patch("hidden", { content: "x" })).rejects.toMatchObject({ code: "not_found" });
   });
 });

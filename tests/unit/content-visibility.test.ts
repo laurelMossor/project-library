@@ -1,0 +1,140 @@
+import { describe, expect, test } from "vitest";
+import type { ContentVisibility } from "@prisma/client";
+import {
+  CONTENT_TIERS,
+  allowedContentSetting,
+  carryTierOver,
+  draftTierField,
+  isTier,
+  isTierAllowed,
+  tiersMovedBy,
+  whoIsSpeaking,
+  type Speaker,
+} from "@/lib/const/content-visibility";
+
+type Row = [ContentVisibility, Speaker, ContentVisibility, ContentVisibility, ContentVisibility];
+
+/** tier, speaker, from, to, result. The whole cartesian product, written out. */
+const CARRY: Row[] = [
+  ["LISTED", "PROFILE_ITSELF", "LISTED", "LISTED", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "LISTED", "UNLISTED", "UNLISTED"],
+  ["LISTED", "PROFILE_ITSELF", "LISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["LISTED", "PROFILE_ITSELF", "UNLISTED", "LISTED", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "UNLISTED", "UNLISTED", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "UNLISTED", "FOLLOWERS_ONLY", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "LISTED", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "UNLISTED", "LISTED"],
+  ["LISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "LISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "LISTED", "LISTED", "LISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "LISTED", "UNLISTED", "UNLISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "LISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["LISTED", "PERSON_ON_PAGE", "UNLISTED", "LISTED", "LISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "UNLISTED", "UNLISTED", "UNLISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "UNLISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["LISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "LISTED", "LISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "UNLISTED", "UNLISTED"],
+  ["LISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["UNLISTED", "PROFILE_ITSELF", "LISTED", "LISTED", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "LISTED", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "LISTED", "FOLLOWERS_ONLY", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "UNLISTED", "LISTED", "LISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "UNLISTED", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "UNLISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["UNLISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "LISTED", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "LISTED", "LISTED", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "LISTED", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "LISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["UNLISTED", "PERSON_ON_PAGE", "UNLISTED", "LISTED", "LISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "UNLISTED", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "UNLISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["UNLISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "LISTED", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "UNLISTED", "UNLISTED"],
+  ["UNLISTED", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "LISTED", "LISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "LISTED", "UNLISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "LISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "UNLISTED", "LISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "UNLISTED", "UNLISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "UNLISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "LISTED", "LISTED"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "UNLISTED", "UNLISTED"],
+  ["FOLLOWERS_ONLY", "PROFILE_ITSELF", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "LISTED", "LISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "LISTED", "UNLISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "LISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "UNLISTED", "LISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "UNLISTED", "UNLISTED", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "UNLISTED", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "LISTED", "LISTED"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "UNLISTED", "UNLISTED"],
+  ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
+];
+
+describe("carryTierOver", () => {
+  test.each(CARRY)("%s as %s from %s to %s → %s", (tier, speaker, from, to, expected) => {
+    const once = carryTierOver({ tier, speaker, from, to });
+    expect(once).toBe(expected);
+    expect(carryTierOver({ tier: once, speaker, from, to })).toBe(once);
+    if (speaker === "PERSON_ON_PAGE") {
+      expect(CONTENT_TIERS[once].order).toBeGreaterThanOrEqual(CONTENT_TIERS[to].order);
+    }
+  });
+
+  test("every tier a change moves lands on the new Content Visibility", () => {
+    const tiers: ContentVisibility[] = ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"];
+    const speakers: Speaker[] = ["PROFILE_ITSELF", "PERSON_ON_PAGE"];
+    for (const speaker of speakers) {
+      for (const from of tiers) {
+        for (const to of tiers) {
+          const moving = tiersMovedBy(speaker, from, to);
+          const byRow = tiers.filter((tier) => carryTierOver({ tier, speaker, from, to }) !== tier);
+          expect(moving).toEqual(byRow);
+          for (const tier of moving) {
+            expect(carryTierOver({ tier, speaker, from, to })).toBe(to);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("isTierAllowed and allowedContentSetting", () => {
+  test("the profile itself may use any tier; a member post may not pass its page", () => {
+    for (const tier of ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"] as const) {
+      expect(isTierAllowed(tier, "PROFILE_ITSELF", "FOLLOWERS_ONLY")).toBe(true);
+      expect(isTierAllowed(tier, "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(tier === "FOLLOWERS_ONLY");
+      expect(isTierAllowed(tier, "PERSON_ON_PAGE", "LISTED")).toBe(true);
+    }
+    expect(isTierAllowed("LISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(false);
+    expect(isTierAllowed("UNLISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(true);
+  });
+
+  test("a private profile may only be followers only, and an unknown value is not a tier", () => {
+    expect(allowedContentSetting("PUBLIC", "LISTED")).toBe("LISTED");
+    expect(allowedContentSetting("PRIVATE", "UNLISTED")).toBe("FOLLOWERS_ONLY");
+    expect(allowedContentSetting("PRIVATE", "LISTED")).toBe("FOLLOWERS_ONLY");
+    expect(allowedContentSetting("PRIVATE", "FOLLOWERS_ONLY")).toBe("FOLLOWERS_ONLY");
+    expect(isTier("FOLLOWERS_ONLY")).toBe(true);
+    expect(isTier("PRIVATE")).toBe(false);
+  });
+
+  test("who is speaking is posting-as, not a role", () => {
+    expect(whoIsSpeaking({ pageId: "page", asPageId: null })).toBe("PERSON_ON_PAGE");
+    expect(whoIsSpeaking({ pageId: "page", asPageId: "page" })).toBe("PROFILE_ITSELF");
+    expect(whoIsSpeaking({ pageId: null, asPageId: null })).toBe("PROFILE_ITSELF");
+  });
+
+  test("a draft form sends the visibility its picker shows, and only for a top-level draft", () => {
+    const memberDraft = { status: "DRAFT" as const, contentVisibility: "LISTED" as const, pageId: "page", asPageId: null };
+    const followersPage = { contentSetting: "FOLLOWERS_ONLY" as const };
+    expect(draftTierField(memberDraft, undefined, followersPage)).toEqual({ contentVisibility: "FOLLOWERS_ONLY" });
+    expect(draftTierField(memberDraft, "UNLISTED", { contentSetting: "LISTED" })).toEqual({ contentVisibility: "UNLISTED" });
+    expect(draftTierField({ ...memberDraft, asPageId: "page" }, "LISTED", followersPage)).toEqual({ contentVisibility: "LISTED" });
+    expect(draftTierField({ ...memberDraft, status: "PUBLISHED" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField({ ...memberDraft, parentPostId: "parent" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField({ ...memberDraft, eventId: "event" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField(memberDraft, "UNLISTED", null)).toEqual({});
+  });
+});

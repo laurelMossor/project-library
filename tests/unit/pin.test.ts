@@ -10,6 +10,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", () => ({
 	canPostAsPage: vi.fn(),
 }));
+vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { MAX_PINNED_PER_PROFILE, pinnedCountInScope } from "@/lib/const/pin";
 import { canPinContent, otherPinnedCount, withCanPin } from "@/lib/utils/server/pin";

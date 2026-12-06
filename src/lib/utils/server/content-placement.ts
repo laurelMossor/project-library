@@ -6,8 +6,7 @@
 //
 // Create and PATCH routes call this instead of branching on pageId themselves.
 
-import { ResourceType, type Prisma } from "@prisma/client";
-import { descendantPostsWhere } from "./content-tree";
+import { ResourceType } from "@prisma/client";
 import { canPostAsPage, getUserPermission } from "./permission";
 import { prisma } from "./prisma";
 import { canPostToPage } from "@/lib/const/roles";
@@ -35,38 +34,22 @@ export type ContentPlacement = {
 	showOnAuthorProfile: boolean;
 };
 
-/**
- * Copy a draft parent's placement onto the posts under it (descendantPostsWhere): a post's replies,
- * or an event's updates and their replies. Runs whenever the parent's placement is set — even when
- * the page stays put — so a voice change ("as the page" → "to the page") doesn't leave children
- * speaking as the old voice. Only the three placement columns: visibility follows the audience and
- * is re-derived separately (syncDescendantVisibility), only when the page changes.
- */
-export async function copyPlacementToDescendants(
-	tx: Prisma.TransactionClient,
-	parent: { type: "POST" | "EVENT"; id: string },
-	placement: ContentPlacement,
-): Promise<void> {
-	const data = { pageId: placement.pageId, asPageId: placement.asPageId, showOnAuthorProfile: placement.showOnAuthorProfile };
-	const descendants = parent.type === "POST" ? { type: "POST" as const, id: parent.id } : { type: "EVENT" as const, ids: [parent.id] };
-	for (const where of descendantPostsWhere(descendants)) await tx.post.updateMany({ where, data });
-}
-
 type PlacementInput = {
 	asPageId?: string | null;
 	pageId?: string | null;
 	showOnAuthorProfile?: boolean | null;
-	/** A reply copies its parent's placement. Voice and audience are not chosen again. */
+	/** A reply or update copies its parent's placement. Voice and audience are not chosen again. */
 	parent?: ContentPlacement | null;
 };
 
 /**
- * Resolve where a piece of content lives and who is speaking.
+ * Where it lives and who is speaking, before asking whether this person may post there.
+ * - parent → its placement, as is.
  * - asPageId set → speaking as that page; it also lives there; never on the author's profile.
- * - pageId only → posting TO that page, as the author. Requires canPostToPage.
+ * - pageId only → posting TO that page, as the author.
  * - neither → a personal post.
  */
-export async function resolveContentPlacement(userId: string, input: PlacementInput): Promise<ContentPlacement> {
+function placementFor(input: PlacementInput): ContentPlacement {
 	if (input.parent) {
 		return {
 			pageId: input.parent.pageId,
@@ -74,30 +57,39 @@ export async function resolveContentPlacement(userId: string, input: PlacementIn
 			showOnAuthorProfile: input.parent.showOnAuthorProfile,
 		};
 	}
-
 	const asPageId = input.asPageId || null;
-	if (asPageId) {
-		if (!(await canPostAsPage(userId, asPageId))) {
+	if (asPageId) return { pageId: asPageId, asPageId, showOnAuthorProfile: false };
+	const pageId = input.pageId || null;
+	if (pageId) return { pageId, asPageId: null, showOnAuthorProfile: input.showOnAuthorProfile === true };
+	return { pageId: null, asPageId: null, showOnAuthorProfile: false };
+}
+
+/** May this person post there now? As a page needs ADMIN/EDITOR; to a page needs a role the page lets post (R8). */
+async function assertMayPostAt(userId: string, placement: ContentPlacement): Promise<void> {
+	if (placement.asPageId) {
+		if (!(await canPostAsPage(userId, placement.asPageId))) {
 			throw new PlacementForbiddenError("You don't have permission to post as this page");
 		}
-		return { pageId: asPageId, asPageId, showOnAuthorProfile: false };
+		return;
 	}
-
-	const pageId = input.pageId || null;
-	if (pageId) {
+	if (placement.pageId) {
 		const [role, page] = await Promise.all([
-			getUserPermission(userId, pageId, ResourceType.PAGE),
-			prisma.page.findUnique({ where: { id: pageId }, select: { allowMemberPosts: true } }),
+			getUserPermission(userId, placement.pageId, ResourceType.PAGE),
+			prisma.page.findUnique({ where: { id: placement.pageId }, select: { allowMemberPosts: true } }),
 		]);
 		if (!canPostToPage(role, !!page?.allowMemberPosts)) {
 			throw new PlacementForbiddenError("You don't have permission to post to this page");
 		}
-		return {
-			pageId,
-			asPageId: null,
-			showOnAuthorProfile: input.showOnAuthorProfile === true,
-		};
 	}
+}
 
-	return { pageId: null, asPageId: null, showOnAuthorProfile: false };
+/**
+ * Resolve where a piece of content lives and who is speaking, and check this person may post
+ * there. One check for a new post, a reply or update (which keeps its parent's placement), a move,
+ * and a publish.
+ */
+export async function resolveContentPlacement(userId: string, input: PlacementInput): Promise<ContentPlacement> {
+	const placement = placementFor(input);
+	await assertMayPostAt(userId, placement);
+	return placement;
 }

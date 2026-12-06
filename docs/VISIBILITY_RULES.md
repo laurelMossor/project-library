@@ -15,35 +15,39 @@ Visibility is **two orthogonal concerns**, one per object:
 | Field | On | Values | Governs |
 |-------|----|--------|---------|
 | `profileVisibility` | User, Page | `PUBLIC` \| `PRIVATE` | the **profile page** — full profile vs identity stub |
-| `contentVisibility` | User, Page | `LISTED` \| `UNLISTED` \| `PRIVATE` | the **default** a new post/event inherits |
-| `contentVisibility` | Post, Event | `LISTED` \| `UNLISTED` \| `PRIVATE` | the item's own **effective** distribution (inherited; not client-set) |
+| `contentVisibility` | User, Page | `LISTED` \| `UNLISTED` \| `FOLLOWERS_ONLY` | the **default** a new post/event inherits |
+| `contentVisibility` | Post, Event | `LISTED` \| `UNLISTED` \| `FOLLOWERS_ONLY` | the item's own visibility (a tier). Followers only means followers and members |
 
 - **`PUBLIC` profile** — full profile, discoverable in search.
 - **`PRIVATE` profile** — still discoverable in search, but renders an **identity-only stub**
   (name / handle / avatar) + a request-to-connect affordance. No headline/bio/location/content.
 - **`LISTED` content** — appears in the public collections (Explore/feeds) **and** on the profile.
 - **`UNLISTED` content** — on the profile only, never in the public collections.
-- **`PRIVATE` content** — visible only to the owner + relationship edge (follower / member).
+- **`FOLLOWERS_ONLY` content** — followers of a person, or followers and members of a page.
 
-The two are **independent** (siblings, not a hierarchy), with **one guard**: a `PRIVATE` profile's
-`contentVisibility` default cannot be `LISTED`. A public profile can keep its posts private ("find
-me and read my bio, but my posts are connections-only"), and a private profile can keep its default
-`UNLISTED` or `PRIVATE` — but a private profile whose entire output floods the public feeds is
-incoherent, so that one pairing is rejected (UI removes the Listed option while private; the server
-rejects the merged combo in `saveMyProfile`). Otherwise changing one field never silently changes
-the other; switching a profile back to `PUBLIC` leaves content visibility untouched.
+Profile Visibility and Content Visibility are separate. Profile Visibility is who can see the profile. Content Visibility is the default for new posts and events there. A post's or event's own visibility is the tier stored on that item.
 
-The guard constrains only the **profile-wide default**. A *future* per-item override (e.g. a single
-"For Sale" post that is `LISTED` while the owner's profile default stays `PRIVATE`) lives on the
-item's own `contentVisibility` field and is intentionally out of scope for this guard.
+- A public profile may use Listed, Unlisted, or Followers only. A private profile may only be Followers only. Saving either setting works out the Content Visibility in `contentVisibilityToSave`, so making a profile Private can change its Content Visibility, and that change moves posts (below). Switching back to Public leaves the Content Visibility as it is.
+- A new post or event starts at the Content Visibility of where it is posted. An update or reply copies its parent's visibility.
+- While it is a draft, its author can choose a visibility. Save and Publish send the visibility the form shows. The server saves that visibility, or refuses with a reason. It does not pick a different one. This is only on a draft, as the form shows it.
+- Posting as the profile itself may use any visibility, including one wider than the page's Content Visibility. A member post never reaches more people than the page's Content Visibility.
+- Changing Post to or Posting as carries the visibility over: if it matched the old Content Visibility it becomes the new one, then a member post is lowered to what the page allows. That save sends only the move. The form shows the result before the next save.
+- Changing a Content Visibility moves every top-level post and event whose visibility equals the old one, drafted or published, to the new one, then applies the member-post limit. Updates and replies copy their parent. An author's Content Visibility does not move a page's posts, and a page's does not move the author's own posts. A Profile Visibility change moves posts only when it changes the Content Visibility.
+- Publishing locks the visibility. Publishing also checks the person may still post there, for an update or reply too. An update or reply publishes only after what it updates, so a published one never changes with a draft parent. Opening an event uses the event's visibility, not the page's: the page name leads to the locked profile when the page is private.
 
-**Content is never client-set.** A new post/event inherits its owner's `contentVisibility` via
-`resolveParentVisibility` (page → event → parentPost → user → `LISTED`). The `Post`/`Event.contentVisibility`
-column is 3-value so a *future* per-item override is a pure UI addition — but today no route accepts a
-client content visibility.
+Those are the rules, in order:
 
-   **Where it lives is not who's speaking.** `pageId` is the collection, and therefore the audience:
-   a post or event inherits that page's visibility. `asPageId` is the voice. When it is set it equals
+1. Every post and event has one visibility. It starts at the Content Visibility of where it is posted, it can change while a draft, and it is locked at publish. A draft opens for whoever may edit it, whatever its visibility.
+2. Posting as the profile itself may use any visibility. An editor may publish one item to more people than the page's Content Visibility.
+3. A member post never reaches more people than the page's Content Visibility. That is who it is posted as, not a role.
+4. Changing a Content Visibility changes every top-level post and event whose visibility equals the old value, then rule 3 is applied. A Profile Visibility change moves posts only through the Content Visibility it leads to.
+5. An update or reply has its parent's visibility, and is posted to and as the same place. It publishes only after its parent.
+6. Opening an event does not open its page.
+7. A private profile's Content Visibility is Followers only. A public profile may use all three.
+8. Publishing uses the same check as creating: the person may still post there.
+9. The request is what the form shows. The server saves that visibility or refuses with a reason. It never saves a different one.
+
+   **Where it lives is not who's speaking.** `pageId` is where it is posted. `asPageId` is the voice. When it is set it equals
    `pageId` (the page is speaking). When it is null the human author is speaking, even if the post
    lives on a page. Speaking as yourself keeps the draft where it is, and only the person who started
 the draft may take that voice (`changeContentVoice`). An admin or editor may post to a page or as that page; a member may post to a
@@ -89,21 +93,24 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    event attendee list follows the same rule, and so does a page's collection: it lists exactly the
    drafts this profile could open (`draftsOnPageWhere`, through the same `canEditPageVoice`), so an
    editor sees the page's drafts and a member sees their own to-page draft. An event's updates
-   copy its placement the way a post's replies do (`copyPlacementToDescendants`).
+   copy its placement and visibility the way a post's replies do (`copyToUpdates` in `content-changes.ts`).
 
-2. **Content-authoritative enforcement.** Content gates (`canViewPost`/`canViewEvent`) read the
-   *content's own* `visibility`. The profile's privacy governs the profile view + the default new
-   content inherits — it does **not** re-gate already-created content at runtime.
+2. **Content-authoritative enforcement.** `whereVisibleTo` reads the post's or event's own
+   visibility. The profile's privacy governs the profile view and the default new content inherits.
+   It does not re-gate already-created content at runtime.
 
-3. **Content is born from its parent.** Create routes derive `visibility` via
-   `resolveParentVisibility` (the `createPost`/`createEvent` utils do this). Never call
-   `prisma.post/event.create` with a hard-coded or omitted visibility, and never accept a client
-   `visibility` on create or PATCH. Re-parenting (`pageId` change) re-derives.
+3. **A new post or event takes the Content Visibility of where it is posted.** `createPost` and
+   `createEvent` do this. An update or reply copies its parent. A top-level draft may send the
+   visibility its form shows; the server saves that tier or refuses. A move carries it over.
 
-4. **Cascade tracks `contentVisibility`.** Changing a profile's `contentVisibility` cascades to all
-   descendants via `syncDescendantVisibility` (in the same transaction). A `profileVisibility`-only
-   change does **not** touch content. Firing the follow/join auto-approve is keyed on
-   `profileVisibility` unlocking (→ `PUBLIC`), not on content.
+4. **A Content Visibility change moves matching posts.** `applyContentSettingChange` runs in the
+   profile save's transaction, and only when the stored Content Visibility actually changes.
+   A Profile Visibility change moves posts only when that produces a new Content Visibility.
+   The profile save, a draft save that writes a tier or a placement or publishes, and a create that
+   can be born published all hold `lockContentSetting` and read the setting after it, so no save
+   writes a tier checked against a setting that has since changed.
+   Firing the follow/join auto-approve is keyed on `profileVisibility` unlocking (→ `PUBLIC`),
+   not on content.
 
 5. **Profiles are discoverable; PRIVATE profiles reveal only identity.** `profileListWhere` returns
    `{}` (all profiles searchable). A PRIVATE profile with no viewer edge renders the LOCKED stub —
@@ -111,10 +118,8 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    headline/interests/location for PRIVATE profiles. Anonymous and logged-in non-edge viewers both
    get the stub (no more existence-deny 404 for profiles).
 
-6. **Global collections are LISTED-only.** Feeds/search of *content* use
-   `postListWhere`/`eventListWhere`, which filter to `FEED_VISIBILITY` (`[LISTED]`) for every
-   viewer. Your own UNLISTED/PRIVATE content lives on your own collection. UNLISTED and PRIVATE
-   content never reach the global collections.
+6. **Global collections are LISTED-only.** Explore uses `postsOnExplore` / `eventsOnExplore`.
+   Unlisted and followers-only content stays on the profile collection.
 
 5a. **Suggestions are PUBLIC only; search is not.** Search lets a PRIVATE profile be *found*. A
    suggestion *pushes* a profile at strangers (the Find people "5 people" default), and a PRIVATE
@@ -185,32 +190,36 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 
 | You are… | Use |
 |----------|-----|
-| showing ONE profile by id/handle | `requireViewableProfile(kind, id, viewer)` → `{id, profileVisibility}` or `null`→404 |
-| deciding SSR full/stub | `resolveProfileAccess(kind, {id, profileVisibility}, viewer)` → `FULL` / `LOCKED` |
-| gating ONE post / event | `canViewPost` / `canViewEvent` (read the content's `visibility`) |
-| a global content feed / search | `postListWhere` / `eventListWhere` (filter `FEED_VISIBILITY` for every viewer) |
-| a profile search | `profileListWhere` (returns `{}`) + strip stub fields for PRIVATE (see `search.ts`) |
-| profiles we suggest to someone | `profileSuggestionWhere(kind)` (PUBLIC only) + the same stub-stripping |
-| opening a profile's follower/following list | `canViewFollowList(access)` (FULL profile) |
-| opening a page's member list | `canViewMemberList(viewer, pageId)` (members only) |
-| one entity's OWN collection | `collectionVisibilityWhere(kind, id, viewer)` (LISTED+UNLISTED, +PRIVATE if edge) |
-| an author's profile, including posts they wrote to a page | `authorProfilePlacementWhere(viewer)` OR'd with the personal-post clause. Never use `collectionVisibilityWhere("USER")` alone for that — it returns `{}` to the author's followers and would leak a private page's posts |
-| a new child's visibility | `resolveParentVisibility(userId, pageId?, eventId?, parentPostId?)` |
-| a page's own collection | `getPostsByPage` / `getEventsByPage` with the viewer (drafts via `draftsOnPageWhere`); gate any API on `requireViewableProfile("PAGE", id, viewer)` first (LOCKED page → 404) |
-| "may this profile edit what a page speaks?" | `canEditPageVoice(viewer, pageId)` — the one owner behind `isContentOwner` and `draftsOnPageWhere` |
-| a profile's contentVisibility changed | `syncDescendantVisibility(type, id, contentVis, tx)` |
-| "who may see this owned content" | `canViewByOwnerEdge(ownerUserId, pageId, viewer)` (used inside the post/event gates) |
-| gating an already-fetched detail row | `isPostViewable` / `isEventViewable` (draft gate + content gate) |
-| "is this the viewer's own profile?" | `isViewerProfile(viewer, ref)` — your personal profile isn't yours while acting as a page |
-| showing a page's manage controls | `canManageFromProfile(viewer, pageId)` — yourself (by role) or acting as that page |
-| which voices may comment on this item | `voicesThatCanView(userId, object)` — the rest are greyed out |
-| building request context | `getViewerContext()` — call once at the top of a handler. It is the browsing profile (the cookie, role checked) |
-| saving something that speaks as a profile | `speakingAction` (`action.ts`) — its `viewer` is the profile the tab shows |
-| checking one exact page voice | `actingViewer(userId, pageId)` — null when they can't act as it; unlike `viewerFor`, it never falls back to the person |
-| a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` — the profile the notice was sent to, never the sender's session |
+| an anonymous viewer | `UNAUTHED_VIEWER` — empty lists, so a query matches nothing it shouldn't |
+| the person, with their roles | `personalViewer(userId, pageRoles)` |
+| acting as one page | `pageViewer(userId, pageId)` |
+| the viewer for this request | `getViewerContext()` — once, at the top of a handler |
+| a viewer the caller already has a session for | `viewerContextFor(ctx)` |
+| one exact page voice | `actingViewer(userId, pageId)` — null when they can't act as it; unlike `viewerFor`, it never falls back |
+| a recipient (bell, email, @-mention) | `viewerFor(userId, contextPageId)` |
+| the profile this viewer is | `profileRef(viewer)` |
+| "is this the viewer's own profile?" | `isViewerProfile(viewer, ref)` |
+| showing a page's manage controls | `canManageFromProfile(viewer, pageId)` |
+| a follow of a user / a page | `isFollower` / `isFollowingPage` |
+| a role on a page | `isMember(viewer, pageId)` |
+| seeing a profile | `canViewProfile(kind, entity, viewer)` |
+| full profile or locked stub | `resolveProfileAccess` → `ProfileAccess` `FULL` / `LOCKED` |
+| a profile's follower list | `canViewFollowList(access)` |
+| a page's member list | `canViewMemberList(viewer, pageId)` |
+| may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause |
+| opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
+| any other post or event query | `whereVisibleTo(viewer, where)` — the rule beside the caller's filter |
+| a profile's collection | `collectionOf(profile, viewer, where)` |
+| Explore | `postsOnExplore()` / `eventsOnExplore()` |
+| who may be told | `recipientsWhoCanOpen(object, recipients)` — keys from `viewerKey` |
+| which voices may comment | `voicesThatCanView(userId, object)` |
+| a profile search | `profileListWhere` (returns `{}`) + strip stub fields for a private profile |
+| profiles we suggest | `profileSuggestionWhere` (public only) |
+| where a draft is posted, for its picker | `postedOnProfileFor(content, viewer)` → `PostedOnProfile` — null when a member post's author no longer has a role |
+| a profile's Content Visibility changed | `applyContentSettingChange(profile, from, to, tx)` — only the posts and events on the old visibility |
+| deciding or changing a tier from a profile's setting, in a transaction | `lockContentSetting(tx, profile)` — holds the setting still and reads it |
 
-Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the single source for
-"what's in feeds" / "what's on a profile" — reference them, don't inline literal enum sets.
+The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pageViewer`. Don't assemble the lists by hand.
 
 ---
 
@@ -218,10 +227,10 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 
 - [ ] Built `viewer` once via `getViewerContext()` (or `viewerFor` for a notification recipient). Never from a bare user id.
 - [ ] **Profile detail:** gated with `requireViewableProfile` / `resolveProfileAccess`. The stub is identity-only.
-- [ ] **Content detail:** gated with `isPostViewable` / `isEventViewable` (or `requireViewable*`); not-viewable → **404**. DRAFT content only for a profile `isContentOwner` allows: acting as a page, that page's own; as yourself, what `canEditContent` allows.
+- [ ] **Content detail:** `requireViewablePost` / `requireViewableEvent` (or `getPostVisibleTo` / `getEventVisibleTo`); not-viewable → **404**. A draft opens for a profile `isContentOwner` allows.
 - [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
-- [ ] **Content list:** the visibility clause is a `*ListWhere` / `collectionVisibilityWhere` fragment and nothing widens it.
-- [ ] **Create/PATCH content:** never accept a client `visibility`; derive via the util. Re-parent re-derives.
+- [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. Explore uses `postsOnExplore` / `eventsOnExplore`.
+- [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the visibility its form shows; the server saves that tier or refuses. An update or reply keeps its parent's. A move carries the visibility over.
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.
 - [ ] **RSVP / attendee data** (name+email) restricted to the event owner/host.
@@ -238,7 +247,7 @@ Shared value-sets (`FEED_VISIBILITY`, `PROFILE_COLLECTION_VISIBILITY`) are the s
 - **Creating content without inheriting visibility.** Content defaults to `LISTED`; if a create
   route omits `visibility`, private-parented content is born LISTED and leaks to feeds. Route
   through the `createPost`/`createEvent` utils. (This was the top finding of the 2026-07-03 audit.)
-- **Accepting a client `visibility` on a post/event.** Content visibility is derived, not set.
+- **Saving a different visibility than the draft form shows.** The server keeps the sent tier or refuses. It does not lower it.
 - **`getEventById` / `getUserByHandle` / `getPageById` do NOT gate** — low-level fetchers; the
   caller must gate.
 - **Using `getPagesForUser` to authorize page access** — it includes plain MEMBER. Use

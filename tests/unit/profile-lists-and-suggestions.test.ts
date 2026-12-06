@@ -7,7 +7,7 @@
  * Prisma and the permission/follow layers are mocked so no DB or auth is required.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
-import type { ViewerContext } from "@/lib/utils/server/visibility";
+import { makeViewer } from "../helpers/viewer";
 
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
@@ -43,9 +43,9 @@ import { listProfileConnections } from "@/lib/utils/server/profile-lists";
 import { pickSuggestions, suggestProfiles } from "@/lib/utils/server/search";
 
 const p = prisma as any;
-const ANON: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
-const MEMBER: ViewerContext = { userId: "alice", actingPageId: null, memberPageIds: ["guild"] };
-const STRANGER: ViewerContext = { userId: "sam", actingPageId: null, memberPageIds: [] };
+const ANON = makeViewer();
+const MEMBER = makeViewer({ userId: "alice", roles: [{ pageId: "guild", role: "MEMBER" }] });
+const STRANGER = makeViewer({ userId: "sam" });
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -189,7 +189,7 @@ describe("suggestions", () => {
 		p.follow.findMany.mockResolvedValue([]);
 		p.accessRequest.findMany.mockResolvedValue([]);
 
-		await suggestProfiles({ userId: "alice", actingPageId: "guild", memberPageIds: ["guild"] });
+		await suggestProfiles(makeViewer({ userId: "alice", actingPageId: "guild" }));
 
 		expect(p.follow.findMany.mock.calls[0][0].where).toEqual({
 			followerId: null,

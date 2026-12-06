@@ -16,7 +16,7 @@ import { isReservedHandle } from "@/lib/const/reserved-handles";
 import { DomainError } from "./domain-error";
 import { createPage } from "./page";
 import { generateUniqueHandle, isHandleTaken } from "./handle";
-import { pickProfileFields, profileContentPairingError, validateProfileFields } from "./profile-update";
+import { contentVisibilityToSave, pickProfileFields, validateProfileFields } from "./profile-update";
 import { logAction } from "./log";
 
 /** Prisma P2002 `meta.target`, or null when this error is not a unique violation. */
@@ -51,9 +51,13 @@ export async function createPageFromInput(userId: string, data: PageCreateInput)
 	if (fieldError) throw new DomainError(fieldError);
 	const profileVisibility = picked.profileVisibility as ProfileVisibility | undefined;
 	const contentVisibility = picked.contentVisibility as ContentVisibility | undefined;
-	// Omitted content visibility is the LISTED default createPage would store.
-	const pairingError = profileContentPairingError(profileVisibility, contentVisibility ?? "LISTED");
-	if (pairingError) throw new DomainError(pairingError);
+	// createPage stores PUBLIC + LISTED when a field is omitted. A private profile can't be Listed.
+	const contentToSave = profileVisibility !== undefined || contentVisibility !== undefined
+		? contentVisibilityToSave(
+			{ profileVisibility: "PUBLIC", contentVisibility: "LISTED" },
+			{ profileVisibility, contentVisibility },
+		)
+		: contentVisibility;
 
 	const membership = validateMembershipFields({ membershipPolicy, allowMemberPosts });
 	if (!membership.valid) throw new DomainError(membership.error || "Invalid membership settings");
@@ -86,7 +90,7 @@ export async function createPageFromInput(userId: string, data: PageCreateInput)
 				membershipPolicy: membershipPolicy as MembershipPolicy | undefined,
 				allowMemberPosts,
 				profileVisibility,
-				contentVisibility,
+				contentVisibility: contentToSave,
 				addressLine1: picked.addressLine1 as string | null | undefined,
 				addressLine2: picked.addressLine2 as string | null | undefined,
 				city: picked.city as string | null | undefined,

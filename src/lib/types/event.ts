@@ -58,15 +58,17 @@ export type EventUpdateData = {
 	tags?: string[];
 	topics?: string[];
 	status?: EventStatus;
-	/** ISO timestamp to pin, null to unpin. */
-	pinnedAt?: string | null;
+	/** The server sets the time. True pins; false unpins. */
+	pinned?: boolean;
+	/** A draft's visibility, as the form shows it. */
+	contentVisibility?: import("@prisma/client").ContentVisibility;
 	pageId?: string | null;
 	asPageId?: string | null;
 	showOnAuthorProfile?: boolean;
 };
 
 /** Input to the create Server Action. */
-export type EventCreateData = Omit<EventUpdateData, "status" | "pinnedAt"> & {
+export type EventCreateData = Omit<EventUpdateData, "status" | "pinned" | "contentVisibility"> & {
 	/** A draft (the inline-edit entry point) is lenient: blank fields and a default date a week out. */
 	isDraft?: boolean;
 };
