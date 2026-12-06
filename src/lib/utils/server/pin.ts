@@ -3,6 +3,7 @@
 
 import { prisma } from "./prisma";
 import { canPostAsPage } from "./permission";
+import { isContentOwner, type ViewerContext } from "./visibility";
 import { inPinScope, MAX_PINNED_PER_PROFILE, PIN_CAP_MESSAGE, type PinScope } from "@/lib/const/pin";
 import { DomainError } from "./domain-error";
 
@@ -68,21 +69,23 @@ export async function assertPinChange(
  * An item on a different profile stays false, even when the viewer could pin it there.
  * Each page in scope is checked once, through `canPinContent`.
  */
-export async function withCanPin<T extends { userId: string; pageId: string | null }>(
+export async function withCanPin<T extends { userId: string; pageId: string | null; asPageId?: string | null }>(
 	items: T[],
 	viewerId: string | null,
 	scope: PinScope,
-): Promise<(T & { canPin: boolean })[]> {
+	viewer?: ViewerContext,
+): Promise<(T & { canPin: boolean; canEdit: boolean })[]> {
 	const pageDecision = new Map<string, Promise<boolean>>();
 	return Promise.all(items.map(async (item) => {
-		if (!viewerId || !inPinScope(item, scope)) return { ...item, canPin: false };
+		const canEdit = viewer ? isContentOwner(viewer, item) : false;
+		if (!viewerId || !inPinScope(item, scope)) return { ...item, canPin: false, canEdit };
 		const pageId = item.pageId;
-		if (!pageId) return { ...item, canPin: await canPinContent(viewerId, item) };
+		if (!pageId) return { ...item, canPin: await canPinContent(viewerId, item), canEdit };
 		let pending = pageDecision.get(pageId);
 		if (!pending) {
 			pending = canPinContent(viewerId, item);
 			pageDecision.set(pageId, pending);
 		}
-		return { ...item, canPin: await pending };
+		return { ...item, canPin: await pending, canEdit };
 	}));
 }

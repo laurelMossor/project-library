@@ -2,7 +2,6 @@
 
 import { DomainError } from "./domain-error";
 import { canPostAsPage } from "./permission";
-import { prisma } from "./prisma";
 import { updatePost } from "./post";
 import { updateEvent } from "./event";
 import type { ViewerContext } from "./visibility";
@@ -21,16 +20,7 @@ export async function changeContentVoice(
 	if (pageId !== null && !(await canPostAsPage(viewer.userId, pageId))) {
 		throw new DomainError("You cannot act as this page", "forbidden");
 	}
-	if (pageId === null) {
-		const row = content.kind === "post"
-			? await prisma.post.findUnique({ where: { id: content.id }, select: { userId: true } })
-			: await prisma.event.findUnique({ where: { id: content.id }, select: { userId: true } });
-		if (!row) throw new DomainError("Not found", "not_found");
-		if (row.userId !== viewer.userId) {
-			throw new DomainError("Only the person who started this draft can post it as themselves.", "forbidden");
-		}
-	}
-	// Yourself: voice only. The stored page stays, and updatePost / updateEvent re-check it.
+	// Yourself: voice only. editIt on the new Posting as refuses anyone who didn't start the draft.
 	const data = pageId ? { asPageId: pageId } : { asPageId: null };
 	if (content.kind === "post") await updatePost(viewer, content.id, data);
 	else await updateEvent(viewer, content.id, data);

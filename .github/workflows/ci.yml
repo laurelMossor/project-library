@@ -95,6 +95,9 @@ jobs:
       - name: Apply database schema
         run: npx prisma migrate deploy # creates the schema; global-setup.ts seeds it
 
+      - name: Database tests
+        run: npm run test:db
+
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
 

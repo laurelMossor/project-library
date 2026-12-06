@@ -131,15 +131,15 @@ describe("saveProfileAction — page ADMIN", () => {
 	beforeEach(() => setStoredRole("ADMIN"));
 
 	test("visibility change → saved (admin may change privacy)", async () => {
-		const res = await save(page, { profileVisibility: "PRIVATE", contentVisibility: "PRIVATE" });
+		const res = await save(page, { profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" });
 		expect(res.ok).toBe(true);
 		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
 	});
 
-	test("invalid combo (PRIVATE profile + LISTED content) → invalid, not forbidden, no write", async () => {
+	test("PRIVATE profile + LISTED content is saved as Followers only", async () => {
 		const res = await save(page, { profileVisibility: "PRIVATE", contentVisibility: "LISTED" });
-		expect(res).toMatchObject({ ok: false, error: "invalid" });
-		expect(prisma.$transaction).not.toHaveBeenCalled();
+		expect(res.ok).toBe(true);
+		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
 	});
 });
 

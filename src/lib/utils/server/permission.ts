@@ -117,16 +117,16 @@ export async function getManagedPageIds(userId: string): Promise<string[]> {
 }
 
 /**
- * Page IDs a user holds ANY role on (ADMIN/EDITOR/MEMBER — no role filter). This is
- * the "membership edge" set used by the visibility layer (`isMember`), distinct from
- * `getManagedPageIds` (ADMIN/EDITOR only). MEMBER must be included here.
+ * Every page role this person holds (ADMIN/EDITOR/MEMBER — no role filter). One read
+ * for both page lists on a viewer: membership (`isMember`) and who may post as the page.
+ * MEMBER must be included. Distinct from `getManagedPageIds` (ADMIN/EDITOR only).
  */
-export async function getMemberPageIds(userId: string): Promise<string[]> {
+export async function getPageRoles(userId: string): Promise<{ pageId: string; role: PermissionRole }[]> {
   const perms = await prisma.permission.findMany({
     where: { userId, resourceType: ResourceType.PAGE },
-    select: { resourceId: true },
+    select: { resourceId: true, role: true },
   });
-  return perms.map((p) => p.resourceId);
+  return perms.map((p) => ({ pageId: p.resourceId, role: p.role }));
 }
 
 /**

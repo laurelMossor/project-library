@@ -15,6 +15,7 @@ import { EXPLORE_PAGE, PUBLIC_PROFILE, WELCOME_PAGE } from "@/lib/const/routes";
 import { useAction } from "@/lib/hooks/useAction";
 import { completeSetupAction, deleteUnfinishedAccountAction } from "@/lib/actions/account";
 import type { PublicUser } from "@/lib/types/user";
+import { nameOrHandle } from "@/lib/utils/identity-name";
 
 /**
  * The review a new account gets after verifying its email. The account already exists
@@ -104,6 +105,8 @@ function SetupFields({
 				contentSectionTitle="Content Visibility"
 				initialProfileVisibility={user.profileVisibility ?? "PUBLIC"}
 				initialContentVisibility={user.contentVisibility ?? "LISTED"}
+				profile={{ type: "USER", name: nameOrHandle(user.displayName, user.handle) }}
+				showMoveNotice={false}
 			/>
 
 			<PersonalInfoSection user={user as PublicUser & { email?: string }} />

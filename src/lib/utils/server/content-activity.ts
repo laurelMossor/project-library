@@ -12,10 +12,8 @@ type PublishedContent = {
 	userId: string;
 	pageId: string | null;
 	asPageId: string | null;
-	/** Posts only: set on an update to another post. */
-	parentPostId?: string | null;
-	/** Posts only: set on an update to an event. */
-	eventId?: string | null;
+	/** Required so publishing an update can't notify a page by omission. */
+	isUpdateOrReply: boolean;
 };
 
 /**
@@ -30,7 +28,7 @@ export async function notifyPageActivity(
 	content: PublishedContent,
 	authorUserId: string,
 ): Promise<void> {
-	if (!content.pageId || content.parentPostId || content.eventId) return;
+	if (!content.pageId || content.isUpdateOrReply) return;
 	await emitActivity(
 		"content.published",
 		speakerRef(content.userId, content.asPageId),

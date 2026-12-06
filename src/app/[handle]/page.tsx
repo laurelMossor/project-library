@@ -25,8 +25,8 @@ import { notFound } from "next/navigation";
 import { findEntityByHandle } from "@/lib/utils/server/handle";
 import { getUserByHandle } from "@/lib/utils/server/user";
 import { getPageByHandle } from "@/lib/utils/server/page";
-import { getEventsByUser, getEventsByPage } from "@/lib/utils/server/event";
-import { getPostsByUser, getPostsByPage } from "@/lib/utils/server/post";
+import { getEvents } from "@/lib/utils/server/event";
+import { getPosts } from "@/lib/utils/server/post";
 import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
 import { countPageMembers } from "@/lib/utils/server/permission";
@@ -83,8 +83,8 @@ export default async function HandleProfilePage({ params }: Props) {
 		const userDisplayName = getUserDisplayName(user);
 
 		const [events, posts, followCounts] = await Promise.all([
-			getEventsByUser(user.id, { includeDrafts: isOwnProfile, viewer }),
-			getPostsByUser(user.id, { includeDrafts: isOwnProfile, viewer }),
+			getEvents({ type: "USER", id: user.id }, viewer),
+			getPosts({ type: "USER", id: user.id }, viewer),
 			getFollowCounts({ type: "USER", id: user.id }),
 		]);
 		const stats: ProfileStatsData = { target: { type: "user", id: user.id }, counts: followCounts };
@@ -157,8 +157,8 @@ export default async function HandleProfilePage({ params }: Props) {
 		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} followState={followState} />;
 
 		const [events, posts, followCounts, memberCount] = await Promise.all([
-			getEventsByPage(page.id, { viewer }),
-			getPostsByPage(page.id, { viewer }),
+			getEvents({ type: "PAGE", id: page.id }, viewer),
+			getPosts({ type: "PAGE", id: page.id }, viewer),
 			getFollowCounts({ type: "PAGE", id: page.id }),
 			countPageMembers(page.id),
 		]);

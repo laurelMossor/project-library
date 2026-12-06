@@ -10,13 +10,14 @@ import { prisma } from "./prisma";
 import { updateUserProfile, personalProfileFields } from "./user";
 import { updatePageProfile, publicPageFields } from "./page";
 import { processElementsPayload } from "./profile-element";
-import { syncDescendantVisibility } from "./visibility";
+import { applyContentSettingChange } from "./visibility";
 import { autoApprovePendingOnUnlock } from "./requests";
 import { validateProfileData, validatePageUpdateData } from "@/lib/validations";
 import { avatarAssignmentError } from "./image-attachment";
 import { canManagePage, canPostAsPage } from "./permission";
 import { setPageHandle, setUserHandle } from "./handle";
 import { DomainError } from "./domain-error";
+import { allowedContentSetting } from "@/lib/const/content-visibility";
 import type { SavePayload } from "@/lib/types/inline-edit";
 import type { ProfileTarget } from "@/lib/types/profile";
 
@@ -27,27 +28,42 @@ type ProfileKind = "USER" | "PAGE";
  * descendant posts/events, and apply element operations — all in one
  * transaction. Returns the refetched profile (kind-specific select).
  */
+/**
+ * The Content Visibility to store. `stored` is what's saved now; `sent` is this request.
+ * Either field being sent can change the Content Visibility (a private profile can't be Listed).
+ */
+export function contentVisibilityToSave(
+  stored: { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility },
+  sent: { profileVisibility?: ProfileVisibility | null; contentVisibility?: ContentVisibility | null },
+): ContentVisibility {
+  const profile = sent.profileVisibility ?? stored.profileVisibility;
+  const content = sent.contentVisibility ?? stored.contentVisibility;
+  return allowedContentSetting(profile, content);
+}
+
 export async function updateProfileWithCascade(
   kind: ProfileKind,
   id: string,
   fields: Record<string, unknown>,
+  contentVisibility: ContentVisibility | undefined,
   elements?: SavePayload["elements"],
 ) {
-  // The two profile fields are independent: a contentVisibility change cascades to
-  // descendants; a profileVisibility unlock materializes pending requests. Neither
-  // touches the other.
   const nextProfileVis = (fields as { profileVisibility?: ProfileVisibility }).profileVisibility;
-  const nextContentVis = (fields as { contentVisibility?: ContentVisibility }).contentVisibility;
+  const { contentVisibility: _clientContent, ...rest } = fields;
 
   return prisma.$transaction(async (tx) => {
+    const current = kind === "USER"
+      ? await tx.user.findUnique({ where: { id }, select: { contentVisibility: true } })
+      : await tx.page.findUnique({ where: { id }, select: { contentVisibility: true } });
+    const write = contentVisibility === undefined ? rest : { ...rest, contentVisibility };
     if (kind === "USER") {
-      await updateUserProfile(id, fields as Parameters<typeof updateUserProfile>[1], tx);
+      await updateUserProfile(id, write as Parameters<typeof updateUserProfile>[1], tx);
     } else {
-      await updatePageProfile(id, fields as Parameters<typeof updatePageProfile>[1], tx);
+      await updatePageProfile(id, write as Parameters<typeof updatePageProfile>[1], tx);
     }
 
-    if (nextContentVis !== undefined) {
-      await syncDescendantVisibility(kind, id, nextContentVis, tx);
+    if (contentVisibility !== undefined && current && contentVisibility !== current.contentVisibility) {
+      await applyContentSettingChange({ type: kind, id }, current.contentVisibility, contentVisibility, tx);
     }
     if (nextProfileVis !== undefined && nextProfileVis !== ProfileVisibility.PRIVATE) {
       await autoApprovePendingOnUnlock({ type: kind, id }, tx);
@@ -158,14 +174,22 @@ export async function saveMyProfile(
   const error = validateProfileFields(kind, picked);
   if (error) return { ok: false, error };
 
-  // Guard: a PRIVATE profile can't have LISTED content as its profile-wide default — the one
-  // incoherent pair (a locked profile whose entire output floods public feeds). Merge the
-  // incoming change with the STORED state so a partial save (only one field dirty) can't slip
-  // the combo past the check. This constrains only the profile-wide default; a future per-item
-  // override (e.g. a single "For Sale" post LISTED while the profile default stays PRIVATE) lives
-  // on the post/event's own field and is intentionally NOT gated here.
-  const guardError = await assertProfileContentPairing(kind, id, picked);
-  if (guardError) return { ok: false, error: guardError };
+  // A private profile's Content Visibility is Followers only (R7). Merge with the stored
+  // pair so a partial save still lands on an allowed setting. A draft chooses its own
+  // visibility when it is saved; that choice is not decided here.
+  const sentVisibility = picked.profileVisibility !== undefined || picked.contentVisibility !== undefined;
+  let contentToSave: ContentVisibility | undefined;
+  if (sentVisibility) {
+    const current = kind === "USER"
+      ? await prisma.user.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } })
+      : await prisma.page.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } });
+    if (!current) return { ok: false, error: "Not found" };
+    contentToSave = contentVisibilityToSave(current, {
+      profileVisibility: picked.profileVisibility as ProfileVisibility | undefined,
+      contentVisibility: picked.contentVisibility as ContentVisibility | undefined,
+    });
+    delete picked.contentVisibility;
+  }
 
   if (typeof picked.avatarImageId === "string") {
     if (!actorUserId) return { ok: false, error: "That photo can't be used as a profile picture." };
@@ -185,7 +209,7 @@ export async function saveMyProfile(
     if (membershipError) return { ok: false, error: membershipError };
   }
 
-  const profile = await updateProfileWithCascade(kind, id, picked, elements);
+  const profile = await updateProfileWithCascade(kind, id, picked, contentToSave, elements);
   return { ok: true, profile };
 }
 
@@ -242,43 +266,6 @@ export async function changeProfileHandle(
   const result = kind === "USER" ? await setUserHandle(id, rawHandle) : await setPageHandle(id, rawHandle);
   if (!result.ok) throw new DomainError(result.error);
   return result.handle;
-}
-
-const PRIVATE_LISTED =
-  "A private profile can't have listed content — choose Unlisted or Private for your posts.";
-
-/** The one PRIVATE + LISTED rejection. Callers decide what "omitted" means: a save merges
- *  with the stored profile first; page create passes the LISTED default `createPage` would store. */
-export function profileContentPairingError(
-  profileVisibility: ProfileVisibility | null | undefined,
-  contentVisibility: ContentVisibility | null | undefined,
-): string | null {
-  if (profileVisibility === ProfileVisibility.PRIVATE && contentVisibility === ContentVisibility.LISTED) {
-    return PRIVATE_LISTED;
-  }
-  return null;
-}
-
-/** Reject the PRIVATE-profile + LISTED-content default combination, evaluated on the merged
- *  (stored + incoming) state. Returns an error string or null. Exported for unit testing. */
-export async function assertProfileContentPairing(
-  kind: ProfileKind,
-  id: string,
-  picked: FieldMap,
-): Promise<string | null> {
-  const incomingProfileVis = picked.profileVisibility as ProfileVisibility | undefined;
-  const incomingContentVis = picked.contentVisibility as ContentVisibility | undefined;
-  // Nothing visibility-related changed → nothing to check.
-  if (incomingProfileVis === undefined && incomingContentVis === undefined) return null;
-
-  const current =
-    kind === "USER"
-      ? await prisma.user.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } })
-      : await prisma.page.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } });
-
-  const mergedProfileVis = incomingProfileVis ?? current?.profileVisibility;
-  const mergedContentVis = incomingContentVis ?? current?.contentVisibility;
-  return profileContentPairingError(mergedProfileVis, mergedContentVis);
 }
 
 /**

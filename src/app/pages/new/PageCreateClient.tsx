@@ -8,7 +8,7 @@ import { AboutFields } from "@/lib/components/profile/AboutFields";
 import { AddressSection } from "@/lib/components/profile/AddressSection";
 import { EditableIdentityBlock } from "@/lib/components/profile/EditableIdentityBlock";
 import { PageMembershipSettings } from "@/lib/components/profile/PageMembershipSettings";
-import { VisibilityField } from "@/lib/components/visibility/VisibilityField";
+import { shownVisibilityFields, VisibilityField } from "@/lib/components/visibility/VisibilityField";
 import { Button } from "@/lib/components/ui/Button";
 import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
 import { PUBLIC_PROFILE, SETTINGS } from "@/lib/const/routes";
@@ -53,7 +53,10 @@ export function PageCreateClient({ id }: { id: string }) {
 	});
 
 	async function save(payload: SavePayload) {
-		const fields = { ...payload.fields };
+		const fields = shownVisibilityFields(
+			{ profileVisibility: "PUBLIC", contentVisibility: "LISTED" },
+			{ ...payload.fields },
+		);
 		const handle = typeof fields.handle === "string" ? fields.handle : "";
 		const name = nameOrHandle(typeof fields.name === "string" ? fields.name : null, handle);
 		const result = await run({ ...fields, id: entity.data.id, name, handle });
@@ -109,6 +112,8 @@ function PageDraftFields({
 				contentSectionTitle="Content Visibility"
 				initialProfileVisibility={page.profileVisibility ?? "PUBLIC"}
 				initialContentVisibility={page.contentVisibility ?? "LISTED"}
+				profile={{ type: "PAGE", name: page.name || "this page" }}
+				showMoveNotice={false}
 			/>
 			<PageMembershipSettings
 				initialPolicy={page.membershipPolicy ?? "CLOSED"}

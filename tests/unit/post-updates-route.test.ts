@@ -1,13 +1,13 @@
 /**
- * GET /api/posts/[id]/posts runs the real parent gate. A private parent is 404
- * for a logged-in viewer with no relationship edge, same as opening the post.
+ * GET /api/posts/[id]/posts. A parent the viewer can't open is 404.
+ * The visibility cases themselves are the database matrix.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
-    post: { findUnique: vi.fn(), findMany: vi.fn() },
-    event: { findUnique: vi.fn() },
+    post: { findFirst: vi.fn(), findMany: vi.fn() },
+    event: { findFirst: vi.fn() },
     permission: { findMany: vi.fn(), findFirst: vi.fn() },
     follow: { findFirst: vi.fn() },
   },
@@ -33,19 +33,9 @@ beforeEach(() => {
 });
 
 describe("GET /api/posts/[id]/posts", () => {
-  test("private parent + non-edge viewer → 404", async () => {
+  test("a parent that isn't visible → 404, and its updates are not read", async () => {
     vi.mocked(getSessionContext).mockResolvedValue({ userId: "stranger", activePageId: null } as never);
-    vi.mocked(prisma.post.findUnique).mockResolvedValue({
-      id: "p1",
-      userId: "owner",
-      pageId: null,
-      asPageId: null,
-      showOnAuthorProfile: false,
-      eventId: null,
-      parentPostId: null,
-      status: "PUBLISHED",
-      contentVisibility: "PRIVATE",
-    } as never);
+    vi.mocked(prisma.post.findFirst).mockResolvedValue(null);
 
     const res = await GET(new Request("http://localhost/api/posts/p1/posts"), ctx("p1"));
 

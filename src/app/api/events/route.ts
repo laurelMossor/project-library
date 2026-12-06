@@ -5,7 +5,15 @@ import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
 import { eventCollectionFields, toCollectionMeta } from "@/lib/utils/server/fields";
 import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
-import { eventListWhere } from "@/lib/utils/server/visibility";
+import { eventsOnExplore } from "@/lib/utils/server/visibility";
+
+function matchesSearch(search: string | undefined): object[] {
+	if (!search) return [];
+	return [{ OR: [
+		{ title: { contains: search, mode: "insensitive" as const } },
+		{ content: { contains: search, mode: "insensitive" as const } },
+	] }];
+}
 
 function parseNumber(value: unknown): number | null {
 	if (typeof value === "number" && Number.isFinite(value)) {
@@ -35,8 +43,6 @@ export async function GET(request: Request) {
 
 	const { searchParams } = new URL(request.url);
 	const search = searchParams.get("search") || undefined;
-	const userId = searchParams.get("userId") || undefined;
-	const pageId = searchParams.get("pageId") || undefined;
 	const limit = parseNumber(searchParams.get("limit"));
 	const offset = parseNumber(searchParams.get("offset"));
 
@@ -46,24 +52,8 @@ export async function GET(request: Request) {
 		typeof limit === "number" && limit > 0 ? Math.min(limit, MAX_LIMIT) : 50;
 
 	try {
-		// Public listings are LISTED only, for every viewer.
 		const events = await prisma.event.findMany({
-			where: {
-				status: "PUBLISHED",
-				AND: [
-					eventListWhere(),
-					...(search
-						? [{
-								OR: [
-									{ title: { contains: search, mode: "insensitive" as const } },
-									{ content: { contains: search, mode: "insensitive" as const } },
-								],
-						  }]
-						: []),
-				],
-				...(userId ? { userId, pageId: null } : {}),
-				...(pageId ? { pageId } : {}),
-			},
+			where: { AND: [eventsOnExplore(), ...matchesSearch(search)] },
 			select: eventCollectionFields,
 			orderBy: { eventDateTime: "asc" },
 			take: enforcedLimit,

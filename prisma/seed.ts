@@ -583,8 +583,8 @@ async function main() {
     }
 
     for (const postData of packet.posts ?? []) {
-      // Standalone user post inherits the user's content visibility unless overridden
-      // (mirrors resolveParentVisibility); replies below inherit this post's value.
+      // Standalone user post inherits the user's content visibility unless overridden.
+      // Replies below inherit this post's value.
       const postVisibility = postData.contentVisibility ?? packet.contentVisibility ?? "LISTED";
       const post = await prisma.post.create({
         data: {

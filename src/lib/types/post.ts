@@ -59,8 +59,10 @@ export type PostUpdateData = {
 	content?: string;
 	tags?: string[];
 	topics?: string[];
-	/** ISO timestamp to pin, null to unpin. */
-	pinnedAt?: string | null;
+	/** The server sets the time. True pins; false unpins. */
+	pinned?: boolean;
+	/** A draft's visibility, as the form shows it. */
+	contentVisibility?: ContentVisibility;
 	status?: "DRAFT" | "PUBLISHED";
 	pageId?: string | null;
 	asPageId?: string | null;
@@ -92,35 +94,3 @@ export interface PostCollectionItem extends BaseCollectionItem {
 	event?: { id: string; title: string | null } | null;
 }
 
-/**
- * Convert a PostItem (Prisma result) to PostCollectionItem (for collection rendering).
- * Used by server components that query Prisma directly (e.g. post detail page).
- * API routes do this transform inline so client fetches don't need this.
- */
-export function toPostCollectionItem(post: PostItem & { images?: ImageItem[]; _count?: { updates?: number; comments?: number }; recentUpdate?: { id: string; title: string | null; content: string; createdAt: Date } | null }): PostCollectionItem {
-	return {
-		id: post.id,
-		userId: post.userId,
-		pageId: post.pageId,
-		asPageId: post.asPageId ?? null,
-		showOnAuthorProfile: post.showOnAuthorProfile ?? false,
-		title: post.title,
-		content: post.content,
-		status: post.status,
-		contentVisibility: post.contentVisibility ?? ContentVisibility.LISTED,
-		tags: post.tags,
-		topics: post.topics,
-		type: "post",
-		user: post.user!,
-		page: post.page || null,
-		createdAt: post.createdAt,
-		updatedAt: post.updatedAt,
-		eventId: post.eventId,
-		parentPostId: post.parentPostId,
-		pinnedAt: post.pinnedAt,
-		images: post.images || [],
-		event: post.event,
-		...(post._count ? { _count: { updates: post._count.updates, comments: post._count.comments } } : {}),
-		...(post.recentUpdate ? { recentUpdate: post.recentUpdate } : {}),
-	};
-}

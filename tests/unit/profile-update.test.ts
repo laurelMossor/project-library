@@ -25,8 +25,8 @@ import { prisma } from "@/lib/utils/server/prisma";
 describe("pickProfileFields", () => {
 	test("PAGE keeps profileVisibility + contentVisibility", () => {
 		expect(
-			pickProfileFields("PAGE", { name: "X", profileVisibility: "PRIVATE", contentVisibility: "PRIVATE" })
-		).toEqual({ name: "X", profileVisibility: "PRIVATE", contentVisibility: "PRIVATE" });
+			pickProfileFields("PAGE", { name: "X", profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" })
+		).toEqual({ name: "X", profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" });
 	});
 
 	test("PAGE drops unknown keys (mass-assignment guard) — incl. the removed `visibility`", () => {
@@ -117,7 +117,7 @@ describe("saveMyProfile visibility gate", () => {
 		const res = await saveMyProfile(
 			"PAGE",
 			"p1",
-			{ fields: { profileVisibility: "PRIVATE", contentVisibility: "PRIVATE" } },
+			{ fields: { profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" } },
 			{ allowManageChange: true },
 		);
 		expect(res.ok).toBe(true);

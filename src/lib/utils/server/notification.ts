@@ -10,7 +10,7 @@ import { publicUserEmbedFields } from "./user";
 import { publicPageEmbedFields } from "./fields";
 import { notificationHref } from "@/lib/utils/notification-href";
 import { formatRole } from "@/lib/const/roles";
-import { canViewPost, canViewEvent, type ViewerContext } from "./visibility";
+import { whereVisibleTo, type ViewerContext } from "./visibility";
 import type { CardUser, CardPage } from "@/lib/types/card";
 import type { NotificationItem, NotificationContextKey, NotificationCounts } from "@/lib/types/notification";
 
@@ -141,34 +141,24 @@ export async function hydrateNotificationRows(
 	const pageMap = new Map(pages.map((p) => [p.id, p as CardPage]));
 
 	// Batch-hydrate object titles (POST/EVENT only; PAGE objects need no title in the identity-scoped
-	// copy). Gated through the visibility layer with the recipient AS the viewer: today every emitter
-	// notifies the object's owner, but a future emitter that targets a non-owner must not leak a
-	// PRIVATE/draft title — so a title the viewer can't see is dropped. Non-PRIVATE content
-	// short-circuits `true`, keeping the common path query-free.
+	// copy). The same rule as opening the item: a title this viewer can't open is dropped, drafts included.
 	const postIds = rows.filter((r) => r.objectType === "POST" && r.objectId).map((r) => r.objectId!);
 	const eventIds = rows.filter((r) => r.objectType === "EVENT" && r.objectId).map((r) => r.objectId!);
 	const [posts, events] = await Promise.all([
 		postIds.length
 			? prisma.post.findMany({
-				where: { id: { in: postIds } },
-				select: { id: true, userId: true, pageId: true, eventId: true, contentVisibility: true, title: true },
+				where: whereVisibleTo(viewer, { id: { in: postIds } }),
+				select: { id: true, pageId: true, title: true },
 			})
 			: [],
 		eventIds.length
 			? prisma.event.findMany({
-				where: { id: { in: eventIds } },
-				select: { id: true, userId: true, pageId: true, contentVisibility: true, title: true },
+				where: whereVisibleTo(viewer, { id: { in: eventIds } }),
+				select: { id: true, pageId: true, title: true },
 			})
 			: [],
 	]);
-	const [viewablePosts, viewableEvents] = await Promise.all([
-		Promise.all(posts.map(async (p) => ((await canViewPost(p, viewer)) ? p : null))),
-		Promise.all(events.map(async (e) => ((await canViewEvent(e, viewer)) ? e : null))),
-	]);
-	const viewable = [
-		...viewablePosts.filter((p): p is NonNullable<typeof p> => !!p),
-		...viewableEvents.filter((e): e is NonNullable<typeof e> => !!e),
-	];
+	const viewable = [...posts, ...events];
 	const titleMap = new Map<string, string | null>(viewable.map((o) => [o.id, o.title] as const));
 
 	// The page each viewable object lives in, for "… in <page>" copy (same visibility gate as the title).

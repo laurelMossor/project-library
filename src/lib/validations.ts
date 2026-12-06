@@ -4,6 +4,7 @@ import type { EventCreateInput, EventUpdateInput } from "./types/event";
 import type { PostCreateInput, PostUpdateInput } from "./types/post";
 import type { RsvpCreateInput } from "./types/rsvp";
 import { ALL_ROLES } from "./const/roles";
+import { isTier } from "./const/content-visibility";
 import { isReservedHandle } from "./const/reserved-handles";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS, type MessagingIdentityRef } from "./const/messaging";
 
@@ -201,8 +202,8 @@ export function validateProfileData(data: ProfileData): { valid: boolean; error?
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!["LISTED", "UNLISTED", "PRIVATE"].includes(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or PRIVATE" };
+		if (!isTier(data.contentVisibility)) {
+			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
 		}
 	}
 
@@ -898,8 +899,8 @@ export function validatePageUpdateData(data: {
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!["LISTED", "UNLISTED", "PRIVATE"].includes(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or PRIVATE" };
+		if (!isTier(data.contentVisibility)) {
+			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
 		}
 	}
 

@@ -10,6 +10,7 @@ import type { SavePayload } from "@/lib/types/inline-edit";
 import type { ProfileTarget } from "@/lib/types/profile";
 import type { PublicUser } from "@/lib/types/user";
 import type { PublicPage } from "@/lib/types/page";
+import { shownVisibilityFields } from "@/lib/components/visibility/VisibilityField";
 
 export type IdentityEntity =
 	| { type: "user"; data: PublicUser }
@@ -74,7 +75,12 @@ export function ActiveIdentityEditor({ footer = "bar", children }: ActiveIdentit
 	// failure is safe.
 	const target: ProfileTarget = entity.type === "page" ? { type: "page", id: entity.data.id } : { type: "user" };
 	const handleSave = async (payload: SavePayload) => {
-		const { handle, ...otherFields } = payload.fields;
+		const stored = entity.data;
+		const { handle, ...rest } = shownVisibilityFields(
+			{ profileVisibility: stored.profileVisibility, contentVisibility: stored.contentVisibility },
+			payload.fields,
+		);
+		const otherFields = rest;
 		let savedHandle: string | null = null;
 		if (typeof handle === "string") {
 			const result = await setHandle({ target, handle });

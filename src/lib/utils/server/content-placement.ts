@@ -40,7 +40,7 @@ export type ContentPlacement = {
  * or an event's updates and their replies. Runs whenever the parent's placement is set — even when
  * the page stays put — so a voice change ("as the page" → "to the page") doesn't leave children
  * speaking as the old voice. Only the three placement columns: visibility follows the audience and
- * is re-derived separately (syncDescendantVisibility), only when the page changes.
+ * is carried over in the same save, only when the place or the voice changes.
  */
 export async function copyPlacementToDescendants(
 	tx: Prisma.TransactionClient,

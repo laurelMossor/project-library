@@ -39,7 +39,7 @@ describe("assertStatusTransition", () => {
 });
 
 describe("notifyPageActivity", () => {
-	const content = { id: "p1", userId: "alice", pageId: "pageY", asPageId: null };
+	const content = { id: "p1", userId: "alice", pageId: "pageY", asPageId: null, isUpdateOrReply: false };
 
 	test("a top-level post in a page tells the page, spoken by the author", async () => {
 		await notifyPageActivity("POST", content, "alice");
@@ -70,8 +70,7 @@ describe("notifyPageActivity", () => {
 
 	test("content not in a page, or an update, tells nobody", async () => {
 		await notifyPageActivity("POST", { ...content, pageId: null }, "alice");
-		await notifyPageActivity("POST", { ...content, parentPostId: "parent" }, "alice");
-		await notifyPageActivity("POST", { ...content, eventId: "e1" }, "alice");
+		await notifyPageActivity("POST", { ...content, isUpdateOrReply: true }, "alice");
 		expect(emit).not.toHaveBeenCalled();
 	});
 });

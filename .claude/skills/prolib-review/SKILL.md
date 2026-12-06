@@ -75,11 +75,9 @@ Client (RSC / "use client")
                        getPagesForUser (MEMBER-inclusive — display only, never authz),
                        grant/revokePermission
                        role vocabulary (sets/predicates): src/lib/const/roles.ts
-        visibility.ts: getViewerContext, resolveProfileAccess/requireViewableProfile,
-                       canViewPost/canViewEvent, requireViewablePost/requireViewableEvent,
-                       postListWhere/eventListWhere/profileListWhere/
-                       collectionVisibilityWhere, resolveParentVisibility,
-                       syncDescendantVisibility
+        visibility.ts: getViewerContext, whereVisibleTo/collectionOf,
+                       requireViewablePost/requireViewableEvent, profileListWhere,
+                       postedOnProfileFor, applyContentSettingChange
         │  ENFORCEMENT POINT — mutations & reads pass through here.
         ▼
   Server-util query layer — src/lib/utils/server/{user,page,post,event,follow,
@@ -117,19 +115,21 @@ stable invariants, which are the high-value catches:
 - **Two-field visibility.** The contract is **`docs/VISIBILITY_RULES.md`** — read it
   whenever the diff touches this; don't re-derive its rules here. `profileVisibility`
   (`PUBLIC | PRIVATE`, User/Page) governs the profile page; `contentVisibility`
-  (`LISTED | UNLISTED | PRIVATE`, User/Page/Event/Post) governs where content surfaces.
-  The high-value catches:
-  - Content visibility is **derived, never client-set**. Create routes go through the
-    `createPost`/`createEvent` utils, which call `resolveParentVisibility`
-    (page → event → parentPost → user → `LISTED`). `contentVisibility` deliberately has
-    **no schema default** so a raw `prisma.*.create` without it fails — a diff that
-    re-adds a default, hardcodes a value, or accepts client visibility is a finding.
-  - A profile's `contentVisibility` change cascades to descendants via
-    **`syncDescendantVisibility`** in the same transaction; a `profileVisibility`-only
-    change must **not** touch content.
-  - A `PRIVATE` profile cannot pair with `LISTED` content (guarded in `saveMyProfile`).
+  (`LISTED | UNLISTED | FOLLOWERS_ONLY`, User/Page/Event/Post) governs where content surfaces.
+  The high-value catches (the rules themselves are `docs/VISIBILITY_RULES.md`):
+  - A new post or event takes the Content Visibility of where it is posted
+    (`getContentSetting(profilePostedOn(...))`). An update or reply copies its parent.
+    A top-level draft may send the visibility its form shows; the server saves that
+    tier or refuses (`tierAsSent`). It does not substitute a different one. Create
+    still does not accept a client visibility. `contentVisibility` has **no schema
+    default**, so a raw `prisma.*.create` without it fails.
+  - A Content Visibility change moves matching posts and events through
+    **`applyContentSettingChange`**, only when the stored value actually changes.
+    A Profile Visibility change moves posts only when that produces a new Content
+    Visibility. A private profile's Content Visibility is Followers only
+    (`contentVisibilityToSave`).
   - PRIVATE profiles render an **identity-only locked stub** (no 404, no existence-deny);
-    PRIVATE *content* the viewer can't see **404s, never 403**.
+    content the viewer can't see **404s, never 403**.
 - **Draft visibility.** Posts *and* events default to `DRAFT`; only `PUBLISHED` is
   publicly visible. `requireViewablePost` / `requireViewableEvent` centralize the
   draft + visibility gate (owner/co-manager sees drafts; everyone else 404s) — gate
@@ -207,8 +207,8 @@ regression?"** — never line coverage for its own sake.
 *risk-bearing* path tested? The high-value gaps are the **same invariants from
 step 3** plus the security properties this codebase guards — and an invariant
 with **no test at all** is the strongest finding this review produces. Watch for:
-visibility gates **and the cascade/inheritance** (`syncDescendantVisibility`,
-`resolveParentVisibility`), permission gates, identity scoping (`pageId: null` on
+visibility gates **and a Content Visibility change** (`applyContentSettingChange`,
+`contentVisibilityToSave`, a draft's sent tier), permission gates, identity scoping (`pageId: null` on
 a user's own-content query, `asPageId` on conversation queries), draft-status
 filtering, no-enumeration auth responses, and the mass-assignment whitelist.
 Prefer a **unit test at the enforcement point** (mocked Prisma — fast, exact)

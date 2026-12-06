@@ -84,14 +84,14 @@ describe("createPageAction", () => {
 		expect(result).toMatchObject({ ok: false, error: "conflict", message: "That handle is already taken" });
 	});
 
-	test("a private page with no content visibility is refused, and nothing is created", async () => {
+	test("a private page with no content visibility is saved Followers only", async () => {
+		vi.mocked(createPage).mockResolvedValue({ id: "page-1", handle: "makers" } as never);
 		const result = await createPageAction({ name: "Makers", handle: "makers", profileVisibility: "PRIVATE" });
-		expect(result).toMatchObject({
-			ok: false,
-			error: "invalid",
-			message: "A private profile can't have listed content — choose Unlisted or Private for your posts.",
-		});
-		expect(createPage).not.toHaveBeenCalled();
+		expect(result.ok).toBe(true);
+		expect(createPage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+			profileVisibility: "PRIVATE",
+			contentVisibility: "FOLLOWERS_ONLY",
+		}));
 	});
 });
 

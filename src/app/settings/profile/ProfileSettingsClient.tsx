@@ -7,6 +7,7 @@ import { SettingsSection } from "@/lib/components/profile/profile-settings/Setti
 import { NotificationSettingsForm } from "./NotificationSettingsForm";
 import { ActiveIdentityEditor } from "@/lib/components/profile/ActiveIdentityEditor";
 import { isAdminRole } from "@/lib/const/roles";
+import { nameOrHandle } from "@/lib/utils/identity-name";
 
 /**
  * Profile visibility, content visibility, and email notifications. Visibility lives in the
@@ -40,6 +41,9 @@ export function ProfileSettingsClient() {
 								contentSectionTitle="Content Visibility"
 								initialProfileVisibility={entity.data.profileVisibility ?? "PUBLIC"}
 								initialContentVisibility={entity.data.contentVisibility ?? "LISTED"}
+								profile={entity.type === "page"
+									? { type: "PAGE", name: entity.data.name || "this page" }
+									: { type: "USER", name: nameOrHandle(entity.data.displayName, entity.data.handle) }}
 							/>
 							{entity.type === "page" && (
 								<PageMembershipSettings

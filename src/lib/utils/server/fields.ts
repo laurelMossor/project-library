@@ -98,6 +98,29 @@ export const eventCollectionFields = {
 export type EventFromQuery = Prisma.EventGetPayload<{ select: typeof eventWithUserFields }>;
 
 /** Standard fields for Post with user and page info */
+/** The columns a viewability check needs. The detail gate selects these and nothing wider. */
+export const postAccessFields = {
+  id: true,
+  userId: true,
+  pageId: true,
+  asPageId: true,
+  showOnAuthorProfile: true,
+  eventId: true,
+  parentPostId: true,
+  status: true,
+  contentVisibility: true,
+} as const;
+
+export const eventAccessFields = {
+  id: true,
+  userId: true,
+  pageId: true,
+  asPageId: true,
+  showOnAuthorProfile: true,
+  status: true,
+  contentVisibility: true,
+} as const;
+
 export const postBaseFields = {
   id: true,
   userId: true,

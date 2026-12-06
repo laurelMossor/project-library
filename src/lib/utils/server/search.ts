@@ -5,9 +5,7 @@ import type { SearchResultItem } from "@/lib/types/search";
 import { loadFollowStates } from "./follow";
 import { followerColumns, followingColumns } from "./follow-edge";
 import type { EntityRef } from "./activity";
-import { profileListWhere, profileRef, profileSuggestionWhere, type ViewerContext } from "./visibility";
-
-const ANON_VIEWER: ViewerContext = { userId: null, actingPageId: null, memberPageIds: [] };
+import { profileListWhere, profileRef, profileSuggestionWhere, UNAUTHED_VIEWER, type ViewerContext } from "./visibility";
 
 // PRIVATE profiles are discoverable in search but render as identity-only stubs — their
 // headline/interests must not ride along. (See the LOCKED profile stub.)
@@ -74,7 +72,7 @@ type SearchProfilesOptions = {
 
 export async function searchProfiles(
 	query: string,
-	{ type = "all", limit = 12, viewer = ANON_VIEWER }: SearchProfilesOptions = {}
+	{ type = "all", limit = 12, viewer = UNAUTHED_VIEWER }: SearchProfilesOptions = {}
 ): Promise<SearchResultItem[]> {
 	if (query.length < 2) return [];
 
@@ -153,7 +151,7 @@ async function withFollowState(
  */
 export async function getFollowConnectedProfiles(
 	identity: { type: "user" | "page"; id: string },
-	viewer: ViewerContext = ANON_VIEWER,
+	viewer: ViewerContext = UNAUTHED_VIEWER,
 	limit = 50,
 ): Promise<SearchResultItem[]> {
 	const self = cardRef(identity);
@@ -233,7 +231,7 @@ export function pickSuggestions(
  * page counts that page's follows.
  */
 export async function suggestProfiles(
-	viewer: ViewerContext = ANON_VIEWER,
+	viewer: ViewerContext = UNAUTHED_VIEWER,
 	count = 5,
 ): Promise<SearchResultItem[]> {
 	const follower = profileRef(viewer);

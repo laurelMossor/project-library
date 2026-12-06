@@ -33,6 +33,10 @@ import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
+import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
+import { TierLabel } from "@/lib/components/visibility/TierLabel";
+import { limitTier, whoIsSpeaking } from "@/lib/const/content-visibility";
+import type { ContentVisibility } from "@prisma/client";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
 import { useInlineField } from "@/lib/hooks/useInlineField";
@@ -48,6 +52,8 @@ type PostPageClientProps = {
 	isLoggedIn: boolean;
 	/** Profiles the viewer can speak as that can see this post (null = personal). */
 	commentVoices: (string | null)[];
+	/** Set for a top-level draft the viewer may edit. Absent means no visibility picker. */
+	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
 };
 
 /**
@@ -61,12 +67,14 @@ function PostPageContent({
 	canEdit,
 	canModerate,
 	isLoggedIn,
+	postedOn,
 }: {
 	post: PostItem;
 	images: ImageItem[];
 	canEdit: boolean;
 	canModerate: boolean;
 	isLoggedIn: boolean;
+	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
 }) {
 	const router = useRouter();
 	const { currentUser } = useActiveProfile();
@@ -93,6 +101,7 @@ function PostPageContent({
 	const { value: title, setValue: setTitle } = useInlineField("title", post.title);
 	const { value: content, setValue: setContent } = useInlineField("content", post.content);
 	const { value: tags, setValue: setTags } = useInlineField<string[]>("tags", post.tags);
+	const { value: visibility, setValue: setVisibility } = useInlineField<ContentVisibility>("contentVisibility", post.contentVisibility);
 
 	const handlePostTo = (next: { pageId: string | null; showOnAuthorProfile: boolean }) =>
 		savePost({ id: post.id, data: { asPageId: null, ...next } });
@@ -109,7 +118,9 @@ function PostPageContent({
 
 	// When the owner leaves an unpublished EMPTY draft, delete it silently. A title, body, OR photo
 	// all count (postHasContent), so an image-only draft survives, and so does an unsaved edit.
-	const dirtyCount = session ? Object.keys(session.dirtyFields).length : 0;
+	const dirtyCount = session
+		? Object.keys(session.dirtyFields).filter((key) => key !== "contentVisibility").length
+		: 0;
 	const postId = post.id;
 	useDiscardEmptyDraftOnLeave({
 		discardable: isDraft && canEdit,
@@ -174,6 +185,14 @@ function PostPageContent({
 										onChange={handlePostTo}
 									/>
 								)}
+								{postedOn && (
+									<ContentVisibilityPicker
+										value={visibility}
+										onChange={setVisibility}
+										postedOn={postedOn}
+										speaker={whoIsSpeaking({ pageId: post.pageId, asPageId: post.asPageId ?? null })}
+									/>
+								)}
 							</div>
 						) : (
 							<ProfileTag
@@ -198,6 +217,7 @@ function PostPageContent({
 								Message
 							</Link>
 						)}
+						<TierLabel tier={post.contentVisibility} canEdit={canEdit} />
 						{canEdit && isPublished && (
 							<span className="px-3 py-1 text-xs font-semibold text-moss-green border border-melon-green rounded-full">
 								Live
@@ -339,7 +359,7 @@ function PostPageContent({
 	);
 }
 
-export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices }: PostPageClientProps) {
+export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices, postedOn }: PostPageClientProps) {
 	const { run: savePost } = useAction(updatePostAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
 	useEffect(() => { setExploreHref(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE)); }, []);
@@ -353,8 +373,15 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 				<InlineEditSession
 					resource={post as unknown as Record<string, unknown>}
 					onSave={async ({ fields }) => {
-						// The action refreshes the page, so the saved values arrive as new props.
-						const result = await savePost({ id: post.id, data: fields as PostUpdateData });
+						const data = { ...(fields as PostUpdateData) };
+						if (postedOn && post.status === "DRAFT" && !post.parentPostId && !post.eventId) {
+							data.contentVisibility = limitTier(
+								data.contentVisibility ?? post.contentVisibility,
+								whoIsSpeaking({ pageId: post.pageId, asPageId: post.asPageId ?? null }),
+								postedOn.contentSetting,
+							);
+						}
+						const result = await savePost({ id: post.id, data });
 						if (!result.ok) throw new Error(result.message);
 					}}
 					canEdit={canEdit}
@@ -368,6 +395,7 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 						canEdit={canEdit}
 						canModerate={canModerate}
 						isLoggedIn={isLoggedIn}
+						postedOn={postedOn}
 					/>
 				</InlineEditSession>
 			</ContentCard>

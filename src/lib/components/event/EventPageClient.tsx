@@ -33,6 +33,10 @@ import { MESSAGE_CONVERSATION, EXPLORE_PAGE, PUBLIC_PROFILE } from "@/lib/const/
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
+import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
+import { TierLabel } from "@/lib/components/visibility/TierLabel";
+import { limitTier, whoIsSpeaking } from "@/lib/const/content-visibility";
+import type { ContentVisibility } from "@prisma/client";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
 import { Breadcrumb } from "@/lib/components/layout/Breadcrumb";
@@ -65,6 +69,8 @@ type EventPageClientProps = {
 	rsvps: RsvpItem[] | null;
 	/** Profiles the viewer can speak as that can see this event (null = personal). */
 	commentVoices: (string | null)[];
+	/** Set for a draft the viewer may edit. Absent means no visibility picker. */
+	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
 };
 
 /**
@@ -85,6 +91,7 @@ function EventPageContent({
 	memberUser,
 	rsvpCounts,
 	rsvps,
+	postedOn,
 }: Omit<EventPageClientProps, "comments" | "commentVoices">) {
 	const router = useRouter();
 	const { currentUser } = useActiveProfile();
@@ -116,6 +123,7 @@ function EventPageContent({
 	const { value: locationDisplay, setValue: setLocationDisplay } = useInlineField<string | null>("location", event.location);
 	const { value: latValue, setValue: setLat } = useInlineField<number | null>("latitude", event.latitude);
 	const { value: lngValue, setValue: setLng } = useInlineField<number | null>("longitude", event.longitude);
+	const { value: visibility, setValue: setVisibility } = useInlineField<ContentVisibility>("contentVisibility", event.contentVisibility);
 
 	// Close any open field when editing ends (cancel reverts values automatically
 	// because dirtyFields clears and useInlineField reads from it).
@@ -129,7 +137,8 @@ function EventPageContent({
 	// When the owner leaves an unpublished EMPTY draft, delete it silently. eventHasContent counts a
 	// cover image (attached immediately), so a cover-only draft survives, and so does an unsaved edit.
 	const coverCount = event.images?.length ?? 0;
-	const changeCount = editSession?.changeCount ?? 0;
+	const visibilityDirty = editSession ? "contentVisibility" in editSession.dirtyFields : false;
+	const changeCount = Math.max(0, (editSession?.changeCount ?? 0) - (visibilityDirty ? 1 : 0));
 	const eventId = event.id;
 	useDiscardEmptyDraftOnLeave({
 		discardable: isDraft && canEdit,
@@ -241,6 +250,14 @@ function EventPageContent({
 										onChange={handlePostTo}
 									/>
 								)}
+								{postedOn && (
+									<ContentVisibilityPicker
+										value={visibility}
+										onChange={setVisibility}
+										postedOn={postedOn}
+										speaker={whoIsSpeaking({ pageId: event.pageId, asPageId: event.asPageId ?? null })}
+									/>
+								)}
 							</div>
 						) : (
 							<ProfileTag
@@ -266,6 +283,7 @@ function EventPageContent({
 								Message
 							</Link>
 						)}
+						<TierLabel tier={event.contentVisibility} canEdit={canEdit} />
 						{canEdit && isPublished && (
 							<span className="px-3 py-1 text-xs font-semibold text-moss-green border border-melon-green rounded-full">
 								Live
@@ -449,6 +467,7 @@ export function EventPageClient({
 	rsvpCounts,
 	rsvps,
 	commentVoices,
+	postedOn,
 }: EventPageClientProps) {
 	const { run: saveEvent } = useAction(updateEventAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
@@ -463,8 +482,15 @@ export function EventPageClient({
 				<InlineEditSession
 					resource={event as unknown as Record<string, unknown>}
 					onSave={async ({ fields }: SavePayload) => {
-						// The action refreshes the page, so the saved values arrive as new props.
-						const result = await saveEvent({ id: event.id, data: fields as EventUpdateData });
+						const data = { ...(fields as EventUpdateData) };
+						if (postedOn && event.status === "DRAFT") {
+							data.contentVisibility = limitTier(
+								data.contentVisibility ?? event.contentVisibility,
+								whoIsSpeaking({ pageId: event.pageId, asPageId: event.asPageId ?? null }),
+								postedOn.contentSetting,
+							);
+						}
+						const result = await saveEvent({ id: event.id, data });
 						if (!result.ok) throw new Error(result.message);
 					}}
 					canEdit={canEdit}
@@ -495,6 +521,7 @@ export function EventPageClient({
 						memberUser={memberUser}
 						rsvpCounts={rsvpCounts}
 						rsvps={rsvps}
+						postedOn={postedOn}
 					/>
 				</InlineEditSession>
 			</ContentCard>
