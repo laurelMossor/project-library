@@ -1,11 +1,12 @@
 /**
  * Saving Profile Visibility Private saves Followers only and those posts leave Explore.
  * Going back to Public leaves the Content Visibility, and a post that was not on it, alone.
+ * Two overlapping saves can't leave a private profile with content it may not have.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
 import { saveMyProfile } from "@/lib/utils/server/profile-update";
-import { postsOnExplore } from "@/lib/utils/server/visibility";
+import { applyContentSettingChange, lockContentSetting, postsOnExplore } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
@@ -87,5 +88,29 @@ describe("profile settings", () => {
 		expect(stored).toEqual({ profileVisibility: "PUBLIC", contentVisibility: "FOLLOWERS_ONLY" });
 		const kept = await prisma.event.findUniqueOrThrow({ where: { id: event.id }, select: { contentVisibility: true } });
 		expect(kept.contentVisibility).toBe("LISTED");
+	});
+
+	test("a save sent from a stale Public screen can't undo an overlapping save to Private", async () => {
+		const user = await makeUser("LISTED");
+		const post = await prisma.post.create({
+			data: { userId: user.id, content: "narrowed", title: "Narrowed", status: "PUBLISHED", contentVisibility: "LISTED" },
+			select: { id: true },
+		});
+
+		// One save is making the profile Private and holds the lock. The other sends Unlisted meanwhile.
+		let outcome: Promise<unknown> = Promise.resolve();
+		await prisma.$transaction(async (tx) => {
+			const { contentVisibility: from } = await lockContentSetting(tx, { type: "USER", id: user.id });
+			outcome = saveMyProfile("USER", user.id, { fields: { contentVisibility: "UNLISTED" } });
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await tx.user.update({ where: { id: user.id }, data: { profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" } });
+			await applyContentSettingChange({ type: "USER", id: user.id }, from, "FOLLOWERS_ONLY", tx);
+		});
+
+		expect(await outcome).toMatchObject({ ok: true });
+		const stored = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { contentVisibility: true, profileVisibility: true } });
+		expect(stored).toEqual({ profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" });
+		const kept = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, select: { contentVisibility: true } });
+		expect(kept.contentVisibility).toBe("FOLLOWERS_ONLY");
 	});
 });

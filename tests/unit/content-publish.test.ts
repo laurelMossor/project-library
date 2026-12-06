@@ -36,6 +36,12 @@ describe("assertStatusTransition", () => {
 	test("published → draft is refused", () => {
 		expect(() => assertStatusTransition("PUBLISHED", "DRAFT")).toThrow(DomainError);
 	});
+
+	test("an update or reply publishes only after its parent", () => {
+		expect(() => assertStatusTransition("DRAFT", "PUBLISHED", "DRAFT")).toThrow(/Publish what this updates first/);
+		expect(assertStatusTransition("DRAFT", "PUBLISHED", "PUBLISHED")).toEqual({ publishes: true });
+		expect(assertStatusTransition("DRAFT", undefined, "DRAFT")).toEqual({ publishes: false });
+	});
 });
 
 describe("notifyPageActivity", () => {

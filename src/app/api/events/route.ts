@@ -6,14 +6,7 @@ import { eventCollectionFields, toCollectionMeta } from "@/lib/utils/server/fiel
 import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import { eventsOnExplore } from "@/lib/utils/server/visibility";
-
-function matchesSearch(search: string | undefined): object[] {
-	if (!search) return [];
-	return [{ OR: [
-		{ title: { contains: search, mode: "insensitive" as const } },
-		{ content: { contains: search, mode: "insensitive" as const } },
-	] }];
-}
+import { contentSearchClauses } from "@/lib/utils/server/search";
 
 function parseNumber(value: unknown): number | null {
 	if (typeof value === "number" && Number.isFinite(value)) {
@@ -53,7 +46,7 @@ export async function GET(request: Request) {
 
 	try {
 		const events = await prisma.event.findMany({
-			where: { AND: [eventsOnExplore(), ...matchesSearch(search)] },
+			where: { AND: [eventsOnExplore(), ...contentSearchClauses(search)] },
 			select: eventCollectionFields,
 			orderBy: { eventDateTime: "asc" },
 			take: enforcedLimit,

@@ -1,15 +1,17 @@
 /**
- * The shared save: who may publish, a text save that cannot undo a publish,
- * two publishes notifying once, and a move with a pin in one save.
+ * The shared save: who may publish (a top-level post, a reply, an event update), a text save
+ * that cannot undo a publish, two publishes notifying once, and a move with a pin in one save.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
 import { createPost, updatePost } from "@/lib/utils/server/post";
+import { createEvent } from "@/lib/utils/server/event";
 import { personalViewer } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
+const WHEN = new Date("2027-06-01T18:00:00.000Z");
 let n = 0;
 
 async function makeUser() {
@@ -59,6 +61,38 @@ describe("content changes", () => {
 		await expect(updatePost(viewer(author.id), post.id, { status: "PUBLISHED" })).rejects.toThrow(/permission to post to this page/i);
 		const stored = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, select: { status: true } });
 		expect(stored.status).toBe("DRAFT");
+	});
+
+	test("a removed member can't publish, or start, a reply or event update on the page", async () => {
+		const author = await makeUser();
+		const page = await prisma.page.create({
+			data: {
+				createdByUserId: author.id,
+				name: "Left later",
+				handle: `leftlater${n}`,
+				contentVisibility: "LISTED",
+				allowMemberPosts: true,
+				membershipPolicy: "INVITE_ONLY",
+			},
+			select: { id: true },
+		});
+		await prisma.permission.create({
+			data: { userId: author.id, resourceId: page.id, resourceType: "PAGE", role: "MEMBER" },
+		});
+		const post = await createPost(author.id, { content: "mine", title: "Mine", pageId: page.id });
+		await updatePost(viewer(author.id, page.id, "MEMBER"), post.id, { status: "PUBLISHED" });
+		const reply = await createPost(author.id, { content: "reply", parentPostId: post.id });
+		const eventId = await createEvent(author.id, { title: "Meet", content: "Come", eventDateTime: WHEN, location: "Hall", pageId: page.id });
+		const update = await createPost(author.id, { content: "update", eventId });
+		await prisma.permission.deleteMany({ where: { userId: author.id, resourceId: page.id } });
+
+		for (const id of [reply.id, update.id]) {
+			await expect(updatePost(viewer(author.id), id, { status: "PUBLISHED" })).rejects.toThrow(/permission to post to this page/i);
+			const stored = await prisma.post.findUniqueOrThrow({ where: { id }, select: { status: true } });
+			expect(stored.status).toBe("DRAFT");
+		}
+		await expect(createPost(author.id, { content: "late", parentPostId: post.id })).rejects.toThrow(/permission to post to this page/i);
+		await expect(createPost(author.id, { content: "late", eventId })).rejects.toThrow(/permission to post to this page/i);
 	});
 
 	test("an editor cannot publish someone else's draft in that person's name", async () => {

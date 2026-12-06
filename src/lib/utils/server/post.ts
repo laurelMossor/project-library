@@ -12,7 +12,7 @@ import { collectionOf, requireViewableEvent, requireViewablePost, whereVisibleTo
 import type { EntityRef } from "./activity";
 import { canEditContent, canModerateContent } from "./permission";
 import { withCanPin } from "./pin";
-import { PlacementError, PlacementForbiddenError, resolveContentPlacement } from "./content-placement";
+import { PlacementError, PlacementForbiddenError, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { decideContentChange, getContentSetting, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type PostText } from "./content-changes";
 import { DomainError } from "./domain-error";
 
@@ -81,6 +81,29 @@ type CreatePostData = PostCreateInput & {
 	isDraft?: boolean;
 };
 
+const parentFields = { userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, contentVisibility: true } as const;
+
+/** The post or event a reply or update hangs off, once this person may add to it. Null for a top-level post. */
+async function parentOf(userId: string, data: CreatePostData): Promise<(ContentPlacement & { contentVisibility: ContentVisibility }) | null> {
+	if (data.parentPostId) {
+		const parentPost = await prisma.post.findUnique({
+			where: { id: data.parentPostId },
+			select: { ...parentFields, parentPostId: true },
+		});
+		if (!parentPost) throw new PostInputError("Parent post not found");
+		if (parentPost.parentPostId) throw new PostInputError("Cannot nest posts more than one level deep");
+		if (!(await canEditContent(userId, parentPost))) throw new PostInputError("You can only add updates to your own posts");
+		return parentPost;
+	}
+	if (data.eventId) {
+		const event = await prisma.event.findUnique({ where: { id: data.eventId }, select: parentFields });
+		if (!event) throw new PostInputError("Event not found");
+		if (!(await canEditContent(userId, event))) throw new PostInputError("You can only add updates to your own events");
+		return event;
+	}
+	return null;
+}
+
 /**
  * Create a post — the single guarded write path for post creation. Standalone, on a page,
  * an event update, or a reply. Enforces the invariants at the choke point rather than in
@@ -101,66 +124,23 @@ export async function createPost(
 		throw new PostInputError("Content is required and cannot be empty");
 	}
 
-	// A reply inherits placement from its parent (INV-3). An event update copies the
-	// event and ignores the client. Otherwise the caller chooses who's speaking
-	// (asPageId) and, when speaking as themselves, where it lives (pageId).
-	let placement: { pageId: string | null; asPageId: string | null; showOnAuthorProfile: boolean } = {
-		pageId: null,
-		asPageId: null,
-		showOnAuthorProfile: false,
-	};
-	let inherited: ContentVisibility | null = null;
-
-	if (data.parentPostId) {
-		const parentPost = await prisma.post.findUnique({
-			where: { id: data.parentPostId },
-			select: { id: true, parentPostId: true, userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, contentVisibility: true },
-		});
-		if (!parentPost) {
-			throw new PostInputError("Parent post not found");
-		}
-		if (parentPost.parentPostId) {
-			throw new PostInputError("Cannot nest posts more than one level deep");
-		}
-		if (!(await canEditContent(userId, parentPost))) {
-			throw new PostInputError("You can only add updates to your own posts");
-		}
-		placement = await resolveContentPlacement(userId, { parent: parentPost });
-		inherited = parentPost.contentVisibility;
-	} else if (data.eventId) {
-		// Event update: placement and voice come from the event. A client pageId must
-		// not widen a private event onto a public page.
-		const event = await prisma.event.findUnique({
-			where: { id: data.eventId },
-			select: { userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, contentVisibility: true },
-		});
-		if (!event) {
-			throw new PostInputError("Event not found");
-		}
-		if (!(await canEditContent(userId, event))) {
-			throw new PostInputError("You can only add updates to your own events");
-		}
-		placement = {
-			pageId: event.pageId,
-			asPageId: event.asPageId,
-			showOnAuthorProfile: event.showOnAuthorProfile,
-		};
-		inherited = event.contentVisibility;
-	} else {
-		try {
-			placement = await resolveContentPlacement(userId, {
-				asPageId: data.asPageId,
-				pageId: data.pageId,
-				showOnAuthorProfile: data.showOnAuthorProfile,
-			});
-		} catch (err) {
-			if (err instanceof PlacementForbiddenError) throw new PostForbiddenError(err.message);
-			if (err instanceof PlacementError) throw new PostInputError(err.message);
-			throw err;
-		}
+	// A reply or event update copies its parent's placement and visibility (INV-3) and ignores the
+	// client, so a client pageId can't widen it. Otherwise the caller chooses who's speaking
+	// (asPageId) and, when speaking as themselves, where it lives (pageId). Either way the
+	// person must still be allowed to post there.
+	const parent = await parentOf(userId, data);
+	let placement: ContentPlacement;
+	try {
+		placement = await resolveContentPlacement(userId, parent
+			? { parent }
+			: { asPageId: data.asPageId, pageId: data.pageId, showOnAuthorProfile: data.showOnAuthorProfile });
+	} catch (err) {
+		if (err instanceof PlacementForbiddenError) throw new PostForbiddenError(err.message);
+		if (err instanceof PlacementError) throw new PostInputError(err.message);
+		throw err;
 	}
 
-	const contentVisibility = inherited ?? await getContentSetting(profilePostedOn({ userId, pageId: placement.pageId }));
+	const contentVisibility = parent?.contentVisibility ?? await getContentSetting(profilePostedOn({ userId, pageId: placement.pageId }));
 
 	const post = await prisma.post.create({
 		data: {
@@ -189,6 +169,7 @@ const editablePostSelect = {
 	id: true, userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true,
 	parentPostId: true, eventId: true, status: true, contentVisibility: true, pinnedAt: true,
 	title: true, content: true, tags: true, topics: true,
+	parentPost: { select: { status: true } }, event: { select: { status: true } },
 } as const;
 
 /** The post a save may change, or null when this viewer can't open it. */
@@ -204,6 +185,7 @@ export async function getEditablePost(id: string, viewer: ViewerContext): Promis
 		showOnAuthorProfile: row.showOnAuthorProfile,
 		isUpdateOrReply: row.parentPostId !== null || row.eventId !== null,
 		status: row.status,
+		parentStatus: row.parentPost?.status ?? row.event?.status ?? null,
 		contentVisibility: row.contentVisibility,
 		pinnedAt: row.pinnedAt,
 		text: { title: row.title, content: row.content, tags: row.tags, topics: row.topics },

@@ -125,7 +125,7 @@ describe("applyContentSettingChange", () => {
 				if (from === to) continue;
 				const owner = await makeUser(from);
 				const personal = await seedOn(owner.id, { pageId: null, asPageId: null }, "PROFILE_ITSELF");
-				await updateProfileWithCascade("USER", owner.id, {}, to);
+				await updateProfileWithCascade("USER", owner.id, {}, { contentVisibility: to });
 				for (const row of personal) {
 					const expected = carryTierOver({ tier: row.tier, speaker: row.speaker, from, to });
 					const post = await prisma.post.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
@@ -139,7 +139,7 @@ describe("applyContentSettingChange", () => {
 				const page = await makePage(host.id, from);
 				const asPage = await seedOn(host.id, { pageId: page.id, asPageId: page.id }, "PROFILE_ITSELF");
 				const asMember = await seedOn(host.id, { pageId: page.id, asPageId: null }, "PERSON_ON_PAGE");
-				await updateProfileWithCascade("PAGE", page.id, {}, to);
+				await updateProfileWithCascade("PAGE", page.id, {}, { contentVisibility: to });
 				for (const row of [...asPage, ...asMember]) {
 					const expected = carryTierOver({ tier: row.tier, speaker: row.speaker, from, to });
 					const post = await prisma.post.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
@@ -163,11 +163,11 @@ describe("applyContentSettingChange", () => {
 			data: { userId: author.id, pageId: page.id, asPageId: page.id, content: "page", contentVisibility: "LISTED", status: "PUBLISHED" },
 			select: { id: true },
 		});
-		await updateProfileWithCascade("USER", author.id, {}, "FOLLOWERS_ONLY");
+		await updateProfileWithCascade("USER", author.id, {}, { contentVisibility: "FOLLOWERS_ONLY" });
 		expect(await vis(personal.id, "post")).toBe("FOLLOWERS_ONLY");
 		expect(await vis(onPage.id, "post")).toBe("LISTED");
 
-		await updateProfileWithCascade("PAGE", page.id, {}, "UNLISTED");
+		await updateProfileWithCascade("PAGE", page.id, {}, { contentVisibility: "UNLISTED" });
 		expect(await vis(personal.id, "post")).toBe("FOLLOWERS_ONLY");
 		expect(await vis(onPage.id, "post")).toBe("UNLISTED");
 	});
@@ -178,7 +178,7 @@ describe("applyContentSettingChange", () => {
 			data: { userId: author.id, content: "stays", contentVisibility: "LISTED", status: "PUBLISHED" },
 			select: { id: true, updatedAt: true },
 		});
-		await updateProfileWithCascade("USER", author.id, {}, "LISTED");
+		await updateProfileWithCascade("USER", author.id, {}, { contentVisibility: "LISTED" });
 		const after = await prisma.post.findUnique({ where: { id: post.id }, select: { contentVisibility: true, updatedAt: true } });
 		expect(after?.contentVisibility).toBe("LISTED");
 		expect(after?.updatedAt.getTime()).toBe(post.updatedAt.getTime());

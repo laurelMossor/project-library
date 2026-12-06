@@ -17,8 +17,8 @@ import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } fro
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, requireViewableEvent, whereVisibleTo } from "./visibility";
-import { decideContentChange, getContentSetting, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type EventText } from "./content-changes";
+import { collectionOf, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
+import { decideContentChange, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type EventText } from "./content-changes";
 import type { EntityRef } from "./activity";
 import { withCanPin } from "./pin";
 
@@ -76,7 +76,6 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 	const { title, content, eventDateTime, eventTimezone, location, latitude, longitude, tags, topics, isDraft, pageId, asPageId, showOnAuthorProfile } = data;
 
 	const placement = await resolveContentPlacement(userId, { asPageId, pageId, showOnAuthorProfile });
-	const contentVisibility = await getContentSetting(profilePostedOn({ userId, pageId: placement.pageId }));
 	const cleanTags = tags?.map((tag) => String(tag).trim()).filter(Boolean) ?? [];
 	const parsedLatitude = parseNumber(latitude);
 	const parsedLongitude = parseNumber(longitude);
@@ -110,22 +109,26 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 		fields = { title: (title ?? "").trim(), content: (content ?? "").trim(), eventDateTime: parsedDateTime, location: (location ?? "").trim() };
 	}
 
-	const event = await prisma.event.create({
-		data: {
-			userId,
-			pageId: placement.pageId,
-			asPageId: placement.asPageId,
-			showOnAuthorProfile: placement.showOnAuthorProfile,
-			...fields,
-			eventTimezone: eventTimezone || null,
-			latitude: parsedLatitude,
-			longitude: parsedLongitude,
-			tags: cleanTags,
-			topics: Array.isArray(topics) ? topics : [],
-			contentVisibility,
-			status: isDraft ? "DRAFT" : "PUBLISHED",
-		},
-		select: { id: true },
+	// It may be born published, so it takes the setting under the same lock a setting change holds.
+	const event = await prisma.$transaction(async (tx) => {
+		const { contentVisibility } = await lockContentSetting(tx, profilePostedOn({ userId, pageId: placement.pageId }));
+		return tx.event.create({
+			data: {
+				userId,
+				pageId: placement.pageId,
+				asPageId: placement.asPageId,
+				showOnAuthorProfile: placement.showOnAuthorProfile,
+				...fields,
+				eventTimezone: eventTimezone || null,
+				latitude: parsedLatitude,
+				longitude: parsedLongitude,
+				tags: cleanTags,
+				topics: Array.isArray(topics) ? topics : [],
+				contentVisibility,
+				status: isDraft ? "DRAFT" : "PUBLISHED",
+			},
+			select: { id: true },
+		});
 	});
 	logAction("event.created", userId, { eventId: event.id, status: isDraft ? "DRAFT" : "PUBLISHED" });
 	if (assertStatusTransition(null, isDraft ? "DRAFT" : "PUBLISHED").publishes) {
@@ -154,6 +157,7 @@ export async function getEditableEvent(id: string, viewer: ViewerContext): Promi
 		showOnAuthorProfile: row.showOnAuthorProfile,
 		isUpdateOrReply: false,
 		status: row.status,
+		parentStatus: null,
 		contentVisibility: row.contentVisibility,
 		pinnedAt: row.pinnedAt,
 		text: {

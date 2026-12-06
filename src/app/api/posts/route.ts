@@ -1,20 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/utils/server/prisma";
 import { postsOnExplore } from "@/lib/utils/server/visibility";
+import { contentSearchClauses } from "@/lib/utils/server/search";
 import { serverError } from "@/lib/utils/errors";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
 import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
 import { postCollectionFields, toCollectionMeta } from "@/lib/utils/server/fields";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
-
-/** Search clauses. Empty when there is no search, so the explore filter stands alone. */
-function matchesSearch(search: string | undefined): object[] {
-	if (!search) return [];
-	return [{ OR: [
-		{ title: { contains: search, mode: "insensitive" as const } },
-		{ content: { contains: search, mode: "insensitive" as const } },
-	] }];
-}
 
 function parseNumber(value: unknown): number | null {
 	if (typeof value === "number" && Number.isFinite(value)) {
@@ -54,7 +46,7 @@ export async function GET(request: Request) {
 
 	try {
 		const posts = await prisma.post.findMany({
-			where: { AND: [postsOnExplore(), ...matchesSearch(search)] },
+			where: { AND: [postsOnExplore(), ...contentSearchClauses(search)] },
 			select: postCollectionFields,
 			orderBy: { createdAt: "desc" },
 			take: enforcedLimit,

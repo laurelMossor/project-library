@@ -10,7 +10,7 @@ import { prisma } from "./prisma";
 import { updateUserProfile, personalProfileFields } from "./user";
 import { updatePageProfile, publicPageFields } from "./page";
 import { processElementsPayload } from "./profile-element";
-import { applyContentSettingChange } from "./visibility";
+import { applyContentSettingChange, lockContentSetting } from "./visibility";
 import { autoApprovePendingOnUnlock } from "./requests";
 import { validateProfileData, validatePageUpdateData } from "@/lib/validations";
 import { avatarAssignmentError } from "./image-attachment";
@@ -23,38 +23,44 @@ import type { ProfileTarget } from "@/lib/types/profile";
 
 type ProfileKind = "USER" | "PAGE";
 
-/**
- * Update a user or page profile, cascading any visibility change to all
- * descendant posts/events, and apply element operations — all in one
- * transaction. Returns the refetched profile (kind-specific select).
- */
+/** The two visibility fields as this request sent them. */
+export type SentVisibility = { profileVisibility?: ProfileVisibility | null; contentVisibility?: ContentVisibility | null };
+
 /**
  * The Content Visibility to store. `stored` is what's saved now; `sent` is this request.
  * Either field being sent can change the Content Visibility (a private profile can't be Listed).
  */
 export function contentVisibilityToSave(
   stored: { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility },
-  sent: { profileVisibility?: ProfileVisibility | null; contentVisibility?: ContentVisibility | null },
+  sent: SentVisibility,
 ): ContentVisibility {
   const profile = sent.profileVisibility ?? stored.profileVisibility;
   const content = sent.contentVisibility ?? stored.contentVisibility;
   return allowedContentSetting(profile, content);
 }
 
+/**
+ * Update a user or page profile, cascading any visibility change to all
+ * descendant posts/events, and apply element operations — all in one
+ * transaction. Returns the refetched profile (kind-specific select).
+ *
+ * `sentVisibility` is the pair as sent. The Content Visibility to store is worked out from it
+ * inside the transaction, under `lockContentSetting`, so two overlapping saves can't leave a
+ * private profile with content it may not have (R7).
+ */
 export async function updateProfileWithCascade(
   kind: ProfileKind,
   id: string,
   fields: Record<string, unknown>,
-  contentVisibility: ContentVisibility | undefined,
+  sentVisibility: SentVisibility | undefined,
   elements?: SavePayload["elements"],
 ) {
   const nextProfileVis = (fields as { profileVisibility?: ProfileVisibility }).profileVisibility;
   const { contentVisibility: _clientContent, ...rest } = fields;
 
   return prisma.$transaction(async (tx) => {
-    const current = kind === "USER"
-      ? await tx.user.findUnique({ where: { id }, select: { contentVisibility: true } })
-      : await tx.page.findUnique({ where: { id }, select: { contentVisibility: true } });
+    const stored = sentVisibility ? await lockContentSetting(tx, { type: kind, id }) : null;
+    const contentVisibility = stored && sentVisibility ? contentVisibilityToSave(stored, sentVisibility) : undefined;
     const write = contentVisibility === undefined ? rest : { ...rest, contentVisibility };
     if (kind === "USER") {
       await updateUserProfile(id, write as Parameters<typeof updateUserProfile>[1], tx);
@@ -62,8 +68,8 @@ export async function updateProfileWithCascade(
       await updatePageProfile(id, write as Parameters<typeof updatePageProfile>[1], tx);
     }
 
-    if (contentVisibility !== undefined && current && contentVisibility !== current.contentVisibility) {
-      await applyContentSettingChange({ type: kind, id }, current.contentVisibility, contentVisibility, tx);
+    if (stored && contentVisibility !== undefined && contentVisibility !== stored.contentVisibility) {
+      await applyContentSettingChange({ type: kind, id }, stored.contentVisibility, contentVisibility, tx);
     }
     if (nextProfileVis !== undefined && nextProfileVis !== ProfileVisibility.PRIVATE) {
       await autoApprovePendingOnUnlock({ type: kind, id }, tx);
@@ -174,20 +180,15 @@ export async function saveMyProfile(
   const error = validateProfileFields(kind, picked);
   if (error) return { ok: false, error };
 
-  // A private profile's Content Visibility is Followers only (R7). Merge with the stored
-  // pair so a partial save still lands on an allowed setting. A draft chooses its own
-  // visibility when it is saved; that choice is not decided here.
-  const sentVisibility = picked.profileVisibility !== undefined || picked.contentVisibility !== undefined;
-  let contentToSave: ContentVisibility | undefined;
-  if (sentVisibility) {
-    const current = kind === "USER"
-      ? await prisma.user.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } })
-      : await prisma.page.findUnique({ where: { id }, select: { profileVisibility: true, contentVisibility: true } });
-    if (!current) return { ok: false, error: "Not found" };
-    contentToSave = contentVisibilityToSave(current, {
+  // A private profile's Content Visibility is Followers only (R7). The write merges the sent pair
+  // with the stored one, so a partial save still lands on an allowed setting. A draft chooses its
+  // own visibility when it is saved; that choice is not decided here.
+  let sentVisibility: SentVisibility | undefined;
+  if (picked.profileVisibility !== undefined || picked.contentVisibility !== undefined) {
+    sentVisibility = {
       profileVisibility: picked.profileVisibility as ProfileVisibility | undefined,
       contentVisibility: picked.contentVisibility as ContentVisibility | undefined,
-    });
+    };
     delete picked.contentVisibility;
   }
 
@@ -209,7 +210,7 @@ export async function saveMyProfile(
     if (membershipError) return { ok: false, error: membershipError };
   }
 
-  const profile = await updateProfileWithCascade(kind, id, picked, contentToSave, elements);
+  const profile = await updateProfileWithCascade(kind, id, picked, sentVisibility, elements);
   return { ok: true, profile };
 }
 

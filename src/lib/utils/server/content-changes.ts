@@ -2,8 +2,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { AttachmentTarget, ContentVisibility, type Prisma } from "@prisma/client";
-import { z } from "zod";
-import { TIERS, carryTierOver, isTierAllowed, whoIsSpeaking, CONTENT_TIERS, type Speaker } from "@/lib/const/content-visibility";
+import { carryTierOver, isTierAllowed, whoIsSpeaking, CONTENT_TIERS, type Speaker } from "@/lib/const/content-visibility";
 import { descendantPostsWhere } from "./content-tree";
 import { resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { assertStatusTransition } from "./content-status";
@@ -12,8 +11,9 @@ import { DomainError } from "./domain-error";
 import { canEditContent } from "./permission";
 import { assertPinChange } from "./pin";
 import { prisma } from "./prisma";
+import { lockContentSetting } from "./visibility";
 import { postHasContent } from "@/lib/utils/content";
-import { validateEventPublishable, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
+import { validateContentChange, validateEventPublishable, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
 import type { EntityRef } from "./activity";
 
 export type PostText = {
@@ -37,44 +37,26 @@ export type ContentItem<Text> = ContentPlacement & {
 	userId: string;
 	isUpdateOrReply: boolean;
 	status: "DRAFT" | "PUBLISHED";
+	/** The status of what an update or reply belongs to. Null for a top-level post or event. */
+	parentStatus: "DRAFT" | "PUBLISHED" | null;
 	contentVisibility: ContentVisibility;
 	pinnedAt: Date | null;
 	text: Text;
 };
 
-const placementStatusAndPin = z.object({
-	pageId: z.string().min(1).nullish(),
-	asPageId: z.string().min(1).nullish(),
-	showOnAuthorProfile: z.boolean().optional(),
-	status: z.enum(["DRAFT", "PUBLISHED"]).optional(),
-	pinned: z.boolean().optional(),
-	contentVisibility: z.enum(TIERS as [ContentVisibility, ...ContentVisibility[]]).optional(),
-});
-
-const postChange = placementStatusAndPin.extend({
-	title: z.string().nullable().optional(),
-	content: z.string().optional(),
-	tags: z.array(z.string()).optional(),
-	topics: z.array(z.string()).optional(),
-});
-
-const eventChange = postChange.extend({
-	eventDateTime: z.union([z.string(), z.date()]).optional(),
-	eventTimezone: z.string().nullable().optional(),
-	location: z.string().optional(),
-	latitude: z.union([z.number(), z.string()]).nullable().optional(),
-	longitude: z.union([z.number(), z.string()]).nullable().optional(),
-});
-
-const CHANGE_SCHEMAS = {
-	post: postChange,
-	event: eventChange,
-} satisfies Record<ContentItem<unknown>["kind"], z.ZodTypeAny>;
-
-export type ContentChange = z.infer<typeof placementStatusAndPin>;
+/** Where it's posted, its status, pin and visibility: what a save may send besides text. Types are checked by `validateContentChange`. */
+export type ContentChange = {
+	pageId?: string | null;
+	asPageId?: string | null;
+	showOnAuthorProfile?: boolean;
+	status?: "DRAFT" | "PUBLISHED";
+	pinned?: boolean;
+	contentVisibility?: ContentVisibility;
+};
 
 const POST_TEXT = ["title", "content", "tags", "topics"] as const;
 const EVENT_TEXT = [...POST_TEXT, "eventDateTime", "eventTimezone", "location", "latitude", "longitude"] as const;
+const TEXT_KEYS = { post: POST_TEXT, event: EVENT_TEXT } satisfies Record<ContentItem<unknown>["kind"], readonly string[]>;
 
 function defined<T extends object>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
@@ -127,13 +109,22 @@ function normalizeEventText(text: EventText): EventText {
 	});
 }
 
-/** safeParse → DomainError("Invalid update"). Text fields are then trimmed the way they are today. */
+/** Types checked by `validateContentChange`, unknown keys dropped, then text trimmed the way it is today. */
 export function parseContentChange<Text>(kind: ContentItem<unknown>["kind"], input: unknown): { change: ContentChange; text: Partial<Text> } {
-	const parsed = CHANGE_SCHEMAS[kind].safeParse(input ?? {});
-	if (!parsed.success) throw new DomainError("Invalid update");
-	const { pageId, asPageId, showOnAuthorProfile, status, pinned, contentVisibility, ...text } = parsed.data;
-	const change: ContentChange = { pageId, asPageId, showOnAuthorProfile, status, pinned, contentVisibility };
-	const normalized = kind === "post" ? normalizePostText(text) : normalizeEventText(text);
+	const data = input ?? {};
+	const validation = validateContentChange(kind, data);
+	if (!validation.valid) throw new DomainError(validation.error ?? "Invalid update");
+	const sent = data as ContentChange & Record<string, unknown>;
+	const change: ContentChange = {
+		pageId: sent.pageId,
+		asPageId: sent.asPageId,
+		showOnAuthorProfile: sent.showOnAuthorProfile,
+		status: sent.status,
+		pinned: sent.pinned,
+		contentVisibility: sent.contentVisibility,
+	};
+	const text = pick(sent, TEXT_KEYS[kind]);
+	const normalized = kind === "post" ? normalizePostText(text as PostText) : normalizeEventText(text as EventText);
 	return { change, text: normalized as Partial<Text> };
 }
 
@@ -232,7 +223,13 @@ async function checkedPlacement(userId: string, current: ContentItem<unknown>, c
 	};
 	const moving = placementDiffers(placement, current);
 	const publishing = change.status === "PUBLISHED" && current.status === "DRAFT";
-	if (current.isUpdateOrReply || (!moving && !publishing)) return placement;
+	if (!moving && !publishing) return placement;
+	if (current.isUpdateOrReply) {
+		// It can't move (assertAllowedNow refuses that). Publishing it still checks this person
+		// may post where it lives, the same check as a top-level publish (R8).
+		if (publishing) await resolveContentPlacement(userId, { parent: current });
+		return placement;
+	}
 	return resolveContentPlacement(userId, placement);
 }
 
@@ -288,7 +285,7 @@ export async function decideContentChange<Text extends object>(
 		before: await getContentSetting(profilePostedOn(current)),
 		after: await getContentSetting(profilePostedOn({ ...current, ...placement })),
 	};
-	const { publishes } = assertStatusTransition(current.status, change.status);
+	const { publishes } = assertStatusTransition(current.status, change.status, current.parentStatus);
 	const next = nextRow(current, { change, text, placement, settings, publishes, now: new Date() });
 	const changed = changedGroups(current, next);
 	changed.forEach((group) => assertAllowedNow(group, current));
@@ -351,9 +348,17 @@ export async function saveContentChange<Text extends object>(current: ContentIte
 	const publishing = columns.status === "PUBLISHED";
 	if (publishing) await assertPublishable(next);
 	const where = publishing ? { id: next.id, status: "DRAFT" as const } : { id: next.id };
+	const placementAndTier = pick(columns, PLACEMENT_AND_TIER_COLUMNS);
+	// The tier was checked against a setting read before this write. Check it again under the
+	// lock a setting change holds, so a change that landed in between refuses the save (R3, R9).
+	const recheckTier = !next.isUpdateOrReply && (publishing || Object.keys(placementAndTier).length > 0);
 	const written = await prisma.$transaction(async (tx) => {
+		if (recheckTier) {
+			const { contentVisibility: setting } = await lockContentSetting(tx, profilePostedOn(next));
+			tierAsSent(next.contentVisibility, whoIsSpeaking(next), setting);
+		}
 		const { count } = await UPDATE_ROW[next.kind](tx, where, columns);
-		if (count === 1) await copyToUpdates(tx, next, pick(columns, PLACEMENT_AND_TIER_COLUMNS));
+		if (count === 1) await copyToUpdates(tx, next, placementAndTier);
 		return count === 1;
 	});
 	if (publishing && written) {

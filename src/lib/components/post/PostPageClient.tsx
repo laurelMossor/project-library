@@ -35,7 +35,7 @@ import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-id
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
 import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { limitTier, whoIsSpeaking } from "@/lib/const/content-visibility";
+import { draftTierField, whoIsSpeaking } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
@@ -373,14 +373,8 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 				<InlineEditSession
 					resource={post as unknown as Record<string, unknown>}
 					onSave={async ({ fields }) => {
-						const data = { ...(fields as PostUpdateData) };
-						if (postedOn && post.status === "DRAFT" && !post.parentPostId && !post.eventId) {
-							data.contentVisibility = limitTier(
-								data.contentVisibility ?? post.contentVisibility,
-								whoIsSpeaking({ pageId: post.pageId, asPageId: post.asPageId ?? null }),
-								postedOn.contentSetting,
-							);
-						}
+						const sent = fields as PostUpdateData;
+						const data = { ...sent, ...draftTierField(post, sent.contentVisibility, postedOn) };
 						const result = await savePost({ id: post.id, data });
 						if (!result.ok) throw new Error(result.message);
 					}}

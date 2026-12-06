@@ -14,6 +14,7 @@ import { getSessionContext, type SessionContext } from "./session";
 import { canManagePage, getActingRole, getManagedPageIds, getPageRoles, getUserPermission } from "./permission";
 import { followerColumns } from "./follow-edge";
 import { eventAccessFields, postAccessFields } from "./fields";
+import { DomainError } from "./domain-error";
 import type { EntityRef } from "./activity";
 
 type ProfileKind = "USER" | "PAGE";
@@ -426,7 +427,27 @@ const CONTENT_POSTED_ON = {
   USER: (id: string) => [{ speaker: "PROFILE_ITSELF" as const, where: { userId: id, pageId: null } }],
 } satisfies Record<EntityRef["type"], (id: string) => { speaker: Speaker; where: Record<string, unknown> }[]>;
 
-/** R4. What moves comes from tiersMovedBy, so the SQL never restates the rule. */
+/**
+ * Hold a profile's Content Visibility still until this transaction ends, then read it.
+ * A setting change and every save that decides a tier from that setting take this first,
+ * so a save never writes a tier checked against a setting that has since changed.
+ * The read comes after the lock, so it sees the latest committed setting.
+ */
+export async function lockContentSetting(
+  tx: Prisma.TransactionClient,
+  profile: EntityRef,
+): Promise<{ profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility }> {
+  // $executeRaw, not $queryRaw: the lock function returns `void`, which $queryRaw can't deserialize.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('content-setting'), hashtext(${`${profile.type}:${profile.id}`}))`;
+  const select = { profileVisibility: true, contentVisibility: true } as const;
+  const row = profile.type === "PAGE"
+    ? await tx.page.findUnique({ where: { id: profile.id }, select })
+    : await tx.user.findUnique({ where: { id: profile.id }, select });
+  if (!row) throw new DomainError("Not found", "not_found");
+  return row;
+}
+
+/** R4. What moves comes from tiersMovedBy, so the SQL never restates the rule. Hold `lockContentSetting` first. */
 export async function applyContentSettingChange(
   profile: EntityRef,
   from: ContentVisibility,

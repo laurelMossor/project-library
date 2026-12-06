@@ -1,4 +1,4 @@
-// ⚠️ SERVER-ONLY: Profile search utility
+// ⚠️ SERVER-ONLY: Search — profiles, and the text clause the post and event lists share.
 import { prisma } from "./prisma";
 import { ProfileVisibility, type Prisma } from "@prisma/client";
 import type { SearchResultItem } from "@/lib/types/search";
@@ -6,6 +6,18 @@ import { loadFollowStates } from "./follow";
 import { followerColumns, followingColumns } from "./follow-edge";
 import type { EntityRef } from "./activity";
 import { profileListWhere, profileRef, profileSuggestionWhere, UNAUTHED_VIEWER, type ViewerContext } from "./visibility";
+
+/**
+ * A post or event list's search, as clauses for its `AND`: the title or content contains the text.
+ * Empty when there is no search, so the list's own filter stands alone.
+ */
+export function contentSearchClauses(search: string | undefined) {
+	if (!search) return [];
+	return [{ OR: [
+		{ title: { contains: search, mode: "insensitive" as const } },
+		{ content: { contains: search, mode: "insensitive" as const } },
+	] }];
+}
 
 // PRIVATE profiles are discoverable in search but render as identity-only stubs — their
 // headline/interests must not ride along. (See the LOCKED profile stub.)

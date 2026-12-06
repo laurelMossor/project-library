@@ -33,6 +33,7 @@ function draft(over: Partial<ContentItem<PostText>> = {}): ContentItem<PostText>
 		showOnAuthorProfile: false,
 		isUpdateOrReply: false,
 		status: "DRAFT",
+		parentStatus: null,
 		contentVisibility: "LISTED",
 		pinnedAt: null,
 		text: { title: "Title", content: "Body", tags: [], topics: [] },
@@ -103,6 +104,15 @@ describe("decideContentChange", () => {
 		await expect(
 			decideContentChange("u1", current, ...spread(parseContentChange("post", { contentVisibility: "UNLISTED" }))),
 		).rejects.toThrow(/follows what it updates/);
+	});
+
+	test("a reply under a draft parent cannot publish; under a published parent it can", async () => {
+		const reply = { isUpdateOrReply: true, parentStatus: "DRAFT" as const };
+		await expect(
+			decideContentChange("u1", draft(reply), ...spread(parseContentChange("post", { status: "PUBLISHED" }))),
+		).rejects.toThrow(/Publish what this updates first/);
+		const next = await decideContentChange("u1", draft({ ...reply, parentStatus: "PUBLISHED" }), ...spread(parseContentChange("post", { status: "PUBLISHED" })));
+		expect(next.status).toBe("PUBLISHED");
 	});
 });
 

@@ -4,6 +4,7 @@ import {
   CONTENT_TIERS,
   allowedContentSetting,
   carryTierOver,
+  draftTierField,
   isTier,
   isTierAllowed,
   tiersMovedBy,
@@ -123,5 +124,17 @@ describe("isTierAllowed and allowedContentSetting", () => {
     expect(whoIsSpeaking({ pageId: "page", asPageId: null })).toBe("PERSON_ON_PAGE");
     expect(whoIsSpeaking({ pageId: "page", asPageId: "page" })).toBe("PROFILE_ITSELF");
     expect(whoIsSpeaking({ pageId: null, asPageId: null })).toBe("PROFILE_ITSELF");
+  });
+
+  test("a draft form sends the visibility its picker shows, and only for a top-level draft", () => {
+    const memberDraft = { status: "DRAFT" as const, contentVisibility: "LISTED" as const, pageId: "page", asPageId: null };
+    const followersPage = { contentSetting: "FOLLOWERS_ONLY" as const };
+    expect(draftTierField(memberDraft, undefined, followersPage)).toEqual({ contentVisibility: "FOLLOWERS_ONLY" });
+    expect(draftTierField(memberDraft, "UNLISTED", { contentSetting: "LISTED" })).toEqual({ contentVisibility: "UNLISTED" });
+    expect(draftTierField({ ...memberDraft, asPageId: "page" }, "LISTED", followersPage)).toEqual({ contentVisibility: "LISTED" });
+    expect(draftTierField({ ...memberDraft, status: "PUBLISHED" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField({ ...memberDraft, parentPostId: "parent" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField({ ...memberDraft, eventId: "event" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftTierField(memberDraft, "UNLISTED", null)).toEqual({});
   });
 });

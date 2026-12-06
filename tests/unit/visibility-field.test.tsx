@@ -5,7 +5,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, test } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { InlineEditSession } from "@/lib/components/inline-editable/InlineEditSession";
-import { shownVisibilityFields, VisibilityField } from "@/lib/components/visibility/VisibilityField";
+import { moveNotice, shownVisibilityFields, VisibilityField } from "@/lib/components/visibility/VisibilityField";
 
 function renderField(props: Partial<ComponentProps<typeof VisibilityField>> = {}) {
 	return render(
@@ -42,6 +42,31 @@ describe("shownVisibilityFields", () => {
 			{ profileVisibility: "PUBLIC", contentVisibility: "LISTED" },
 			{ bio: "Hello" },
 		)).toEqual({ bio: "Hello" });
+	});
+});
+
+describe("moveNotice", () => {
+	test("a page narrowing from Listed also names the Unlisted member posts", () => {
+		expect(moveNotice({ profileType: "PAGE", isPrivate: false, from: "LISTED", to: "FOLLOWERS_ONLY" }))
+			.toBe("Posts and events that are Listed will become Followers only. Member posts that are Unlisted will also become Followers only.");
+	});
+
+	test("a page going private says the same about member posts", () => {
+		expect(moveNotice({ profileType: "PAGE", isPrivate: true, from: "LISTED", to: "FOLLOWERS_ONLY" }))
+			.toBe("Your Listed posts and events will become Followers only. Member posts that are Unlisted will also become Followers only.");
+	});
+
+	test("no member sentence when only matching posts move, or for a person", () => {
+		expect(moveNotice({ profileType: "PAGE", isPrivate: false, from: "LISTED", to: "UNLISTED" }))
+			.toBe("Posts and events that are Listed will become Unlisted.");
+		expect(moveNotice({ profileType: "PAGE", isPrivate: false, from: "UNLISTED", to: "FOLLOWERS_ONLY" }))
+			.toBe("Posts and events that are Unlisted will become Followers only.");
+		expect(moveNotice({ profileType: "USER", isPrivate: false, from: "LISTED", to: "FOLLOWERS_ONLY" }))
+			.toBe("Posts and events that are Listed will become Followers only.");
+	});
+
+	test("nothing when the setting stays", () => {
+		expect(moveNotice({ profileType: "PAGE", isPrivate: false, from: "LISTED", to: "LISTED" })).toBeNull();
 	});
 });
 

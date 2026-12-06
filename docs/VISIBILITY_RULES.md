@@ -33,7 +33,7 @@ Profile Visibility and Content Visibility are separate. Profile Visibility is wh
 - Posting as the profile itself may use any visibility, including one wider than the page's Content Visibility. A member post never reaches more people than the page's Content Visibility.
 - Changing Post to or Posting as carries the visibility over: if it matched the old Content Visibility it becomes the new one, then a member post is lowered to what the page allows. That save sends only the move. The form shows the result before the next save.
 - Changing a Content Visibility moves every top-level post and event whose visibility equals the old one, drafted or published, to the new one, then applies the member-post limit. Updates and replies copy their parent. An author's Content Visibility does not move a page's posts, and a page's does not move the author's own posts. A Profile Visibility change moves posts only when it changes the Content Visibility.
-- Publishing locks the visibility. Publishing also checks the person may still post there. Opening an event uses the event's visibility, not the page's: the page name leads to the locked profile when the page is private.
+- Publishing locks the visibility. Publishing also checks the person may still post there, for an update or reply too. An update or reply publishes only after what it updates, so a published one never changes with a draft parent. Opening an event uses the event's visibility, not the page's: the page name leads to the locked profile when the page is private.
 
 Those are the rules, in order:
 
@@ -41,7 +41,7 @@ Those are the rules, in order:
 2. Posting as the profile itself may use any visibility. An editor may publish one item to more people than the page's Content Visibility.
 3. A member post never reaches more people than the page's Content Visibility. That is who it is posted as, not a role.
 4. Changing a Content Visibility changes every top-level post and event whose visibility equals the old value, then rule 3 is applied. A Profile Visibility change moves posts only through the Content Visibility it leads to.
-5. An update or reply has its parent's visibility, and is posted to and as the same place.
+5. An update or reply has its parent's visibility, and is posted to and as the same place. It publishes only after its parent.
 6. Opening an event does not open its page.
 7. A private profile's Content Visibility is Followers only. A public profile may use all three.
 8. Publishing uses the same check as creating: the person may still post there.
@@ -93,7 +93,7 @@ where an author-voiced, to-page post also appears. It never changes who can see 
    event attendee list follows the same rule, and so does a page's collection: it lists exactly the
    drafts this profile could open (`draftsOnPageWhere`, through the same `canEditPageVoice`), so an
    editor sees the page's drafts and a member sees their own to-page draft. An event's updates
-   copy its placement the way a post's replies do (`copyPlacementToDescendants`).
+   copy its placement and visibility the way a post's replies do (`copyToUpdates` in `content-changes.ts`).
 
 2. **Content-authoritative enforcement.** `whereVisibleTo` reads the post's or event's own
    visibility. The profile's privacy governs the profile view and the default new content inherits.
@@ -106,6 +106,9 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 4. **A Content Visibility change moves matching posts.** `applyContentSettingChange` runs in the
    profile save's transaction, and only when the stored Content Visibility actually changes.
    A Profile Visibility change moves posts only when that produces a new Content Visibility.
+   The profile save, a draft save that writes a tier or a placement or publishes, and a create that
+   can be born published all hold `lockContentSetting` and read the setting after it, so no save
+   writes a tier checked against a setting that has since changed.
    Firing the follow/join auto-approve is keyed on `profileVisibility` unlocking (→ `PUBLIC`),
    not on content.
 
@@ -214,6 +217,7 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | profiles we suggest | `profileSuggestionWhere` (public only) |
 | where a draft is posted, for its picker | `postedOnProfileFor(content, viewer)` → `PostedOnProfile` — null when a member post's author no longer has a role |
 | a profile's Content Visibility changed | `applyContentSettingChange(profile, from, to, tx)` — only the posts and events on the old visibility |
+| deciding or changing a tier from a profile's setting, in a transaction | `lockContentSetting(tx, profile)` — holds the setting still and reads it |
 
 The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pageViewer`. Don't assemble the lists by hand.
 

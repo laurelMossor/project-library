@@ -4,8 +4,15 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 const tx = {
+	$executeRaw: vi.fn().mockResolvedValue(0),
 	event: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
 	post: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+	page: {
+		findUnique: vi.fn(async (args: { where: { id: string } }) => ({
+			profileVisibility: "PUBLIC",
+			contentVisibility: args.where.id === "page-B" ? "FOLLOWERS_ONLY" : "LISTED",
+		})),
+	},
 };
 
 vi.mock("@/lib/utils/server/prisma", () => ({

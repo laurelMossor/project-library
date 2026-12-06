@@ -5,7 +5,14 @@ import { SettingsSection } from "@/lib/components/profile/profile-settings/Setti
 import { useInlineField } from "@/lib/hooks/useInlineField";
 import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
 import type { ProfileVisibility, ContentVisibility } from "@prisma/client";
-import { allowedContentSetting, contentSettingsFor, CONTENT_TIERS, tierDescription } from "@/lib/const/content-visibility";
+import {
+	allowedContentSetting,
+	contentSettingsFor,
+	CONTENT_TIERS,
+	isTierAllowed,
+	tierDescription,
+	tiersMovedBy,
+} from "@/lib/const/content-visibility";
 
 /**
  * What a settings save sends when either visibility field changed: both, as the form shows them.
@@ -19,6 +26,32 @@ export function shownVisibilityFields(
 	const profile = (fields.profileVisibility ?? stored.profileVisibility) as ProfileVisibility;
 	const content = (fields.contentVisibility ?? stored.contentVisibility) as ContentVisibility;
 	return { ...fields, profileVisibility: profile, contentVisibility: allowedContentSetting(profile, content) };
+}
+
+/**
+ * What a Content Visibility change will move, in words. Worked out from `tiersMovedBy`, the rule the
+ * save applies, so the two can't disagree. On a page, a member post can't be wider than the setting,
+ * so narrowing it also moves member posts that only the old setting allowed.
+ */
+export function moveNotice(c: {
+	profileType: "USER" | "PAGE";
+	isPrivate: boolean;
+	from: ContentVisibility;
+	to: ContentVisibility;
+}): string | null {
+	if (c.from === c.to) return null;
+	const oldLabel = CONTENT_TIERS[c.from].label;
+	const newLabel = CONTENT_TIERS[c.to].label;
+	const own = c.isPrivate
+		? `Your ${oldLabel} posts and events will become ${newLabel}.`
+		: `Posts and events that are ${oldLabel} will become ${newLabel}.`;
+	if (c.profileType !== "PAGE") return own;
+	const ownMoves = tiersMovedBy("PROFILE_ITSELF", c.from, c.to);
+	const memberMoves = tiersMovedBy("PERSON_ON_PAGE", c.from, c.to)
+		.filter((tier) => !ownMoves.includes(tier) && isTierAllowed(tier, "PERSON_ON_PAGE", c.from));
+	if (memberMoves.length === 0) return own;
+	const labels = memberMoves.map((tier) => CONTENT_TIERS[tier].label).join(" or ");
+	return `${own} Member posts that are ${labels} will also become ${newLabel}.`;
 }
 
 const PROFILE_OPTIONS = [
@@ -72,13 +105,14 @@ export function VisibilityField({
 		group: CONTENT_TIERS[tier].group === "PRIVATE" ? "Private" : "Public",
 	}));
 
-	const oldLabel = CONTENT_TIERS[initialContentVisibility].label;
-	const newLabel = CONTENT_TIERS[shownContent].label;
-	const notice = !showMoveNotice || shownContent === initialContentVisibility
-		? null
-		: profileField.value === "PRIVATE"
-			? `Your ${oldLabel} posts and events will become Followers only.`
-			: `Posts and events that are ${oldLabel} will become ${newLabel}.`;
+	const notice = showMoveNotice
+		? moveNotice({
+			profileType: profile.type,
+			isPrivate: profileField.value === "PRIVATE",
+			from: initialContentVisibility,
+			to: shownContent,
+		})
+		: null;
 
 	return (
 		<>

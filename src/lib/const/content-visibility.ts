@@ -49,6 +49,28 @@ export const limitTier = (tier: ContentVisibility, speaker: Speaker, contentSett
 /** Whether a visibility is allowed where it's posted to (R3). A sent one that isn't is refused, never lowered (R9). */
 export const isTierAllowed = (tier: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility) => limitTier(tier, speaker, contentSetting) === tier;
 
+/**
+ * What a draft form's save sends as its visibility: the one the picker shows (R9). Only a top-level
+ * draft chooses one; an update or reply follows its parent, and a published item is locked.
+ * `postedOn` is null when there is nothing to choose (a member post whose author lost their role).
+ */
+export function draftTierField(
+	content: {
+		status: "DRAFT" | "PUBLISHED";
+		contentVisibility: ContentVisibility;
+		pageId: string | null;
+		asPageId?: string | null;
+		parentPostId?: string | null;
+		eventId?: string | null;
+	},
+	chosen: ContentVisibility | undefined,
+	postedOn: { contentSetting: ContentVisibility } | null | undefined,
+): { contentVisibility?: ContentVisibility } {
+	if (!postedOn || content.status !== "DRAFT" || content.parentPostId || content.eventId) return {};
+	const speaker = whoIsSpeaking({ pageId: content.pageId, asPageId: content.asPageId ?? null });
+	return { contentVisibility: limitTier(chosen ?? content.contentVisibility, speaker, postedOn.contentSetting) };
+}
+
 /** Carry a visibility from one Content Visibility to another (a Content Visibility change, or a draft posted somewhere else):
  *  change it if it matched, then lower it to what's allowed. Always in that order. */
 export const carryTierOver = (c: { tier: ContentVisibility; speaker: Speaker; from: ContentVisibility; to: ContentVisibility }) =>

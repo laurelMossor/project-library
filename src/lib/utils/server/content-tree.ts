@@ -1,5 +1,6 @@
 // ⚠️ SERVER-ONLY: which posts hang off a parent — one definition for every cascade that keeps
-// children in step with their parent (visibility in visibility.ts, placement in content-placement.ts).
+// children in step with their parent (a Content Visibility change in visibility.ts, a draft
+// parent's placement and visibility in content-changes.ts `copyToUpdates`).
 // Pure: no Prisma client, so both layers can use it without an import cycle.
 
 import type { Prisma } from "@prisma/client";

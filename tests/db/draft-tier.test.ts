@@ -1,6 +1,8 @@
 /**
  * A draft's visibility is what the form sends. A move carries it over.
  * A published item, an update, a reply, and a member post past its page are refused.
+ * An update or reply publishes only after its parent, and a save that overlaps a setting change
+ * is checked against the new setting.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
@@ -9,7 +11,7 @@ import { prisma } from "@/lib/utils/server/prisma";
 import { createPost, updatePost } from "@/lib/utils/server/post";
 import { createEvent, updateEvent } from "@/lib/utils/server/event";
 import { updateProfileWithCascade } from "@/lib/utils/server/profile-update";
-import { personalViewer } from "@/lib/utils/server/visibility";
+import { applyContentSettingChange, lockContentSetting, personalViewer } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
 
 const WHEN = new Date("2027-06-01T18:00:00.000Z");
@@ -139,7 +141,7 @@ describe("a draft's visibility", () => {
 		});
 		const memberDraft = await createPost(sam.id, { content: "member", title: "Member", pageId: page.id });
 		const asPage = await createPost(alice.id, { content: "page", title: "Page", asPageId: page.id });
-		await updateProfileWithCascade("PAGE", page.id, {}, "FOLLOWERS_ONLY");
+		await updateProfileWithCascade("PAGE", page.id, {}, { contentVisibility: "FOLLOWERS_ONLY" });
 		expect((await postVis(memberDraft.id)).contentVisibility).toBe("FOLLOWERS_ONLY");
 
 		await expect(updatePost(viewer(sam.id, page.id, "MEMBER"), memberDraft.id, {
@@ -168,7 +170,7 @@ describe("a draft's visibility", () => {
 			data: { userId: sam.id, resourceId: page.id, resourceType: "PAGE", role: "MEMBER" },
 		});
 		const draft = await createPost(sam.id, { content: "up", title: "Up", pageId: page.id });
-		await updateProfileWithCascade("PAGE", page.id, {}, "LISTED");
+		await updateProfileWithCascade("PAGE", page.id, {}, { contentVisibility: "LISTED" });
 		expect((await postVis(draft.id)).contentVisibility).toBe("LISTED");
 
 		const me = viewer(sam.id, page.id, "MEMBER");
@@ -250,5 +252,53 @@ describe("a draft's visibility", () => {
 
 		await expect(updatePost(viewer(author.id), published.id, { pinned: true, contentVisibility: "FOLLOWERS_ONLY" })).rejects.toThrow(/can't change after it's published/);
 		expect((await postVis(published.id)).pinnedAt).toBeNull();
+	});
+
+	test("an update or reply publishes only after what it updates, so it never follows a draft parent", async () => {
+		const author = await makeUser();
+		const me = viewer(author.id);
+		const parent = await createPost(author.id, { content: "parent", title: "Parent" });
+		const reply = await createPost(author.id, { content: "reply", parentPostId: parent.id });
+		const eventId = await createEvent(author.id, { title: "Night", content: "Come", eventDateTime: WHEN, location: "Hall", isDraft: true });
+		const update = await createPost(author.id, { content: "update", eventId });
+
+		for (const id of [reply.id, update.id]) {
+			await expect(updatePost(me, id, { status: "PUBLISHED" })).rejects.toThrow(/Publish what this updates first/);
+			expect((await postVis(id)).status).toBe("DRAFT");
+		}
+
+		await updatePost(me, parent.id, { status: "PUBLISHED" });
+		await updateEvent(me, eventId, { status: "PUBLISHED" });
+		for (const id of [reply.id, update.id]) {
+			await updatePost(me, id, { status: "PUBLISHED" });
+			expect((await postVis(id)).status).toBe("PUBLISHED");
+		}
+	});
+
+	test("a member's save that overlaps an admin narrowing the page is refused, not saved wider", async () => {
+		const alice = await makeUser();
+		const sam = await makeUser();
+		const page = await makePage(alice.id, "LISTED", "ADMIN");
+		await prisma.permission.create({
+			data: { userId: sam.id, resourceId: page.id, resourceType: "PAGE", role: "MEMBER" },
+		});
+		const member = viewer(sam.id, page.id, "MEMBER");
+		const draft = await createPost(sam.id, { content: "member", title: "Member", pageId: page.id });
+		await updatePost(member, draft.id, { contentVisibility: "UNLISTED" });
+
+		// The admin's setting change holds the lock. Sam's save is checked against Listed, then waits for it.
+		let outcome: Promise<unknown> = Promise.resolve();
+		await prisma.$transaction(async (tx) => {
+			const { contentVisibility: from } = await lockContentSetting(tx, { type: "PAGE", id: page.id });
+			outcome = updatePost(member, draft.id, { contentVisibility: "LISTED" }).then(() => null, (err: unknown) => err);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			await tx.page.update({ where: { id: page.id }, data: { contentVisibility: "UNLISTED" } });
+			await applyContentSettingChange({ type: "PAGE", id: page.id }, from, "UNLISTED", tx);
+		});
+
+		const err = await outcome;
+		expect(err).toBeInstanceOf(Error);
+		expect((err as Error).message).toMatch(/can't be Listed while it's set to Unlisted/);
+		expect((await postVis(draft.id)).contentVisibility).toBe("UNLISTED");
 	});
 });
