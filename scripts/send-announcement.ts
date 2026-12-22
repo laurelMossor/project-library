@@ -80,6 +80,12 @@ async function main() {
 	const database = new URL(databaseUrl).host;
 
 	const { normalizeEmail, validateEmail } = await import("@/lib/validations");
+	const { absoluteUrl } = await import("@/lib/utils/server/url");
+	const { HOME } = await import("@/lib/const/routes");
+	const siteUrl = absoluteUrl(HOME);
+	if (!dryRun && new URL(siteUrl).hostname === "localhost") {
+		throw new Error("The button would link to localhost. Set APP_BASE_URL in .env.production.");
+	}
 	const { getAnnouncementRecipients } = await import("@/lib/utils/server/notification-preferences");
 	const { prisma } = await import("@/lib/utils/server/prisma");
 
@@ -109,7 +115,7 @@ async function main() {
 
 	async function renderDraft() {
 		const paragraphs = draft.body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
-		const email = AnnouncementEmail({ title: draft.title, paragraphs });
+		const email = AnnouncementEmail({ title: draft.title, paragraphs, siteUrl });
 		html = await render(email);
 		text = await render(email, { plainText: true });
 	}

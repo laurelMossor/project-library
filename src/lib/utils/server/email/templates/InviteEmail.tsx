@@ -21,10 +21,8 @@ export function InviteEmail({ url, expiresInDays }: InviteEmailProps) {
 				"Hi! You're invited to The Project Library.",
 				"It's in the early beginnings of becoming a small, intentional home for the things people are making, grounded in creativity, mutuality, and lifelong learning.",
 			]}
-			invite={{
-				url,
-				expiryNote: `This invitation is tied to your email address and expires in ${expiresInDays} days. If it runs out, reach out for another one.`,
-			}}
+			url={url}
+			expiryNote={`This invitation is tied to your email address and expires in ${expiresInDays} days. If it runs out, reach out for another one.`}
 			signoff="Welcome. Love, Laurel"
 		/>
 	);
