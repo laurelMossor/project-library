@@ -7,9 +7,9 @@
  * Subject → title → body → browser preview → recipient CSV → type "send".
  * Every step prints what's next and its commands; :back and :quit work everywhere.
  *
- * Delivery is a Resend Broadcast (see announcement-broadcast.ts), so it doesn't use the
- * daily transactional quota and Resend handles unsubscribes. Builds its own Resend client
- * for the same reason as send-signup-invites.ts.
+ * Sent as transactional email (see announcement-send.ts): no unsubscribe link, and each
+ * recipient counts against Resend's daily quota. Builds its own Resend client for the same
+ * reason as send-signup-invites.ts.
  */
 import { config } from "dotenv";
 import { execFile } from "node:child_process";
@@ -23,9 +23,11 @@ import { createInterface } from "node:readline/promises";
 import { render } from "@react-email/components";
 import { Resend } from "resend";
 import { AnnouncementEmail } from "@/lib/utils/server/email/templates/AnnouncementEmail";
-import { sendBroadcast, type Recipient } from "./announcement-broadcast";
+import { sendAnnouncement, type Recipient } from "./announcement-send";
 
 const dryRun = process.argv.includes("--dry-run");
+// Resend's free plan, shared with password resets, verification and notifications.
+const DAILY_LIMIT = 100;
 
 // Load env before any app import: prisma.ts throws when DATABASE_URL is unset.
 for (const name of dryRun ? [".env", ".env.development", ".env.local"] : [".env", ".env.production"]) {
@@ -125,10 +127,10 @@ async function main() {
 		const invalid: string[] = [];
 		// Email is the first column; names are only there so you can recognise each row.
 		for (const row of (await readFile(csvFile, "utf8")).split(/\r?\n/)) {
-			const [raw, firstName, lastName] = row.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+			const raw = row.split(",")[0].trim().replace(/^"|"$/g, "");
 			if (!raw || raw === "email") continue;
 			const email = normalizeEmail(raw);
-			if (validateEmail(email)) valid.set(email, { email, firstName, lastName });
+			if (validateEmail(email)) valid.set(email, { email });
 			else invalid.push(raw);
 		}
 		return { valid: [...valid.values()], invalid };
@@ -185,11 +187,7 @@ async function main() {
 				: `\n⚠  PRODUCTION — ${database}. Nothing is sent until you type "send" at step 6.`,
 		);
 
-		// Fail on a bad key or database now, not after you've written the email.
-		if (resend) {
-			const { error } = await resend.segments.list();
-			if (error) throw new Error(`Resend: ${error.message} (the API key needs full access, not send-only)`);
-		}
+		// Exported first, so a database problem shows up before you've written the email.
 		const quote = (v: string | null) => `"${(v ?? "").replace(/[",\r\n]/g, " ")}"`;
 		const rows = (await getAnnouncementRecipients()).map((u) => [u.email, u.firstName, u.lastName].map(quote).join(","));
 		await writeFile(csvFile, ["email,first_name,last_name", ...rows].join("\n"), { mode: 0o600 });
@@ -221,7 +219,6 @@ async function main() {
 					":test (email yourself a copy)",
 				]);
 				console.log(`Preview: ${previewUrl}   (refresh after edits)`);
-				console.log("The unsubscribe link only works in the real send.");
 				const command = await ask();
 				if (command === "") step = STEP.recipients;
 				else if (command === ":open") open(previewUrl);
@@ -264,6 +261,9 @@ async function main() {
 				console.log(`  To       : ${valid.length} recipient(s)\n`);
 				valid.forEach((r, i) => console.log(`  ${String(i + 1).padStart(3)}. ${r.email}`));
 				console.log("");
+				if (valid.length > DAILY_LIMIT) {
+					console.log(`⚠  Over ${DAILY_LIMIT}: Resend's free plan will stop partway. Upgrade first, or trim the CSV.\n`);
+				}
 
 				const command = await ask();
 				if (command === ":back") step = STEP.recipients;
@@ -278,26 +278,23 @@ async function main() {
 					console.log(`\n✓ Dry run complete: would have sent to ${valid.length}. Nothing was sent.\n`);
 					return;
 				} else {
-					console.log("\nAdding recipients in Resend, then sending. Ctrl+C stops before the send.");
+					console.log("\nSending…");
 					try {
-						await sendBroadcast(
+						await sendAnnouncement(
 							resend,
 							valid,
 							{ from, replyTo: draft.replyTo || undefined, subject: draft.subject, html, text },
 							{
 								isCancelled: () => cancelled,
-								onProgress: (done) => process.stdout.write(`\r  ${done}/${valid.length} added`),
+								onProgress: (sent) => console.log(`  ${sent}/${valid.length} sent`),
 							},
 						);
-						console.log("\n\n✓ Sent. What's next: watch delivery under Broadcasts in the Resend dashboard.\n");
+						console.log("\n✓ Sent. What's next: check delivery under Emails in the Resend dashboard.\n");
 						return;
 					} catch (err) {
-						if (cancelled) throw new Quit();
-						const message = err instanceof Error ? err.message : String(err);
-						console.log(`\n\n✗ ${message}`);
-						if (message.startsWith("broadcast:")) {
-							console.log("Check Broadcasts in the Resend dashboard before sending again.");
-						} else console.log('Nothing was broadcast. Type "send" to retry.');
+						console.log(`\n✗ ${err instanceof Error ? err.message : String(err)}`);
+						if (cancelled) return;
+						console.log('To retry, change nothing and type "send": nobody gets it twice.');
 					}
 				}
 			}
@@ -311,7 +308,7 @@ async function main() {
 
 main()
 	.catch((e) => {
-		if (e instanceof Quit) console.log("\n\nStopped. Nothing was broadcast.\n");
+		if (e instanceof Quit) console.log("\n\nStopped. Nothing was sent.\n");
 		else {
 			console.error(`\n✗ ${e instanceof Error ? e.message : e}\n`);
 			process.exitCode = 1;

@@ -47,8 +47,6 @@ interface LayoutProps {
 	preview: string;
 	/** When set, the footer shows a "Manage email preferences" link (notification emails). */
 	managePrefsUrl?: string;
-	/** When set, the footer shows an "Unsubscribe" link (announcement emails). */
-	unsubscribeUrl?: string;
 	/**
 	 * Letter style: no grey canvas, wordmark header, or card — just text on white, so the
 	 * email reads like a note from a person (keeps invites out of Gmail's Promotions tab).
@@ -58,7 +56,7 @@ interface LayoutProps {
 }
 
 /** Shared shell for all transactional emails — wordmark header + footer. */
-export function Layout({ preview, managePrefsUrl, unsubscribeUrl, plain = false, children }: LayoutProps) {
+export function Layout({ preview, managePrefsUrl, plain = false, children }: LayoutProps) {
 	return (
 		<Html>
 			<Head />
@@ -83,13 +81,6 @@ export function Layout({ preview, managePrefsUrl, unsubscribeUrl, plain = false,
 						<Text style={footer}>
 							<Link href={managePrefsUrl} style={footerLink}>
 								Manage email preferences
-							</Link>
-						</Text>
-					) : null}
-					{unsubscribeUrl ? (
-						<Text style={footer}>
-							<Link href={unsubscribeUrl} style={footerLink}>
-								Unsubscribe
 							</Link>
 						</Text>
 					) : null}
