@@ -85,7 +85,7 @@ async function main() {
 	const { HOME } = await import("@/lib/const/routes");
 	const siteUrl = absoluteUrl(HOME);
 	if (!dryRun && new URL(siteUrl).hostname === "localhost") {
-		throw new Error("The button would link to localhost. Set APP_BASE_URL in .env.production.");
+		throw new Error("The site link would point to localhost. Set APP_BASE_URL in .env.production.");
 	}
 	const { getAnnouncementRecipients } = await import("@/lib/utils/server/notification-preferences");
 	const { prisma } = await import("@/lib/utils/server/prisma");
