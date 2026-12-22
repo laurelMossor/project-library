@@ -23,6 +23,14 @@ export const brand = {
 	white: "#FFFFFF",
 } as const;
 
+// Card title, shared by the templates that use the branded shell.
+export const headingStyle: React.CSSProperties = {
+	color: brand.richBrown,
+	fontSize: "20px",
+	fontWeight: 700,
+	margin: "0 0 12px",
+};
+
 interface LayoutProps {
 	/** Short inbox-preview snippet shown before the email is opened. */
 	preview: string;

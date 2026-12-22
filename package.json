@@ -24,6 +24,7 @@
     "db:generate": "npx prisma generate",
     "invite:create": "tsx scripts/create-signup-invite.ts",
     "invite": "NODE_ENV=production tsx scripts/send-signup-invites.ts",
+    "announce": "tsx scripts/send-announcement.ts",
     "telegram:webhook": "tsx scripts/telegram-set-webhook.ts",
     "test:unit": "vitest run",
     "test:db": "vitest run --config vitest.db.config.ts",
