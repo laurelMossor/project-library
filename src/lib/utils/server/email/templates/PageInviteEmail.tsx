@@ -29,8 +29,7 @@ export function PageInviteEmail({ inviterName, pageName, role, note, url, expire
 				"The Project Library is a small, intentional home for the things people are making, grounded in creativity, mutuality, and lifelong learning. Once you've made an account, the invitation will be waiting in your notifications.",
 			]}
 			quote={note ? { attribution: `${inviterName} wrote:`, text: note } : undefined}
-			url={url}
-			expiryNote={`This link is tied to your email address and expires in ${expiresInDays} days.`}
+			invite={{ url, expiryNote: `This link is tied to your email address and expires in ${expiresInDays} days.` }}
 		/>
 	);
 }

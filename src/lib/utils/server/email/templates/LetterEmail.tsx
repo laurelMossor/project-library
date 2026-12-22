@@ -1,27 +1,31 @@
-import { Link, Text } from "@react-email/components";
+import { Heading, Link, Text } from "@react-email/components";
 import { Layout, brand } from "./Layout";
 
-// Shared shape for "a note from a person" emails (signup invites, page invites). No heading,
-// no button, link written into the sentence: big CTA buttons and marketing-style headings are
-// what push mail into Gmail's Promotions tab. Action emails (verify, reset) stay on ActionEmail.
+// Shared shape for "a note from a person" emails (signup invites, page invites, announcements).
+// No button, link written into the sentence: big CTA buttons and marketing-style headings are
+// what push mail into Gmail's Promotions tab, so invites pass no title. Action emails (verify,
+// reset) stay on ActionEmail.
 export interface LetterEmailProps {
 	/** Inbox-preview snippet (passed through to Layout). */
 	preview: string;
+	/** Optional heading above the paragraphs. */
+	title?: string;
 	/** Body paragraphs, in order, above the link. */
 	paragraphs: string[];
 	/** Optional quoted note from the sender, shown after the paragraphs. */
 	quote?: { attribution: string; text: string };
-	/** Absolute action URL, written out in full. */
-	url: string;
-	/** Expiry sentence, e.g. "This invitation expires in 14 days." */
-	expiryNote: string;
+	/** Signup link, written out in full with its expiry sentence. Invites only. */
+	invite?: { url: string; expiryNote: string };
 	/** Optional closing line. */
 	signoff?: string;
+	/** Footer unsubscribe link (bulk mail). */
+	unsubscribeUrl?: string;
 }
 
-export function LetterEmail({ preview, paragraphs, quote, url, expiryNote, signoff }: LetterEmailProps) {
+export function LetterEmail({ preview, title, paragraphs, quote, invite, signoff, unsubscribeUrl }: LetterEmailProps) {
 	return (
-		<Layout preview={preview} plain>
+		<Layout preview={preview} unsubscribeUrl={unsubscribeUrl} plain>
+			{title ? <Heading style={heading}>{title}</Heading> : null}
 			{paragraphs.map((p, i) => (
 				<Text key={i} style={text}>
 					{p}
@@ -33,13 +37,17 @@ export function LetterEmail({ preview, paragraphs, quote, url, expiryNote, signo
 					<Text style={quoteStyle}>{quote.text}</Text>
 				</>
 			) : null}
-			<Text style={text}>
-				Sign up using this link, or paste it into your browser:{" "}
-				<Link style={link} href={url}>
-					{url}
-				</Link>
-			</Text>
-			<Text style={muted}>{expiryNote}</Text>
+			{invite ? (
+				<>
+					<Text style={text}>
+						Sign up using this link, or paste it into your browser:{" "}
+						<Link style={link} href={invite.url}>
+							{invite.url}
+						</Link>
+					</Text>
+					<Text style={muted}>{invite.expiryNote}</Text>
+				</>
+			) : null}
 			{signoff ? <Text style={text}>{signoff}</Text> : null}
 		</Layout>
 	);
@@ -49,6 +57,15 @@ const text: React.CSSProperties = {
 	color: brand.richBrown,
 	fontSize: "15px",
 	lineHeight: "22px",
+	margin: "0 0 16px",
+	// Keeps single line breaks typed inside a paragraph.
+	whiteSpace: "pre-line",
+};
+
+const heading: React.CSSProperties = {
+	color: brand.richBrown,
+	fontSize: "20px",
+	fontWeight: 700,
 	margin: "0 0 16px",
 };
 
