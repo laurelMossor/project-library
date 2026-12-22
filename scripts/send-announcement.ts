@@ -5,7 +5,7 @@
  *        npm run announce -- --dry-run   (local database, sends nothing)
  *
  * Subject → title → body → browser preview → recipient CSV → type "send".
- * Every step prints what's next and its commands; :back and :quit work everywhere.
+ * Every step prints what's next and its commands; --back and --quit work everywhere.
  *
  * Sent as transactional email (see announcement-send.ts): no unsubscribe link, and each
  * recipient counts against Resend's daily quota. Builds its own Resend client for the same
@@ -26,6 +26,8 @@ import { AnnouncementEmail } from "@/lib/utils/server/email/templates/Announceme
 import { sendAnnouncement, type Recipient } from "./announcement-send";
 
 const dryRun = process.argv.includes("--dry-run");
+// Any address on the domain verified in Resend can send.
+const FROM = "The Project Library <announcements@send.theprojectlibrary.com>";
 // Resend's free plan, shared with password resets, verification and notifications.
 const DAILY_LIMIT = 100;
 
@@ -54,7 +56,7 @@ async function readLine(): Promise<string> {
 		process.stdout.write("> "); // input already ended (piped)
 	}
 	const { value, done } = await lines.next();
-	if (done || cancelled || value.trim() === ":quit") throw new Quit();
+	if (done || cancelled || value.trim() === "--quit") throw new Quit();
 	return value;
 }
 
@@ -63,7 +65,7 @@ const ask = async () => (await readLine()).trim();
 function header(step: number, name: string, next: string, commands: string[]) {
 	console.log(`\n━━ Step ${step} of 6 · ${name} ${"━".repeat(Math.max(3, 40 - name.length))}`);
 	console.log(`What's next: ${next}`);
-	console.log(`Commands   : ${[...commands, ":back", ":quit"].join("  |  ")}\n`);
+	console.log(`Commands: ${[...commands, "--back", "--quit"].join("  |  ")}\n`);
 }
 
 const open = (...args: string[]) => execFile("open", args, () => {});
@@ -73,11 +75,8 @@ const STEP = { subject: 1, title: 2, body: 3, preview: 4, recipients: 5, confirm
 
 async function main() {
 	const { DATABASE_URL: databaseUrl, RESEND_API_KEY: apiKey } = process.env;
-	const from = process.env.EMAIL_FROM || "The Project Library <onboarding@resend.dev>";
 	if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
-	if (!dryRun && (!apiKey || !process.env.EMAIL_FROM)) {
-		throw new Error("RESEND_API_KEY and EMAIL_FROM must be set in .env.production.");
-	}
+	if (!dryRun && !apiKey) throw new Error("RESEND_API_KEY must be set in .env.production.");
 	const resend = dryRun ? null : new Resend(apiKey);
 	const database = new URL(databaseUrl).host;
 
@@ -107,7 +106,7 @@ async function main() {
 		res.end(
 			`<meta charset="utf-8"><title>Announcement preview</title>` +
 				`<body style="margin:0;font-family:sans-serif">` +
-				`<div style="padding:12px 16px;background:#eee">From: ${escapeHtml(from)}<br>` +
+				`<div style="padding:12px 16px;background:#eee">From: ${escapeHtml(FROM)}<br>` +
 				`<b>Subject: ${escapeHtml(draft.subject)}</b></div>` +
 				`<iframe src="/email" style="border:0;width:100%;height:85vh"></iframe>`,
 		);
@@ -141,8 +140,8 @@ async function main() {
 		for (;;) {
 			if (draft[field]) console.log(`Current: ${draft[field]}\n(Enter keeps it)`);
 			const value = await ask();
-			if (value === ":back") return false;
-			if (value.startsWith(":")) {
+			if (value === "--back") return false;
+			if (value.startsWith("--")) {
 				console.log("Unknown command.");
 				continue;
 			}
@@ -155,17 +154,17 @@ async function main() {
 	async function bodyStep(): Promise<boolean> {
 		console.log("Type or paste the body. A blank line starts a new paragraph.");
 		console.log('Finish with a single "." on its own line. "Love, Laurel" is added for you.');
-		if (draft.body) console.log(`\nCurrent:\n${draft.body}\n\n(Enter keeps it; :edit changes it)`);
+		if (draft.body) console.log(`\nCurrent:\n${draft.body}\n\n(Enter keeps it; --edit changes it)`);
 		const typed: string[] = [];
 		for (;;) {
 			const line = await readLine();
 			const command = line.trim();
-			if (command === ":back") return false;
-			if (command === ":edit") {
+			if (command === "--back") return false;
+			if (command === "--edit") {
 				await writeFile(bodyFile, typed.join("\n") || draft.body);
 				open("-t", bodyFile);
 				console.log(`Editing ${bodyFile}\nSave the file, then press Enter here.`);
-				if ((await ask()) === ":back") return false;
+				if ((await ask()) === "--back") return false;
 				draft.body = (await readFile(bodyFile, "utf8")).trim();
 			} else if (command === "" && !typed.length && draft.body) {
 				return true;
@@ -206,59 +205,59 @@ async function main() {
 				header(2, "Title", "the body.", []);
 				step = (await lineStep("title")) ? after(step) : previewed ? STEP.preview : STEP.subject;
 			} else if (step === STEP.body) {
-				header(3, "Body", "preview it in your browser.", [". (done)", ":edit (open in editor)"]);
+				header(3, "Body", "preview it in your browser.", [". (done)", "--edit (open in editor)"]);
 				step = (await bodyStep()) ? STEP.preview : previewed ? STEP.preview : STEP.title;
 			} else if (step === STEP.preview) {
 				previewed = true;
 				await renderDraft();
 				header(4, "Preview", "Enter to continue to recipients.", [
-					":open",
-					":subject",
-					":title",
-					":body",
-					":test (email yourself a copy)",
+					"--open",
+					"--subject",
+					"--title",
+					"--body",
+					"--test (email yourself a copy)",
 				]);
 				console.log(`Preview: ${previewUrl}   (refresh after edits)`);
 				const command = await ask();
 				if (command === "") step = STEP.recipients;
-				else if (command === ":open") open(previewUrl);
-				else if (command === ":subject") step = STEP.subject;
-				else if (command === ":title") step = STEP.title;
-				else if (command === ":body" || command === ":back") step = STEP.body;
-				else if (command === ":test") {
+				else if (command === "--open") open(previewUrl);
+				else if (command === "--subject") step = STEP.subject;
+				else if (command === "--title") step = STEP.title;
+				else if (command === "--body" || command === "--back") step = STEP.body;
+				else if (command === "--test") {
 					console.log("Send the test to which address? (Enter cancels)");
 					const to = await ask();
-					if (!to || to.startsWith(":")) continue;
+					if (!to || to.startsWith("--")) continue;
 					if (!resend) {
 						console.log("Dry run: test not sent.");
 						continue;
 					}
-					const { error } = await resend.emails.send({ from, to, subject: `[TEST] ${draft.subject}`, html, text });
+					const { error } = await resend.emails.send({ from: FROM, to, subject: `[TEST] ${draft.subject}`, html, text });
 					console.log(error ? `✗ Test failed: ${error.message}` : `✓ Test sent to ${to}.`);
 				} else console.log("Unknown command.");
 			} else if (step === STEP.recipients) {
 				const { valid, invalid } = await readRecipients();
-				header(5, "Recipients", "Enter to review and confirm.", [":open (edit the CSV)", ":reload"]);
+				header(5, "Recipients", "Enter to review and confirm.", ["--open (edit the CSV)", "--reload"]);
 				console.log(`${valid.length} recipient(s) from ${database}`);
 				console.log(`CSV: ${csvFile}`);
-				console.log("Remove any test or bot accounts, save, then :reload. Keep email as the first column.");
+				console.log("Remove any test or bot accounts, save, then --reload. Keep email as the first column.");
 				if (invalid.length) console.log(`Skipping invalid: ${invalid.join(", ")}`);
 				const command = await ask();
 				if (command === "" && valid.length) step = STEP.confirm;
 				else if (command === "") console.log("No recipients to send to.");
-				else if (command === ":open") open("-t", csvFile);
-				else if (command === ":back") step = STEP.preview;
-				else if (command !== ":reload") console.log("Unknown command.");
+				else if (command === "--open") open("-t", csvFile);
+				else if (command === "--back") step = STEP.preview;
+				else if (command !== "--reload") console.log("Unknown command.");
 			} else {
 				const { valid } = await readRecipients();
-				header(6, "Confirm", 'type "send" to email everyone below. This can\'t be undone.', ["send", ":replyto"]);
-				console.log(`  Database : ${database}`);
-				console.log(`  From     : ${from}`);
-				console.log(`  Reply-To : ${draft.replyTo || "(none — replies go to the From address; set with :replyto)"}`);
-				console.log(`  Subject  : ${draft.subject}`);
-				console.log(`  Title    : ${draft.title}`);
-				console.log(`  Preview  : ${previewUrl}`);
-				console.log(`  To       : ${valid.length} recipient(s)\n`);
+				header(6, "Confirm", 'type "send" to email everyone below. This can\'t be undone.', ["send", "--replyto"]);
+				console.log(`  Database: ${database}`);
+				console.log(`  From:     ${FROM}`);
+				console.log(`  Reply-To: ${draft.replyTo || "(none — replies may not reach you; set with --replyto)"}`);
+				console.log(`  Subject:  ${draft.subject}`);
+				console.log(`  Title:    ${draft.title}`);
+				console.log(`  Preview:  ${previewUrl}`);
+				console.log(`  To:       ${valid.length} recipient(s)\n`);
 				valid.forEach((r, i) => console.log(`  ${String(i + 1).padStart(3)}. ${r.email}`));
 				console.log("");
 				if (valid.length > DAILY_LIMIT) {
@@ -266,13 +265,13 @@ async function main() {
 				}
 
 				const command = await ask();
-				if (command === ":back") step = STEP.recipients;
-				else if (command === ":replyto") {
+				if (command === "--back") step = STEP.recipients;
+				else if (command === "--replyto") {
 					console.log("Reply-To address (Enter clears it):");
 					const value = await ask();
 					if (!value || validateEmail(value)) draft.replyTo = value;
 					else console.log("Not a valid email.");
-				} else if (command !== "send") console.log('Nothing sent. Type "send", :back, or :quit.');
+				} else if (command !== "send") console.log('Nothing sent. Type "send", --back, or --quit.');
 				else if (!valid.length) console.log("No recipients to send to.");
 				else if (!resend) {
 					console.log(`\n✓ Dry run complete: would have sent to ${valid.length}. Nothing was sent.\n`);
@@ -283,7 +282,7 @@ async function main() {
 						await sendAnnouncement(
 							resend,
 							valid,
-							{ from, replyTo: draft.replyTo || undefined, subject: draft.subject, html, text },
+							{ from: FROM, replyTo: draft.replyTo || undefined, subject: draft.subject, html, text },
 							{
 								isCancelled: () => cancelled,
 								onProgress: (sent) => console.log(`  ${sent}/${valid.length} sent`),
