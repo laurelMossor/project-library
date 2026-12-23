@@ -4,6 +4,7 @@
  */
 import { describe, test, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { EventHosts } from "@/lib/components/event/EventHosts";
 import type { EventHostList } from "@/lib/types/event";
 
@@ -18,8 +19,17 @@ vi.mock("@/lib/contexts/ActiveProfileContext", () => ({
 	useActiveProfile: () => ({ currentUser: { id: "me" } }),
 }));
 vi.mock("@/lib/components/profile/ProfileTag", () => ({
-	ProfileTag: ({ entity }: { entity: { name?: string; displayName?: string; handle?: string } }) => (
-		<span>{entity.displayName ?? entity.name ?? entity.handle}</span>
+	ProfileTag: ({
+		entity,
+		actions,
+	}: {
+		entity: { name?: string; displayName?: string; handle?: string };
+		actions?: ReactNode;
+	}) => (
+		<span>
+			{entity.displayName ?? entity.name ?? entity.handle}
+			{actions}
+		</span>
 	),
 }));
 vi.mock("@/lib/components/search/ProfileSearchDropdown", () => ({

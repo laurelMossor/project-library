@@ -194,8 +194,8 @@ test("Alice removes herself and the event passes to sam", async ({ page, browser
 
 	await page.goto(EVENT_DETAIL(event.id));
 	await page.getByRole("button", { name: "Remove me as a host" }).click();
-	await expect(page.getByText(/last host/i)).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Remove me as a host" })).toHaveCount(0, { timeout: 10_000 });
+	await expect(page.getByText(/last host/i)).toHaveCount(0);
 
 	const moved = await prisma.event.findUniqueOrThrow({
 		where: { id: event.id },
@@ -226,8 +226,9 @@ test("Sam can remove Alice as the posted-as host", async ({ page, browser }) => 
 		const samPage = await samCtx.newPage();
 		await samPage.goto(EVENT_DETAIL(event.id));
 		await samPage.getByRole("button", { name: "Remove", exact: true }).click();
+		await expect(samPage.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0, { timeout: 10_000 });
 		await expect(samPage.getByText(/last host/i)).toHaveCount(0);
-		await expect(samPage.getByRole("button", { name: "Remove me as a host" })).toBeVisible({ timeout: 10_000 });
+		await expect(samPage.getByRole("button", { name: "Remove me as a host" })).toBeVisible();
 		const moved = await prisma.event.findUniqueOrThrow({
 			where: { id: event.id },
 			select: { userId: true },
