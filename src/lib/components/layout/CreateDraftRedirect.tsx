@@ -8,13 +8,14 @@ import { NEW_IN_PARAM } from "@/lib/const/routes";
 import { markProfileSync } from "@/lib/utils/profile-sync";
 import type { DraftTarget } from "@/lib/utils/draft-placement";
 import type { ActionResult } from "@/lib/types/action";
+import { detectBrowserTimezone } from "@/lib/utils/datetime";
 
 type Props = {
 	/**
 	 * Creates an empty draft speaking as the session's profile and returns its id. `to` is the
 	 * collection it was started from (the server decides the placement — see draftPlacement).
 	 */
-	create: (input: DraftTarget & { as: string | null }) => Promise<ActionResult<string>>;
+	create: (input: DraftTarget & { as: string | null; eventTimezone?: string }) => Promise<ActionResult<string>>;
 	/** Where the new draft is edited inline. */
 	detailHref: (id: string) => string;
 	noun: "post" | "event";
@@ -46,7 +47,11 @@ function CreateDraft({ create, detailHref, noun }: Props) {
 		const key = `${activePageId ?? ""}|${to ?? ""}`;
 		if (createdFor.current === key) return;
 		createdFor.current = key;
-		run({ to, as: activePageId }).then((result) => {
+		run({
+			to,
+			as: activePageId,
+			...(noun === "event" ? { eventTimezone: detectBrowserTimezone() } : {}),
+		}).then((result) => {
 			if (!result.ok) return;
 			// Mark the draft's own page, so a draft the browsing profile can't see opens Explore.
 			markProfileSync(detailHref(result.data));

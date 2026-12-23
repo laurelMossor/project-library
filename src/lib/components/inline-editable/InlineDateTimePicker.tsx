@@ -3,24 +3,20 @@
 import { useEffect, useState } from "react";
 import { InlineEditable } from "@/lib/components/inline-editable/InlineEditable";
 import { useInlineField } from "@/lib/hooks/useInlineField";
-import { formatDateTime } from "@/lib/utils/datetime";
+import { detectBrowserTimezone, EVENT_TIMEZONE_OPTIONS } from "@/lib/utils/datetime";
+import { DEFAULT_EVENT_DURATION_MS, formatEventWhen } from "@/lib/utils/event-time";
 import { LocalDate } from "@/lib/components/ui/LocalDate";
-
-const TIMEZONE_OPTIONS = [
-	{ label: "Pacific", value: "America/Los_Angeles" },
-	{ label: "Mountain", value: "America/Denver" },
-	{ label: "Central", value: "America/Chicago" },
-	{ label: "Eastern", value: "America/New_York" },
-	{ label: "Alaska", value: "America/Anchorage" },
-	{ label: "Hawaii", value: "Pacific/Honolulu" },
-	{ label: "UTC", value: "UTC" },
-];
 
 type InlineDateTimePickerProps = {
 	eventDateTime: Date | string;
+	eventEndDateTime?: Date | string | null;
 	eventTimezone?: string | null;
 	canEdit: boolean;
 };
+
+function toDate(value: Date | string): Date {
+	return value instanceof Date ? value : new Date(value);
+}
 
 function toLocalDateTimeString(date: Date | string, timezone?: string | null): string {
 	const d = typeof date === "string" ? new Date(date) : date;
@@ -60,22 +56,20 @@ function localInputToUtc(localValue: string, timezone: string): Date {
 	return new Date(asUtcMs - offsetMs);
 }
 
-function detectBrowserTimezone(): string {
-	const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	if (TIMEZONE_OPTIONS.some(o => o.value === detected)) return detected;
-	return "America/Los_Angeles";
-}
-
 /**
  * Batched date/time picker — changes commit with the shared InlineEditSession
- * Save/Save-and-publish bar, not immediately. Removes the standalone onSave
- * prop; eventDateTime and eventTimezone flow through session.dirtyFields as
- * "eventDateTime" (UTC Date) and "eventTimezone" (string).
+ * Save/Save-and-publish bar, not immediately. eventDateTime, eventEndDateTime, and
+ * eventTimezone flow through session.dirtyFields. Adding an end defaults to two
+ * hours; moving the start keeps the duration.
  */
-export function InlineDateTimePicker({ eventDateTime, eventTimezone, canEdit }: InlineDateTimePickerProps) {
+export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTimezone, canEdit }: InlineDateTimePickerProps) {
 	const { value: currentDateTime, setValue: setDateTime } = useInlineField<Date | string>(
 		"eventDateTime",
 		eventDateTime
+	);
+	const { value: currentEnd, setValue: setEnd } = useInlineField<Date | string | null>(
+		"eventEndDateTime",
+		eventEndDateTime ?? null
 	);
 	const { value: currentTimezone, setValue: setTimezone } = useInlineField<string>(
 		"eventTimezone",
@@ -84,33 +78,62 @@ export function InlineDateTimePicker({ eventDateTime, eventTimezone, canEdit }: 
 
 	const effectiveTz = (currentTimezone as string) || detectBrowserTimezone();
 
-	// Local input state — the datetime-local string for the <input>. This is
-	// reset to match the committed/dirty value on edit-start and on cancelRevision.
 	const [isEditing, setIsEditing] = useState(false);
 	const [localValue, setLocalValue] = useState(() =>
 		toLocalDateTimeString(currentDateTime, effectiveTz)
 	);
+	const [localEndValue, setLocalEndValue] = useState(() =>
+		currentEnd ? toLocalDateTimeString(currentEnd, effectiveTz) : ""
+	);
 	const [localTz, setLocalTz] = useState(effectiveTz);
 
-	// Keep localValue in sync when the session cancels (dirtyFields cleared)
-	// or when the parent updates eventDateTime (e.g. after a save).
 	useEffect(() => {
 		if (!isEditing) {
 			setLocalValue(toLocalDateTimeString(currentDateTime, effectiveTz));
+			setLocalEndValue(currentEnd ? toLocalDateTimeString(currentEnd, effectiveTz) : "");
 			setLocalTz(effectiveTz);
 		}
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [currentDateTime, effectiveTz]);
+	}, [currentDateTime, currentEnd, effectiveTz]);
 
-	const handleLocalChange = (newLocalValue: string, newTz: string) => {
+	const applyStart = (newLocalValue: string, newTz: string) => {
 		setLocalValue(newLocalValue);
 		setLocalTz(newTz);
+		const prevStart = toDate(currentDateTime);
 		const utcDate = localInputToUtc(newLocalValue, newTz);
-		if (!isNaN(utcDate.getTime())) {
-			setDateTime(utcDate);
-			setTimezone(newTz);
+		if (isNaN(utcDate.getTime())) return;
+		setDateTime(utcDate);
+		setTimezone(newTz);
+		if (currentEnd) {
+			const duration = toDate(currentEnd).getTime() - prevStart.getTime();
+			if (Number.isFinite(duration) && duration > 0) {
+				const nextEnd = new Date(utcDate.getTime() + duration);
+				setEnd(nextEnd);
+				setLocalEndValue(toLocalDateTimeString(nextEnd, newTz));
+			}
 		}
 	};
+
+	const applyEnd = (newLocalEnd: string) => {
+		setLocalEndValue(newLocalEnd);
+		if (!newLocalEnd) return;
+		const utcEnd = localInputToUtc(newLocalEnd, localTz);
+		if (!isNaN(utcEnd.getTime())) setEnd(utcEnd);
+	};
+
+	const addEnd = () => {
+		const start = toDate(currentDateTime);
+		const nextEnd = new Date(start.getTime() + DEFAULT_EVENT_DURATION_MS);
+		setEnd(nextEnd);
+		setLocalEndValue(toLocalDateTimeString(nextEnd, localTz));
+	};
+
+	const removeEnd = () => {
+		setEnd(null);
+		setLocalEndValue("");
+	};
+
+	const timezone = (currentTimezone as string | null) || null;
 
 	return (
 		<InlineEditable
@@ -119,39 +142,72 @@ export function InlineDateTimePicker({ eventDateTime, eventTimezone, canEdit }: 
 			onEditStart={() => {
 				const tz = (currentTimezone as string) || detectBrowserTimezone();
 				setLocalValue(toLocalDateTimeString(currentDateTime, tz));
+				setLocalEndValue(currentEnd ? toLocalDateTimeString(currentEnd, tz) : "");
 				setLocalTz(tz);
 				setIsEditing(true);
 			}}
 			onCancel={() => setIsEditing(false)}
 			displayContent={
-				(currentTimezone as string | null) ? (
+				timezone ? (
 					<p className="text-lg font-medium text-rich-brown">
-						{formatDateTime(currentDateTime, currentTimezone as string)}
+						{formatEventWhen(currentDateTime, currentEnd, timezone)}
 					</p>
 				) : (
 					<LocalDate value={currentDateTime} mode="absolute" className="text-lg font-medium text-rich-brown" />
 				)
 			}
 			editContent={
-				<div className="flex items-center gap-2">
-					<input
-						type="datetime-local"
-						value={localValue}
-						onChange={(e) => handleLocalChange(e.target.value, localTz)}
-						min="1000-01-01T00:00"
-						max="9999-12-31T23:59"
-						className="flex-1 border border-gray-300 p-2 rounded text-lg"
-						autoFocus
-					/>
-					<select
-						value={localTz}
-						onChange={(e) => handleLocalChange(localValue, e.target.value)}
-						className="border border-gray-300 p-2 rounded text-sm"
-					>
-						{TIMEZONE_OPTIONS.map(({ label, value: tz }) => (
-							<option key={tz} value={tz}>{label}</option>
-						))}
-					</select>
+				<div className="flex flex-col gap-2">
+					<div className="flex items-center gap-2">
+						<input
+							type="datetime-local"
+							aria-label="Start"
+							value={localValue}
+							onChange={(e) => applyStart(e.target.value, localTz)}
+							min="1000-01-01T00:00"
+							max="9999-12-31T23:59"
+							className="flex-1 border border-gray-300 p-2 rounded text-lg"
+							autoFocus
+						/>
+						<select
+							aria-label="Time zone"
+							value={localTz}
+							onChange={(e) => applyStart(localValue, e.target.value)}
+							className="border border-gray-300 p-2 rounded text-sm"
+						>
+							{EVENT_TIMEZONE_OPTIONS.map(({ label, value: tz }) => (
+								<option key={tz} value={tz}>{label}</option>
+							))}
+						</select>
+					</div>
+					{currentEnd ? (
+						<div className="flex items-center gap-2">
+							<input
+								type="datetime-local"
+								aria-label="End"
+								value={localEndValue}
+								onChange={(e) => applyEnd(e.target.value)}
+								min="1000-01-01T00:00"
+								max="9999-12-31T23:59"
+								className="flex-1 border border-gray-300 p-2 rounded text-lg"
+							/>
+							<button
+								type="button"
+								onClick={removeEnd}
+								className="text-sm font-medium text-misty-forest hover:text-rich-brown"
+							>
+								Remove
+							</button>
+						</div>
+					) : (
+						<button
+							type="button"
+							onClick={addEnd}
+							className="self-start text-sm font-medium text-misty-forest hover:text-rich-brown"
+						>
+							Add end time
+						</button>
+					)}
 				</div>
 			}
 		/>

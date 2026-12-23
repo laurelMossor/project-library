@@ -97,7 +97,7 @@ describe("createPost guards", () => {
   test("rejects an event update when the caller cannot edit the event", async () => {
     vi.mocked(canEditContent).mockResolvedValue(false);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "someone-else", pageId: null, asPageId: null, showOnAuthorProfile: false,
+      userId: "someone-else", pageId: null, asPageId: null, showOnAuthorProfile: false, status: "PUBLISHED",
     } as never);
     await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(
       /own events/
@@ -109,7 +109,7 @@ describe("createPost guards", () => {
     vi.mocked(canEditContent).mockResolvedValue(true);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
       userId: "host", pageId: "secret-page", asPageId: null, showOnAuthorProfile: false,
-      contentVisibility: "FOLLOWERS_ONLY",
+      contentVisibility: "FOLLOWERS_ONLY", status: "PUBLISHED",
     } as never);
     await createPost("u1", { content: "x", eventId: "e1", pageId: "public-page", showOnAuthorProfile: true });
     expect(prisma.post.create).toHaveBeenCalledWith(
@@ -131,11 +131,37 @@ describe("createPost guards", () => {
       contentVisibility: "LISTED",
     } as never);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false, contentVisibility: "LISTED",
+      userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false, contentVisibility: "LISTED", status: "PUBLISHED",
     } as never);
     await expect(createPost("u1", { content: "x", parentPostId: "p1" })).rejects.toBeInstanceOf(PostForbiddenError);
     await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toBeInstanceOf(PostForbiddenError);
     expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("refuses an update on a draft event", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      userId: "u1", pageId: null, asPageId: null, showOnAuthorProfile: false, status: "DRAFT",
+    } as never);
+    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(/published event/);
+    expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("refuses a reply to an event update", async () => {
+    vi.mocked(prisma.post.findUnique).mockResolvedValue({
+      id: "u1", parentPostId: null, eventId: "e1", userId: "u1", pageId: null,
+    } as never);
+    await expect(createPost("u1", { content: "x", parentPostId: "u1" })).rejects.toThrow(/event update/);
+  });
+
+  test("an event update is born published", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      userId: "host", pageId: null, asPageId: null, showOnAuthorProfile: false,
+      contentVisibility: "LISTED", status: "PUBLISHED",
+    } as never);
+    await createPost("u1", { content: "x", eventId: "e1" });
+    expect(prisma.post.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "PUBLISHED" }) }),
+    );
   });
 
   test("a standalone post writes the client pageId null and derived visibility", async () => {

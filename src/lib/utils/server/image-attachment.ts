@@ -51,10 +51,10 @@ export async function canManageAttachmentTarget(
 		case AttachmentTarget.EVENT: {
 			const event = await prisma.event.findUnique({ where: { id: targetId }, select: { userId: true, pageId: true, asPageId: true } });
 			if (!event) return false;
-			return canEditContent(userId, event);
+			return canEditContent(userId, { ...event, eventId: targetId });
 		}
 		case AttachmentTarget.POST: {
-			const post = await prisma.post.findUnique({ where: { id: targetId }, select: { userId: true, pageId: true, asPageId: true } });
+			const post = await prisma.post.findUnique({ where: { id: targetId }, select: { userId: true, pageId: true, asPageId: true, eventId: true } });
 			if (!post) return false;
 			return canEditContent(userId, post);
 		}

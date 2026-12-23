@@ -10,6 +10,30 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ---
 
+## Unreleased — Invite-only events and sharing
+
+- **Invite only** — an event visibility that opens with the link (or an invite) and stays off Explore and the host's profile. Hosts invite by profile or email.
+- **Share** — Share uses the device sheet when it exists, otherwise copies the link. Event pages send Open Graph title, description, and cover image.
+
+## Unreleased — Event hosts
+
+- **Co-hosts** — add people who can edit one event. A personal event's last host can't leave; deleting an account passes it to another host when there is one. Page-posted events keep the page.
+
+## Unreleased — Event reminders
+
+- **Going reminder** — everyone Going hears about it in the 24 hours before start, members in the Events digest and guests by email. Moving the start more than a day out lets the reminder fire again.
+
+## Unreleased — Attendance limit and waitlist
+
+- **Attendance limit** — optional, 1–10,000. Counts show spots left, or Full and how many are waiting.
+- **Waitlist** — a Going RSVP that doesn't fit waits in line; the first party that fits gets a freed spot. Plus-ones that wouldn't fit are refused. Lowering the limit demotes nobody.
+
+## Unreleased — Event end time and calendar
+
+- **End time** — optional, after the start; moving the start keeps the duration. An event is past when it ends (or two hours after it starts, if there's no end).
+- **Add to calendar** — Google, or Apple / Outlook via an .ics download. Emails can use a signed calendar token.
+- **Time zone on new drafts** — the browser's zone; publishing requires one. Existing events without a zone are Pacific.
+
 ## Unreleased — A visibility for each draft
 
 - **Choose who can see a draft** — Listed, Unlisted, or Followers only, on the draft, as the form shows it. Save and Publish send that choice. A member post can't reach more people than its page allows.

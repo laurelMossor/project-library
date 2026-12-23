@@ -7,7 +7,7 @@ const tx = {
 	event: { findMany: vi.fn(), updateMany: vi.fn() },
 	message: { updateMany: vi.fn() },
 	comment: { updateMany: vi.fn() },
-	rsvp: { findMany: vi.fn(), update: vi.fn() },
+	rsvp: { findMany: vi.fn(), update: vi.fn(), groupBy: vi.fn() },
 	rsvpGuest: { updateMany: vi.fn() },
 	image: { findMany: vi.fn() },
 	conversationParticipant: { findMany: vi.fn() },
@@ -24,6 +24,10 @@ vi.mock("@/lib/utils/server/permission", () => ({
 	getSoleAdminPages: vi.fn(),
 	getSuccessorAdminIds: vi.fn(),
 	lockPageAdminChanges: vi.fn(),
+	lockAdminChanges: vi.fn(),
+}));
+vi.mock("@/lib/utils/server/event", () => ({
+	passPersonalEventTo: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/page", () => ({
 	deletePage: vi.fn(),
@@ -37,6 +41,7 @@ vi.mock("@/lib/utils/server/image-attachment", () => ({
 import { AccountDeleteConflict, deleteAccount, SetupAlreadyFinished } from "@/lib/utils/server/user";
 import { getSoleAdminPages, getSuccessorAdminIds } from "@/lib/utils/server/permission";
 import { deletePage } from "@/lib/utils/server/page";
+import { passPersonalEventTo } from "@/lib/utils/server/event";
 
 function emptyReads() {
 	tx.page.findMany.mockResolvedValue([]);
@@ -109,5 +114,27 @@ describe("deleteAccount decisions", () => {
 		expect(deletePage).not.toHaveBeenCalled();
 		expect(tx.page.updateMany).not.toHaveBeenCalled();
 		expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: "u1" } });
+	});
+
+	test("a personal event with another host is passed on instead of blocked", async () => {
+		vi.mocked(getSoleAdminPages).mockResolvedValue([]);
+		tx.event.findMany
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([{
+				id: "ev1",
+				status: "PUBLISHED",
+				cancelledAt: null,
+				eventDateTime: new Date("2027-01-01T18:00:00Z"),
+				eventEndDateTime: null,
+			}])
+			.mockResolvedValueOnce([]);
+		tx.rsvp.groupBy.mockResolvedValue([{ eventId: "ev1", _count: { _all: 3 } }]);
+		vi.mocked(getSuccessorAdminIds)
+			.mockResolvedValueOnce(new Map())
+			.mockResolvedValueOnce(new Map([["ev1", "u2"]]));
+
+		await expect(deleteAccount("u1", [])).resolves.toEqual([]);
+		expect(passPersonalEventTo).toHaveBeenCalledWith("ev1", "u2", tx);
+		expect(tx.user.delete).toHaveBeenCalled();
 	});
 });

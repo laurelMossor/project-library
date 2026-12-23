@@ -88,18 +88,22 @@ async function parentOf(userId: string, data: CreatePostData): Promise<(ContentP
 	if (data.parentPostId) {
 		const parentPost = await prisma.post.findUnique({
 			where: { id: data.parentPostId },
-			select: { ...parentFields, parentPostId: true },
+			select: { ...parentFields, parentPostId: true, eventId: true },
 		});
 		if (!parentPost) throw new PostInputError("Parent post not found");
 		if (parentPost.parentPostId) throw new PostInputError("Cannot nest posts more than one level deep");
+		if (parentPost.eventId) throw new PostInputError("Can't reply to an event update");
 		if (!(await canEditContent(userId, parentPost))) throw new PostInputError("You can only add updates to your own posts");
-		return parentPost;
+		const { eventId: _eventId, ...placement } = parentPost;
+		return placement;
 	}
 	if (data.eventId) {
-		const event = await prisma.event.findUnique({ where: { id: data.eventId }, select: parentFields });
+		const event = await prisma.event.findUnique({ where: { id: data.eventId }, select: { ...parentFields, status: true } });
 		if (!event) throw new PostInputError("Event not found");
-		if (!(await canEditContent(userId, event))) throw new PostInputError("You can only add updates to your own events");
-		return event;
+		if (event.status !== "PUBLISHED") throw new PostInputError("Updates can only be posted on a published event");
+		if (!(await canEditContent(userId, { ...event, eventId: event.id }))) throw new PostInputError("You can only add updates to your own events");
+		const { status: _status, ...placement } = event;
+		return placement;
 	}
 	return null;
 }
@@ -155,9 +159,9 @@ export async function createPost(
 			tags: data.tags || [],
 			topics: data.topics || [],
 			contentVisibility,
-			// Posts are born DRAFT (schema default) and published via updatePost.
-			// isDraft is explicit only for clarity at the draft-then-edit entry point.
-			...(data.isDraft ? { status: "DRAFT" as const } : {}),
+			// Event updates are born published. Everything else starts as a draft
+			// (schema default) and is published via updatePost.
+			...(data.eventId ? { status: "PUBLISHED" as const } : data.isDraft ? { status: "DRAFT" as const } : {}),
 		},
 		select: postWithUserFields,
 	});

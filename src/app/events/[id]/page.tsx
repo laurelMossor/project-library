@@ -1,6 +1,10 @@
-import { getEventVisibleTo } from "@/lib/utils/server/event";
+import { getEventVisibleTo, listEventHosts, listEventInvites } from "@/lib/utils/server/event";
+import type { Metadata } from "next";
+import { absoluteUrl } from "@/lib/utils/server/url";
+import { EVENT_DETAIL } from "@/lib/const/routes";
 import { getUserById } from "@/lib/utils/server/user";
-import { getRsvpByEmail, getRsvpCounts, getRsvpsByEvent } from "@/lib/utils/server/rsvp";
+import { getRsvpByEmail, getRsvpCounts, getRsvpsByEvent, getWaitlistPosition } from "@/lib/utils/server/rsvp";
+import { getAnonymousRsvp } from "@/lib/utils/server/rsvp-access";
 import { getEventComments } from "@/lib/utils/server/comment";
 import { auth } from "@/lib/auth";
 import { notFound } from "next/navigation";
@@ -8,12 +12,50 @@ import { EventPageClient } from "@/lib/components/event/EventPageClient";
 import { getUserDisplayName } from "@/lib/types/user";
 import type { RsvpStatus } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
-import { getViewerContext, isContentOwner, postedOnProfileFor, voicesThatCanView } from "@/lib/utils/server/visibility";
-import { canEditContent, canModerateContent } from "@/lib/utils/server/permission";
+import { getViewerContext, isContentOwner, postedOnProfileFor, UNAUTHED_VIEWER, voicesThatCanView } from "@/lib/utils/server/visibility";
+import { canEditContent, canModerateContent, contentAuthority } from "@/lib/utils/server/permission";
 
 type Props = {
 	params: Promise<{ id: string }>;
 };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+	const { id } = await params;
+	const viewer = await getViewerContext();
+	const [forViewer, unauthed] = viewer.userId
+		? await Promise.all([
+			getEventVisibleTo(id, viewer),
+			getEventVisibleTo(id, UNAUTHED_VIEWER),
+		])
+		: await getEventVisibleTo(id, UNAUTHED_VIEWER).then((event) => [event, event] as const);
+
+	if (!forViewer) return { title: "Event" };
+
+	const title = forViewer.title?.trim() || "Event";
+	const ogTitle = unauthed?.title?.trim() || "Event";
+	const description = unauthed?.content?.trim() || unauthed?.location || undefined;
+	const image = unauthed?.images[0]?.url;
+	const url = absoluteUrl(EVENT_DETAIL(id));
+	const hideFromIndex = !unauthed || unauthed.contentVisibility === "INVITE_ONLY";
+	return {
+		title,
+		description: unauthed ? description : undefined,
+		robots: hideFromIndex ? { index: false, follow: false } : undefined,
+		openGraph: {
+			title: ogTitle,
+			description,
+			url,
+			type: "website",
+			images: image ? [{ url: image }] : undefined,
+		},
+		twitter: {
+			card: image ? "summary_large_image" : "summary",
+			title: ogTitle,
+			description,
+			images: image ? [image] : undefined,
+		},
+	};
+}
 
 export default async function EventDetailPage({ params }: Props) {
 	const { id } = await params;
@@ -22,7 +64,7 @@ export default async function EventDetailPage({ params }: Props) {
 	if (!event) notFound();
 
 	// Once it's visible, the edit controls come from the person's roles.
-	const authority = { userId: event.userId, asPageId: event.asPageId, pageId: event.pageId };
+	const authority = contentAuthority({ ...event, eventId: event.id });
 	const [canEdit, canModerate, isOrganizer] = session?.user?.id
 		? await Promise.all([
 			canEditContent(session.user.id, authority),
@@ -37,25 +79,41 @@ export default async function EventDetailPage({ params }: Props) {
 	let initialGuestName: string | null | undefined;
 	let initialHasPlusOne: boolean | undefined;
 	let memberUser: CardUser | undefined;
+	let recognizedName: string | undefined;
+	let waitlistPosition: number | null = null;
 
-	// For published events, pre-fill RSVP and surface any existing RSVP for logged-in users
-	if (session?.user?.id && event.status === "PUBLISHED") {
-		const user = await getUserById(session.user.id);
-		if (user) {
-			initialName = getUserDisplayName(user);
-			initialEmail = user.email;
-			memberUser = {
-				id: user.id,
-				handle: user.handle,
-				displayName: user.displayName,
-				avatarImageId: user.avatarImageId,
-				avatarImage: user.avatarImage,
-			};
-			const existingRsvp = await getRsvpByEmail(id, user.email);
-			if (existingRsvp) {
-				existingRsvpStatus = existingRsvp.status;
-				initialHasPlusOne = existingRsvp.guests.length > 0;
-				initialGuestName = existingRsvp.guests[0]?.name ?? null;
+	// For published events, pre-fill RSVP: the signed-in account, or a recognized anonymous cookie.
+	if (event.status === "PUBLISHED") {
+		if (session?.user?.id) {
+			const user = await getUserById(session.user.id);
+			if (user) {
+				initialName = getUserDisplayName(user);
+				initialEmail = user.email;
+				memberUser = {
+					id: user.id,
+					handle: user.handle,
+					displayName: user.displayName,
+					avatarImageId: user.avatarImageId,
+					avatarImage: user.avatarImage,
+				};
+				const existingRsvp = await getRsvpByEmail(id, user.email);
+				if (existingRsvp) {
+					existingRsvpStatus = existingRsvp.status;
+					initialHasPlusOne = existingRsvp.guests.length > 0;
+					initialGuestName = existingRsvp.guests[0]?.name ?? null;
+					waitlistPosition = await getWaitlistPosition(id, existingRsvp);
+				}
+			}
+		} else {
+			const anon = await getAnonymousRsvp(id);
+			if (anon) {
+				initialName = anon.name;
+				initialEmail = anon.email;
+				existingRsvpStatus = anon.status;
+				initialHasPlusOne = anon.guests.length > 0;
+				initialGuestName = anon.guests[0]?.name ?? null;
+				recognizedName = anon.name;
+				waitlistPosition = await getWaitlistPosition(id, anon);
 			}
 		}
 	}
@@ -65,12 +123,14 @@ export default async function EventDetailPage({ params }: Props) {
 	// event: yourself with your roles, or the page that speaks it — not some other page you act as.
 	const isPublished = event.status === "PUBLISHED";
 	const draft = canEdit && event.status === "DRAFT";
-	const [comments, rsvpCounts, rsvps, commentVoices, postedOn] = await Promise.all([
+	const [comments, rsvpCounts, rsvps, commentVoices, postedOn, hosts, invites] = await Promise.all([
 		isPublished ? getEventComments(id) : [],
 		isPublished ? getRsvpCounts(id) : null,
 		isPublished && isOrganizer ? getRsvpsByEvent(id) : null,
 		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "EVENT", id }) : Promise.resolve([]),
 		draft ? postedOnProfileFor(event, viewer) : Promise.resolve(null),
+		listEventHosts(id),
+		canEdit ? listEventInvites(id) : Promise.resolve([]),
 	]);
 
 	return (
@@ -86,10 +146,14 @@ export default async function EventDetailPage({ params }: Props) {
 			initialGuestName={initialGuestName}
 			initialHasPlusOne={initialHasPlusOne}
 			memberUser={memberUser}
+			recognizedName={recognizedName}
+			waitlistPosition={waitlistPosition}
 			rsvpCounts={rsvpCounts}
 			rsvps={rsvps}
 			commentVoices={commentVoices}
 			postedOn={postedOn}
+			hosts={hosts}
+			invites={invites}
 		/>
 	);
 }

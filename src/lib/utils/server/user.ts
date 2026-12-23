@@ -1,11 +1,13 @@
 // ⚠️ SERVER-ONLY: This file uses prisma (database client)
 // Do not import this in client components! Only use in API routes, server components, or "use server" functions.
 
-import { AttachmentTarget } from "@prisma/client";
+import { AttachmentTarget, ResourceType } from "@prisma/client";
 import { prisma } from "./prisma";
 import { profileElementFields } from "./profile-element";
-import { getSoleAdminPages, getSuccessorAdminIds, lockPageAdminChanges } from "./permission";
+import { getSoleAdminPages, getSuccessorAdminIds, lockAdminChanges, lockPageAdminChanges } from "./permission";
 import { DomainError } from "./domain-error";
+import { needsCancelBeforeDelete } from "@/lib/utils/event-time";
+import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 import { removeStoragePaths } from "./storage";
 // page.ts and image-attachment.ts reach back here through fields.ts → publicUserEmbedFields.
 // Import them inside deleteAccount so this module can finish loading first.
@@ -264,7 +266,9 @@ export async function deleteAccount(
 ): Promise<string[]> {
 	const { deleteConversationsIfEmpty, deletePage } = await import("./page");
 	const { collectOrphanedImages, detachAllForTargets } = await import("./image-attachment");
-	return prisma.$transaction(async (tx) => {
+	const { passPersonalEventTo } = await import("./event");
+	const goingEventIds: string[] = [];
+	const paths = await prisma.$transaction(async (tx) => {
 		// Blocks a new page or post by this user until the transaction ends. Their
 		// foreign keys need a share lock on this row.
 		await tx.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
@@ -380,11 +384,44 @@ export async function deleteAccount(
 			data: { content: "", deletedAs: "USER", authorId: null },
 		});
 
-		const rsvps = await tx.rsvp.findMany({ where: { userId }, select: { id: true } });
+		const personalEvents = await tx.event.findMany({
+			where: { userId, asPageId: null },
+			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		});
+		if (personalEvents.length > 0) {
+			const eventIds = personalEvents.map((e) => e.id);
+			for (const eventId of eventIds) await lockAdminChanges(eventId, ResourceType.EVENT, tx);
+			const eventSuccessors = await getSuccessorAdminIds(eventIds, userId, tx, ResourceType.EVENT);
+			const counts = await tx.rsvp.groupBy({
+				by: ["eventId"],
+				where: { eventId: { in: eventIds }, status: { in: [...ATTENDEE_STATUSES] } },
+				_count: { _all: true },
+			});
+			const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
+			for (const event of personalEvents) {
+				const successor = eventSuccessors.get(event.id);
+				if (successor) {
+					await passPersonalEventTo(event.id, successor, tx);
+					continue;
+				}
+				if (needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 })) {
+					throw new DomainError("Cancel it or add a host first.");
+				}
+			}
+		}
+
+		const rsvps = await tx.rsvp.findMany({ where: { userId }, select: { id: true, eventId: true, status: true } });
 		for (const rsvp of rsvps) {
+			if (rsvp.status === "GOING") goingEventIds.push(rsvp.eventId);
 			await tx.rsvp.update({
 				where: { id: rsvp.id },
-				data: { name: "[user deleted]", email: `deleted-${rsvp.id}@deleted.invalid`, userId: null },
+				data: {
+					name: "[user deleted]",
+					email: `deleted-${rsvp.id}@deleted.invalid`,
+					userId: null,
+					status: "CANT_MAKE_IT",
+					statusChangedAt: new Date(),
+				},
 			});
 			await tx.rsvpGuest.updateMany({ where: { rsvpId: rsvp.id }, data: { name: null } });
 		}
@@ -406,5 +443,12 @@ export async function deleteAccount(
 		await deleteConversationsIfEmpty(participations.map((row) => row.conversationId), tx);
 		return paths;
 	}, { timeout: 30_000, maxWait: 10_000 });
+	if (goingEventIds.length > 0) {
+		const { promoteAfterCapacityChange } = await import("./rsvp");
+		for (const eventId of new Set(goingEventIds)) {
+			await promoteAfterCapacityChange(eventId);
+		}
+	}
+	return paths;
 }
 

@@ -19,7 +19,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", () => ({
   canPostAsPage: vi.fn(),
   canEditContent: vi.fn().mockResolvedValue(true),
+  canPlaceContent: vi.fn().mockResolvedValue(true),
   canModerateContent: vi.fn(),
+  contentAuthority: (row: unknown) => row,
+  grantPermission: vi.fn(),
+  revokePermission: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/storage", () => ({ removeStoragePaths: vi.fn() }));
@@ -29,7 +33,7 @@ import { prisma } from "@/lib/utils/server/prisma";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 
 const patch = (data: unknown) => updateEvent({
-  userId: "member", actingPageId: null, ownUserIds: ["member"], memberPageIds: [], canPostAsPageIds: [],
+  userId: "member", actingPageId: null, ownUserIds: ["member"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [],
 }, "ev1", data);
 
 beforeEach(() => {
@@ -73,6 +77,13 @@ describe("updateEvent pins", () => {
 describe("updateEvent field checks", () => {
   test("a bad timezone is refused before any write", async () => {
     await expect(patch({ eventTimezone: "Nope" })).rejects.toThrow();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  test("an end at or before the start is refused", async () => {
+    await expect(patch({ eventEndDateTime: new Date("2026-06-01T18:00:00Z") })).rejects.toThrow(
+      "Event end must be after the start",
+    );
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

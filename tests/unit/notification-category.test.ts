@@ -28,6 +28,13 @@ describe("NOTIFICATION_TYPE_TO_CATEGORY", () => {
 	test("comments and RSVPs map to their own categories", () => {
 		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.COMMENT]).toBe(NotificationCategory.COMMENTS);
 		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.RSVP]).toBe(NotificationCategory.RSVPS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_UPDATE]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_CHANGED]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_CANCELLED]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.SPOT_OPENED]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_REMINDER]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_HOST_ADDED]).toBe(NotificationCategory.EVENTS);
+		expect(NOTIFICATION_TYPE_TO_CATEGORY[NotificationType.EVENT_INVITED]).toBe(NotificationCategory.EVENTS);
 	});
 });
 
@@ -44,5 +51,6 @@ describe("CATEGORY_EMAIL_DEFAULT", () => {
 		expect(CATEGORY_EMAIL_DEFAULT[NotificationCategory.MESSAGES]).toBe(true);
 		expect(CATEGORY_EMAIL_DEFAULT[NotificationCategory.FOLLOWS]).toBe(false);
 		expect(CATEGORY_EMAIL_DEFAULT[NotificationCategory.RSVPS]).toBe(false);
+		expect(CATEGORY_EMAIL_DEFAULT[NotificationCategory.EVENTS]).toBe(true);
 	});
 });

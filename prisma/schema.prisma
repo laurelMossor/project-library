@@ -26,6 +26,7 @@ enum ContentVisibility {
   LISTED
   UNLISTED
   FOLLOWERS_ONLY
+  INVITE_ONLY // events: open with the link or an invite; not on Explore or the host's profile
 }
 
 enum PermissionRole {
@@ -92,6 +93,7 @@ enum RsvpStatus {
   GOING
   MAYBE
   CANT_MAKE_IT
+  WAITLIST
 }
 
 // Used for ImageAttachment target typing.
@@ -122,6 +124,13 @@ enum NotificationType {
   ROLE_CHANGED // an admin changed this member's role
   MENTION // someone tagged this identity's @handle in a comment
   PAGE_ACTIVITY // a post or event was published in a page this user is a member of
+  EVENT_UPDATE // a host posted an update on an event
+  EVENT_CHANGED // an event's time or place changed
+  EVENT_CANCELLED // an event was cancelled
+  SPOT_OPENED // a waitlisted member got a going spot
+  EVENT_REMINDER // a going RSVP is reminded the event starts within 24h
+  EVENT_HOST_ADDED // someone was added as a host of an event
+  EVENT_INVITED // someone was invited to an invite-only event
 }
 
 // What a notification points at, for the deep link. A polymorphic pointer typed by this enum +
@@ -144,6 +153,7 @@ enum NotificationCategory {
   MESSAGES
   RSVPS
   PAGE_ACTIVITY
+  EVENTS
 }
 
 // DIRECT = a 1:1 thread between two identities (found by its pair); GROUP = an explicitly created,
@@ -201,6 +211,7 @@ model User {
   interests         String[]          @default([])
   location          String?
   profileVisibility ProfileVisibility @default(PUBLIC)
+  // DB CHECK users_content_visibility_not_invite_only — invite-only is events only.
   contentVisibility ContentVisibility
   avatarImageId     String?
   avatarImage       Image?            @relation("UserAvatar", fields: [avatarImageId], references: [id], onDelete: SetNull)
@@ -252,6 +263,8 @@ model User {
   notificationPreferences NotificationPreference[]
 
   rsvps Rsvp[]
+  eventInvitesReceived EventInvite[] @relation("EventInvitesReceived")
+  eventInvitesSent     EventInvite[] @relation("EventInvitesSent")
 
   @@map("users")
 }
@@ -329,6 +342,7 @@ model Page {
   interests         String[]          @default([])
   location          String?
   profileVisibility ProfileVisibility @default(PUBLIC)
+  // DB CHECK pages_content_visibility_not_invite_only — invite-only is events only.
   contentVisibility ContentVisibility
   // Membership is configuration on the page. CLOSED = no members.
   membershipPolicy  MembershipPolicy  @default(CLOSED)
@@ -488,6 +502,7 @@ model Post {
   title             String?
   content           String
   status            PostStatus        @default(DRAFT)
+  // DB CHECK posts_invite_only_event_updates — invite-only only when eventId is set.
   contentVisibility ContentVisibility
   pinnedAt          DateTime?
 
@@ -521,7 +536,7 @@ model Post {
 // - hosted by a Page (pageId set) — user must have ADMIN/EDITOR permission
 
 model Event {
-  id                  String  @id @default(cuid())
+  id                  String  @id @default(cuid(2))
   userId              String
   pageId              String? // where the event lives (its audience). Null = the author's profile.
   // Who is speaking. Null = the author. When set it equals pageId (DB CHECK
@@ -532,6 +547,7 @@ model Event {
   title             String?
   content           String
   eventDateTime     DateTime
+  eventEndDateTime  DateTime?
   eventTimezone     String?
   location          String
   latitude          Float?
@@ -539,6 +555,9 @@ model Event {
   status            EventStatus       @default(DRAFT)
   contentVisibility ContentVisibility
   pinnedAt          DateTime?
+  cancelledAt       DateTime?
+  capacity          Int?
+  reminderSentAt    DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -547,6 +566,7 @@ model Event {
   page    Page?  @relation(fields: [pageId], references: [id], onDelete: Cascade)
   updates Post[]
   rsvps   Rsvp[]
+  invites EventInvite[]
 
   comments Comment[]
 
@@ -555,6 +575,7 @@ model Event {
 
   @@index([userId, createdAt])
   @@index([pageId, createdAt])
+  @@index([eventDateTime])
   @@map("events")
 }
 
@@ -571,7 +592,8 @@ model Rsvp {
   userId  String?
   name    String
   email   String
-  status  RsvpStatus
+  status           RsvpStatus
+  statusChangedAt  DateTime    @default(now())
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -596,6 +618,27 @@ model RsvpGuest {
 
   @@index([rsvpId])
   @@map("rsvp_guests")
+}
+
+// Invite-only events: a profile and/or an email the host asked to come. The event
+// link still opens the page; this row is who was told, not a second access gate.
+model EventInvite {
+  id              String   @id @default(cuid())
+  eventId         String
+  // DB CHECK event_invites_user_xor_email — exactly one of userId / email.
+  userId          String?
+  email           String?
+  invitedByUserId String
+  createdAt       DateTime @default(now())
+
+  event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user      User? @relation("EventInvitesReceived", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy User  @relation("EventInvitesSent", fields: [invitedByUserId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@unique([eventId, email])
+  @@index([eventId])
+  @@map("event_invites")
 }
 
 // ========================

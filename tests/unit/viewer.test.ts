@@ -33,6 +33,7 @@ describe("viewer constructors", () => {
       ownUserIds: ["laurel"],
       memberPageIds: ["page-1", "page-2"],
       canPostAsPageIds: ["page-1"],
+      hostedEventIds: [],
     });
   });
 
@@ -43,12 +44,13 @@ describe("viewer constructors", () => {
       ownUserIds: [],
       memberPageIds: ["page-1"],
       canPostAsPageIds: ["page-1"],
+      hostedEventIds: [],
     });
   });
 
   test("makeViewer uses those constructors", () => {
     expect(makeViewer()).toEqual({
-      userId: null, actingPageId: null, ownUserIds: [], memberPageIds: [], canPostAsPageIds: [],
+      userId: null, actingPageId: null, ownUserIds: [], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [],
     });
     expect(makeViewer({ userId: "laurel", actingPageId: "page-1" })).toEqual(pageViewer("laurel", "page-1"));
   });

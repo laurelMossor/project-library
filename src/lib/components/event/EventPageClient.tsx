@@ -15,12 +15,18 @@ import { RsvpForm } from "@/lib/components/event/RsvpForm";
 import { RsvpCounts } from "@/lib/components/event/RsvpCounts";
 import { AttendeeList } from "@/lib/components/event/AttendeeList";
 import { ShareButton } from "@/lib/components/ui/ShareButton";
+import { AddToCalendar } from "@/lib/components/event/AddToCalendar";
 import { DeleteConfirmButton } from "@/lib/components/ui/DeleteConfirmButton";
+import { ConfirmModal } from "@/lib/components/ui/ConfirmModal";
+import { EventUpdateComposer } from "@/lib/components/event/EventUpdateComposer";
+import { EventHosts } from "@/lib/components/event/EventHosts";
+import { EventInvites } from "@/lib/components/event/EventInvites";
 import { TagsField } from "@/lib/components/tag/TagsField";
 import { EventMap } from "@/lib/components/map/EventMap";
 import { PostsList } from "@/lib/components/post/PostsList";
 import { LocationField } from "@/lib/components/map/LocationField";
-import { deleteEventAction, updateEventAction } from "@/lib/actions/event";
+import { cancelEventAction, deleteEventAction, updateEventAction } from "@/lib/actions/event";
+import { needsCancelBeforeDelete } from "@/lib/utils/event-time";
 import { useAction } from "@/lib/hooks/useAction";
 import { useDiscardEmptyDraftOnLeave } from "@/lib/hooks/useDiscardEmptyDraftOnLeave";
 import { validateEventPublishable } from "@/lib/validations";
@@ -51,6 +57,7 @@ import type { RsvpStatus, RsvpCountSummary, RsvpItem } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
 import type { SavePayload } from "@/lib/types/inline-edit";
 import type { CommentItem } from "@/lib/types/comment";
+import type { EventHostList, EventInviteItem } from "@/lib/types/event";
 
 type EventPageClientProps = {
 	event: EventItem;
@@ -64,6 +71,8 @@ type EventPageClientProps = {
 	initialGuestName?: string | null;
 	initialHasPlusOne?: boolean;
 	memberUser?: CardUser;
+	recognizedName?: string;
+	waitlistPosition?: number | null;
 	/** Server-rendered RSVP data: null until the event is published. `rsvps` is the organizer's attendee list only. */
 	rsvpCounts: RsvpCountSummary | null;
 	rsvps: RsvpItem[] | null;
@@ -71,6 +80,8 @@ type EventPageClientProps = {
 	commentVoices: (string | null)[];
 	/** Set for a draft the viewer may edit. Absent means no visibility picker. */
 	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
+	hosts: EventHostList | null;
+	invites: EventInviteItem[];
 };
 
 /**
@@ -89,19 +100,35 @@ function EventPageContent({
 	initialGuestName,
 	initialHasPlusOne,
 	memberUser,
+	recognizedName,
+	waitlistPosition,
 	rsvpCounts,
 	rsvps,
 	postedOn,
+	hosts,
+	invites,
 }: Omit<EventPageClientProps, "comments" | "commentVoices">) {
 	const router = useRouter();
 	const { currentUser } = useActiveProfile();
 	const editSession = useInlineEditSession();
 	const { run: saveEvent } = useAction(updateEventAction);
 	const { run: removeEvent } = useAction(deleteEventAction);
+	const { run: cancel, pending: cancelling, error: cancelError } = useAction(cancelEventAction);
 	const [editingField, setEditingField] = useState<string | null>(null);
+	const [cancelOpen, setCancelOpen] = useState(false);
+	const [updatesReloadKey, setUpdatesReloadKey] = useState(0);
 
 	const isDraft = event.status === "DRAFT";
 	const isPublished = event.status === "PUBLISHED";
+	const isCancelled = Boolean(event.cancelledAt);
+	const attendeeCount = (rsvpCounts?.going ?? 0) + (rsvpCounts?.maybe ?? 0) + (rsvpCounts?.waitlist ?? 0);
+	const mustCancelBeforeDelete = needsCancelBeforeDelete({
+		status: event.status,
+		cancelledAt: event.cancelledAt,
+		eventDateTime: event.eventDateTime,
+		eventEndDateTime: event.eventEndDateTime,
+		attendeeCount,
+	});
 	const [isEditing, setIsEditing] = useState(isDraft);
 	const [coverModalOpen, setCoverModalOpen] = useState(false);
 	const [coverLightboxOpen, setCoverLightboxOpen] = useState(false);
@@ -124,6 +151,7 @@ function EventPageContent({
 	const { value: latValue, setValue: setLat } = useInlineField<number | null>("latitude", event.latitude);
 	const { value: lngValue, setValue: setLng } = useInlineField<number | null>("longitude", event.longitude);
 	const { value: visibility, setValue: setVisibility } = useInlineField<ContentVisibility>("contentVisibility", event.contentVisibility);
+	const { value: capacity, setValue: setCapacity } = useInlineField<number | null>("capacity", event.capacity ?? null);
 
 	// Close any open field when editing ends (cancel reverts values automatically
 	// because dirtyFields clears and useInlineField reads from it).
@@ -221,6 +249,7 @@ function EventPageContent({
 				{/* Date & time — batched into session via useInlineField */}
 				<InlineDateTimePicker
 					eventDateTime={event.eventDateTime}
+					eventEndDateTime={event.eventEndDateTime}
 					eventTimezone={event.eventTimezone}
 					canEdit={canEdit && isEditing}
 				/>
@@ -256,6 +285,7 @@ function EventPageContent({
 										onChange={setVisibility}
 										postedOn={postedOn}
 										speaker={whoIsSpeaking({ pageId: event.pageId, asPageId: event.asPageId ?? null })}
+										kind="event"
 									/>
 								)}
 							</div>
@@ -274,7 +304,13 @@ function EventPageContent({
 					</div>
 
 					<div className="flex flex-wrap gap-3 items-center">
-						{isPublished && <ShareButton />}
+						{isPublished && <ShareButton title={event.title || undefined} />}
+						{isPublished && !isCancelled && <AddToCalendar event={event} />}
+						{isCancelled && (
+							<span className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-novel-red border border-novel-red rounded-full">
+								Cancelled
+							</span>
+						)}
 						{isLoggedIn && !canEdit && (
 							<Link
 								href={MESSAGE_CONVERSATION(voiceRef({ userId: event.userId, asPageId: event.asPageId ?? null }))}
@@ -374,8 +410,58 @@ function EventPageContent({
 					}
 				/>
 
-				{/* RSVP section (published events only) */}
-				{isPublished && (
+				{/* Attendance limit */}
+				<InlineEditable
+					canEdit={canEdit && isEditing}
+					isEditing={editingField === "capacity"}
+					onEditStart={() => setEditingField("capacity")}
+					onCancel={() => setEditingField(null)}
+					displayContent={
+						(capacity != null || (canEdit && isEditing)) ? (
+							<div className="rounded-xl border border-soft-grey p-4">
+								<p className="text-xs font-semibold uppercase tracking-wider text-misty-forest mb-1">Attendance limit</p>
+								<InlinePlaceholder value={capacity != null ? String(capacity) : null} placeholder={canEdit ? "No limit" : ""}>
+									<p className="text-lg font-medium text-rich-brown">{capacity} {capacity === 1 ? "person" : "people"}</p>
+								</InlinePlaceholder>
+							</div>
+						) : null
+					}
+					editContent={
+						<div className="rounded-xl border border-soft-grey p-4 space-y-1">
+							<label htmlFor="event-capacity" className="text-xs font-semibold uppercase tracking-wider text-misty-forest">
+								Attendance limit
+							</label>
+							<input
+								id="event-capacity"
+								type="number"
+								min={1}
+								max={10000}
+								value={capacity ?? ""}
+								onChange={(e) => {
+									const raw = e.target.value;
+									if (raw === "") setCapacity(null);
+									else {
+										const n = Number(raw);
+										setCapacity(Number.isInteger(n) ? n : null);
+									}
+								}}
+								placeholder="No limit"
+								className="w-full text-lg font-medium text-rich-brown border-b border-rich-brown/20 pb-1 focus:outline-none focus:border-rich-brown bg-transparent"
+								autoFocus
+							/>
+							<p className="text-xs text-dusty-grey">Leave blank for no limit. Waitlist starts when this fills.</p>
+						</div>
+					}
+				/>
+
+				{isCancelled && (
+					<div className="rounded-xl border border-novel-red/40 bg-novel-red/10 p-4 text-sm text-novel-red">
+						This event was cancelled.
+					</div>
+				)}
+
+				{/* RSVP section (published, uncancelled events only) */}
+				{isPublished && !isCancelled && (
 					<div className="space-y-4">
 						{rsvpCounts && <RsvpCounts counts={rsvpCounts} />}
 						<RsvpForm
@@ -386,6 +472,9 @@ function EventPageContent({
 							initialGuestName={initialGuestName}
 							initialHasPlusOne={initialHasPlusOne}
 							memberUser={memberUser}
+							recognizedName={recognizedName}
+							spotsLeft={rsvpCounts?.spotsLeft}
+							waitlistPosition={waitlistPosition}
 						/>
 					</div>
 				)}
@@ -402,7 +491,15 @@ function EventPageContent({
 				/>
 
 				{/* Posts / updates */}
-				<PostsList collectionId={event.id} collectionType="event" />
+				{canEdit && isPublished && (
+					<EventUpdateComposer eventId={event.id} onPosted={() => setUpdatesReloadKey((n) => n + 1)} />
+				)}
+				<PostsList collectionId={event.id} collectionType="event" reloadKey={updatesReloadKey} />
+
+				{hosts && <EventHosts eventId={event.id} hosts={hosts} canEdit={canEdit} />}
+				{canEdit && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
+					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} />
+				)}
 
 				{/* Attendee list (owner only) */}
 				{rsvps && <AttendeeList rsvps={rsvps} />}
@@ -410,7 +507,16 @@ function EventPageContent({
 				{/* Footer actions */}
 				{(canEdit || canModerate) && (
 					<div className="flex flex-wrap gap-3 items-center pt-4 border-t border-soft-grey">
-						{canModerate && (
+						{canModerate && isPublished && !isCancelled && (
+							<button
+								type="button"
+								onClick={() => setCancelOpen(true)}
+								className="rounded border border-novel-red px-4 py-2 text-sm font-medium text-novel-red transition hover:bg-novel-red/10"
+							>
+								Cancel event
+							</button>
+						)}
+						{canModerate && !mustCancelBeforeDelete && (
 							<DeleteConfirmButton
 								label="Delete Event"
 								itemTitle={event.title || "Untitled Event"}
@@ -421,7 +527,7 @@ function EventPageContent({
 								}}
 							/>
 						)}
-						{canEdit && isPublished && !isEditing && (
+						{canEdit && isPublished && !isCancelled && !isEditing && (
 							<button
 								type="button"
 								onClick={() => setIsEditing(true)}
@@ -447,6 +553,25 @@ function EventPageContent({
 						)}
 					</div>
 				)}
+				{cancelOpen && (
+					<ConfirmModal
+						title={`Cancel ${event.title || "this event"}?`}
+						confirmLabel="Cancel event"
+						busy={cancelling}
+						error={cancelError}
+						onConfirm={async () => {
+							const result = await cancel({ id: event.id });
+							if (result.ok) setCancelOpen(false);
+						}}
+						onClose={() => setCancelOpen(false)}
+					>
+						<p>
+							{attendeeCount === 1
+								? "1 person will be told. This can't be undone."
+								: `${attendeeCount} people will be told. This can't be undone.`}
+						</p>
+					</ConfirmModal>
+				)}
 			</PostContentArea>
 		</>
 	);
@@ -464,10 +589,14 @@ export function EventPageClient({
 	initialGuestName,
 	initialHasPlusOne,
 	memberUser,
+	recognizedName,
+	waitlistPosition,
 	rsvpCounts,
 	rsvps,
 	commentVoices,
 	postedOn,
+	hosts,
+	invites,
 }: EventPageClientProps) {
 	const { run: saveEvent } = useAction(updateEventAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
@@ -494,6 +623,9 @@ export function EventPageClient({
 						title: (current.title as string) ?? "",
 						content: (current.content as string) ?? "",
 						eventDateTime: new Date(current.eventDateTime as string | Date),
+						eventEndDateTime: current.eventEndDateTime
+							? new Date(current.eventEndDateTime as string | Date)
+							: null,
 						eventTimezone: (current.eventTimezone as string | null) ?? undefined,
 						location: (current.location as string | null) ?? "",
 						latitude: current.latitude as number | null,
@@ -513,9 +645,13 @@ export function EventPageClient({
 						initialGuestName={initialGuestName}
 						initialHasPlusOne={initialHasPlusOne}
 						memberUser={memberUser}
+						recognizedName={recognizedName}
+						waitlistPosition={waitlistPosition}
 						rsvpCounts={rsvpCounts}
 						rsvps={rsvps}
 						postedOn={postedOn}
+						hosts={hosts}
+						invites={invites}
 					/>
 				</InlineEditSession>
 			</ContentCard>

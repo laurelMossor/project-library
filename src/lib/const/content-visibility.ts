@@ -4,28 +4,42 @@
 
 import type { ContentVisibility, ProfileVisibility } from "@prisma/client";
 
-/** Who a tier is for: who can open it, see it in a collection, and be told about it. One answer for all three until a tier needs two. */
+/** Who a tier is for: who can open it, see it in a collection, and be told about it. One answer for all three until invite-only, which splits them in `contentVisibleTo`. */
 export type TierAudience = "EVERYONE" | "FOLLOWERS_AND_MEMBERS";
 
-type Tier = { order: number; audience: TierAudience; onExplore: boolean; group: "PUBLIC" | "PRIVATE"; label: string };
+type Tier = {
+	order: number;
+	audience: TierAudience;
+	onExplore: boolean;
+	/** On a profile collection for strangers. Invite-only still lists for hosts and page editors. */
+	inCollection: boolean;
+	/** A profile's Content Visibility setting — not an event-only tier. */
+	profileSetting: boolean;
+	group: "PUBLIC" | "PRIVATE";
+	label: string;
+};
 
 export const CONTENT_TIERS = {
-	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  group: "PUBLIC",  label: "Listed" },
-	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, group: "PUBLIC",  label: "Unlisted" },
-	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, group: "PRIVATE", label: "Followers only" },
+	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  inCollection: true,  profileSetting: true,  group: "PUBLIC",  label: "Listed" },
+	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, inCollection: true,  profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
+	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, inCollection: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
+	INVITE_ONLY:    { order: 3, audience: "EVERYONE",              onExplore: false, inCollection: false, profileSetting: false, group: "PRIVATE", label: "Invite only" },
 } as const satisfies Record<ContentVisibility, Tier>;
 
 /** Widest first. `order` is the only definition of wider and narrower. */
 export const TIERS = (Object.keys(CONTENT_TIERS) as ContentVisibility[]).sort((a, b) => CONTENT_TIERS[a].order - CONTENT_TIERS[b].order);
 export const TIERS_ON_EXPLORE = TIERS.filter((tier) => CONTENT_TIERS[tier].onExplore);
+export const PROFILE_SETTING_TIERS = TIERS.filter((tier) => CONTENT_TIERS[tier].profileSetting);
+export const POST_TIERS = PROFILE_SETTING_TIERS;
+export const EVENT_TIERS = TIERS;
 export const isTier = (value: unknown): value is ContentVisibility => typeof value === "string" && Object.hasOwn(CONTENT_TIERS, value);
 export const narrowerTier = (a: ContentVisibility, b: ContentVisibility) => (CONTENT_TIERS[a].order > CONTENT_TIERS[b].order ? a : b);
 
 // ── Which Content Visibility a profile may have (R7) ─────────────
 // A public profile may use any tier. A private profile may only be Followers only (R7).
 const CONTENT_SETTINGS_FOR_PROFILE = {
-	PUBLIC: TIERS,
-	PRIVATE: TIERS.filter((tier) => CONTENT_TIERS[tier].group === "PRIVATE"),
+	PUBLIC: PROFILE_SETTING_TIERS,
+	PRIVATE: PROFILE_SETTING_TIERS.filter((tier) => CONTENT_TIERS[tier].group === "PRIVATE"),
 } satisfies Record<ProfileVisibility, readonly ContentVisibility[]>;
 export const contentSettingsFor = (profile: ProfileVisibility): readonly ContentVisibility[] => CONTENT_SETTINGS_FOR_PROFILE[profile];
 /** The Content Visibility a profile ends up with: what was wanted, or the allowed one reaching fewest people. The form shows this; the server saves it through `contentVisibilityToSave`. */
@@ -83,6 +97,7 @@ const TIER_DESCRIPTIONS = {
 	LISTED:         { USER: () => "Anyone. Shows on Explore and your profile.",                   PAGE: (page: string) => `Anyone. Shows on Explore and ${page}.` },
 	UNLISTED:       { USER: () => "Anyone with the link. Shows on your profile, not on Explore.", PAGE: (page: string) => `Anyone with the link. Shows on ${page}, not on Explore.` },
 	FOLLOWERS_ONLY: { USER: () => "Only people who follow you.",                                  PAGE: (page: string) => `Only followers and members of ${page}.` },
+	INVITE_ONLY:    { USER: () => "Anyone with the link or an invite. Not on Explore. On your profile only for hosts.", PAGE: (page: string) => `Anyone with the link or an invite. Not on Explore. On ${page} only for hosts and editors.` },
 } satisfies Record<ContentVisibility, Record<"USER" | "PAGE", (name: string) => string>>;
 
 export const tierDescription = (tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) =>

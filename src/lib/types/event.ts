@@ -1,6 +1,7 @@
 import { BaseCollectionItem } from "./collection-item";
 import { ImageItem } from "./image";
 import type { PostItem } from "./post";
+import type { CardUser } from "./card";
 
 /**
  * Event type - matches Prisma schema v0.4
@@ -12,11 +13,14 @@ export type EventStatus = "DRAFT" | "PUBLISHED";
 export interface EventItem extends BaseCollectionItem {
 	type: "event"; // Derived field for type discrimination
 	eventDateTime: Date;
+	eventEndDateTime: Date | null;
 	eventTimezone: string | null;
 	location: string;
 	latitude: number | null;
 	longitude: number | null;
 	status: EventStatus;
+	cancelledAt?: Date | null;
+	capacity?: number | null;
 	images: ImageItem[]; // Images associated with this event (via ImageAttachment)
 	updates?: PostItem[]; // Child posts (optional, loaded when needed)
 }
@@ -25,6 +29,7 @@ export interface EventCreateInput {
 	title: string;
 	content: string;
 	eventDateTime: Date;
+	eventEndDateTime?: Date | null;
 	eventTimezone?: string;
 	location: string;
 	latitude?: number | null;
@@ -36,10 +41,12 @@ export interface EventUpdateInput {
 	title?: string | null;
 	content?: string;
 	eventDateTime?: Date;
+	eventEndDateTime?: Date | null;
 	eventTimezone?: string | null;
 	location?: string;
 	latitude?: number | null;
 	longitude?: number | null;
+	capacity?: number | null;
 	tags?: string[];
 	status?: EventStatus;
 	// visibility is derived from the owning profile — never client-set.
@@ -51,6 +58,7 @@ export type EventUpdateData = {
 	content?: string;
 	/** ISO string (or Date) for the start. */
 	eventDateTime?: string | Date;
+	eventEndDateTime?: string | Date | null;
 	eventTimezone?: string | null;
 	location?: string;
 	latitude?: number | string | null;
@@ -65,10 +73,30 @@ export type EventUpdateData = {
 	pageId?: string | null;
 	asPageId?: string | null;
 	showOnAuthorProfile?: boolean;
+	capacity?: number | null;
 };
 
 /** Input to the create Server Action. */
 export type EventCreateData = Omit<EventUpdateData, "status" | "pinned" | "contentVisibility"> & {
 	/** A draft (the inline-edit entry point) is lenient: blank fields and a default date a week out. */
 	isDraft?: boolean;
+};
+
+/** Posted-as identity plus extra EVENT ADMIN hosts. */
+export type EventHostList = {
+	postedAs: {
+		type: "USER" | "PAGE";
+		id: string;
+		name: string;
+		handle: string;
+		avatarImageId: string | null;
+		avatarImage: { url: string } | null;
+	};
+	hosts: { userId: string; user: CardUser; hasHostRow: true }[];
+};
+
+export type EventInviteItem = {
+	id: string;
+	email: string | null;
+	user: CardUser | null;
 };

@@ -17,4 +17,14 @@ describe("notificationHref comment anchors", () => {
 		expect(notificationHref({ type: "COMMENT", objectType: "POST", objectId: "p1", commentId: null, actorHandle: null }))
 			.toBe("/posts/p1");
 	});
+
+	test("being added as a host links to the event", () => {
+		expect(notificationHref({ type: "EVENT_HOST_ADDED", objectType: "EVENT", objectId: "e1", commentId: null, actorHandle: "ana" }))
+			.toBe("/events/e1");
+	});
+
+	test("an event invite links to the event", () => {
+		expect(notificationHref({ type: "EVENT_INVITED", objectType: "EVENT", objectId: "e1", commentId: null, actorHandle: "ana" }))
+			.toBe("/events/e1");
+	});
 });

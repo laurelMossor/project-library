@@ -12,7 +12,7 @@
 import { cache } from "react";
 import { prisma } from "./prisma";
 import { PermissionRole, ResourceType, type Page, type Prisma, type User } from "@prisma/client";
-import { ACTING_ROLES, isActingRole } from "@/lib/const/roles";
+import { ACTING_ROLES, ADMIN_ONLY, isActingRole } from "@/lib/const/roles";
 import { DomainError } from "./domain-error";
 
 /** Check if a user has a specific permission on a resource */
@@ -42,18 +42,46 @@ export const getActingRole = cache(async (userId: string, pageId: string): Promi
   return role && isActingRole(role) ? role : null;
 });
 
-type ContentAuthority = { userId: string; asPageId?: string | null; pageId?: string | null };
+export type ContentAuthority = {
+  userId: string;
+  asPageId?: string | null;
+  pageId?: string | null;
+  /** The event itself, or the event an update belongs to. Hosts pass `canEditContent`. */
+  eventId?: string | null;
+};
+
+/** Build the authority a permission check needs, including hosts. Events pass `eventId: row.id`. */
+export function contentAuthority(row: {
+  userId: string;
+  asPageId?: string | null;
+  pageId?: string | null;
+  eventId?: string | null;
+}): ContentAuthority {
+  return {
+    userId: row.userId,
+    asPageId: row.asPageId ?? null,
+    pageId: row.pageId ?? null,
+    eventId: row.eventId ?? null,
+  };
+}
+
+/** May this user change Posting as / Post to — today's edit rule without the hosts clause. */
+export async function canPlaceContent(userId: string, content: ContentAuthority): Promise<boolean> {
+  if (content.asPageId) return canPostAsPage(userId, content.asPageId);
+  return content.userId === userId;
+}
 
 /**
  * May this user edit the content's words?
- * Page-spoken content (`asPageId` set) requires a current ADMIN/EDITOR of that page.
- * The human who clicked publish is not enough — losing the role loses the voice.
- * Personal posts and posts to a page (`asPageId` null) stay with the author.
- * A page editor cannot edit a member's post to the page.
+ * An ADMIN of the event (a host) passes. Page-spoken content (`asPageId` set) requires a current
+ * ADMIN/EDITOR of that page. Personal posts stay with the author. A page editor cannot edit a
+ * member's post to the page.
  */
 export async function canEditContent(userId: string, content: ContentAuthority): Promise<boolean> {
-  if (content.asPageId) return canPostAsPage(userId, content.asPageId);
-  return content.userId === userId;
+  if (content.eventId && await hasPermission(userId, content.eventId, ResourceType.EVENT, [...ADMIN_ONLY])) {
+    return true;
+  }
+  return canPlaceContent(userId, content);
 }
 
 /**
@@ -84,27 +112,41 @@ export function isSelfServiceRole(role: PermissionRole | null): boolean {
   return role === null || role === PermissionRole.MEMBER;
 }
 
-/** Count ADMIN permissions on a page. Pass `tx` to read inside the caller's transaction. */
-export async function getAdminCount(pageId: string, tx: PermissionDb = prisma): Promise<number> {
+/** Count ADMIN permissions on a resource. Pass `tx` to read inside the caller's transaction. */
+export async function getAdminCount(
+  resourceId: string,
+  tx: PermissionDb = prisma,
+  resourceType: ResourceType = ResourceType.PAGE,
+): Promise<number> {
   return tx.permission.count({
-    where: { resourceId: pageId, resourceType: ResourceType.PAGE, role: PermissionRole.ADMIN },
+    where: { resourceId, resourceType, role: PermissionRole.ADMIN },
   });
 }
 
 /**
- * Would removing OR demoting `targetUserId` leave the page with zero admins?
+ * Would removing OR demoting `targetUserId` leave the resource with zero admins?
  * Single source of truth for the last-admin guard — used by member remove,
- * admin remove, role-change (demote), and self-leave. Returns false when the
- * target isn't currently an ADMIN (removing/demoting a MEMBER/EDITOR can't orphan).
+ * admin remove, role-change (demote), self-leave, and event host removal.
+ * Returns false when the target isn't currently an ADMIN.
  */
 export async function wouldRemoveLastAdmin(
-  pageId: string,
+  resourceId: string,
   targetUserId: string,
   tx: PermissionDb = prisma,
+  resourceType: ResourceType = ResourceType.PAGE,
 ): Promise<boolean> {
-  const targetRole = await getUserPermission(targetUserId, pageId, ResourceType.PAGE, tx);
+  const targetRole = await getUserPermission(targetUserId, resourceId, resourceType, tx);
   if (targetRole !== PermissionRole.ADMIN) return false;
-  return (await getAdminCount(pageId, tx)) <= 1;
+  return (await getAdminCount(resourceId, tx, resourceType)) <= 1;
+}
+
+/** Event IDs this person hosts (EVENT ADMIN rows). Personal viewer only. */
+export async function getHostedEventIds(userId: string): Promise<string[]> {
+  const perms = await prisma.permission.findMany({
+    where: { userId, resourceType: ResourceType.EVENT, role: PermissionRole.ADMIN },
+    select: { resourceId: true },
+  });
+  return perms.map((p) => p.resourceId);
 }
 
 /** Page IDs the user can manage (ADMIN or EDITOR). */
@@ -229,13 +271,23 @@ export async function getUserMemberships(userId: string) {
 type PermissionDb = Prisma.TransactionClient | typeof prisma;
 
 /**
- * Serialize admin grants, revokes, and page deletion for one page.
+ * Serialize admin grants, revokes, and deletion for one resource.
  * Reentrant inside the transaction that already holds it. A hash collision only
- * makes two unrelated pages wait on each other.
+ * makes two unrelated resources wait on each other.
  */
-export async function lockPageAdminChanges(pageId: string, tx: PermissionDb = prisma) {
+export async function lockAdminChanges(
+  resourceId: string,
+  resourceType: ResourceType,
+  tx: PermissionDb = prisma,
+) {
+  const lockName = resourceType === ResourceType.EVENT ? "event-admins" : "page-admins";
   // $executeRaw, not $queryRaw: the lock function returns `void`, which $queryRaw can't deserialize.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('page-admins'), hashtext(${pageId}))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockName}), hashtext(${resourceId}))`;
+}
+
+/** Page wrapper — existing call sites keep this name. */
+export async function lockPageAdminChanges(pageId: string, tx: PermissionDb = prisma) {
+  await lockAdminChanges(pageId, ResourceType.PAGE, tx);
 }
 
 /** Grant a permission. Pass `tx` to run inside an existing transaction. */
@@ -246,7 +298,7 @@ export async function grantPermission(
   role: PermissionRole,
   tx: PermissionDb = prisma,
 ) {
-  if (resourceType === ResourceType.PAGE) await lockPageAdminChanges(resourceId, tx);
+  await lockAdminChanges(resourceId, resourceType, tx);
   return tx.permission.upsert({
     where: { userId_resourceId_resourceType: { userId, resourceId, resourceType } },
     update: { role },
@@ -261,7 +313,7 @@ export async function revokePermission(
   resourceType: ResourceType,
   tx: PermissionDb = prisma,
 ) {
-  if (resourceType === ResourceType.PAGE) await lockPageAdminChanges(resourceId, tx);
+  await lockAdminChanges(resourceId, resourceType, tx);
   return tx.permission.deleteMany({
     where: { userId, resourceId, resourceType },
   });
@@ -360,18 +412,19 @@ export async function getSoleAdminPages(userId: string, tx: PermissionDb = prism
   });
 }
 
-/** Earliest-granted remaining ADMIN on each page (Permission.createdAt, which promotion keeps). */
+/** Earliest-granted remaining ADMIN on each resource (Permission.createdAt, which promotion keeps). */
 export async function getSuccessorAdminIds(
-  pageIds: string[],
+  resourceIds: string[],
   excludeUserId: string,
   tx: PermissionDb,
+  resourceType: ResourceType = ResourceType.PAGE,
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>();
-  if (pageIds.length === 0) return map;
+  if (resourceIds.length === 0) return map;
   const rows = await tx.permission.findMany({
     where: {
-      resourceId: { in: pageIds },
-      resourceType: ResourceType.PAGE,
+      resourceId: { in: resourceIds },
+      resourceType,
       role: PermissionRole.ADMIN,
       userId: { not: excludeUserId },
     },
@@ -384,7 +437,13 @@ export async function getSuccessorAdminIds(
   return map;
 }
 
-/** Permission.resourceId has no FK, so a page delete must drop its rows explicitly. */
-export async function revokeAllForResource(pageId: string, tx: PermissionDb) {
-  await tx.permission.deleteMany({ where: { resourceId: pageId } });
+/** Permission.resourceId has no FK, so a delete must drop its rows explicitly. */
+export async function revokeAllForResource(
+  resourceId: string,
+  tx: PermissionDb,
+  resourceType?: ResourceType,
+) {
+  await tx.permission.deleteMany({
+    where: { resourceId, ...(resourceType ? { resourceType } : {}) },
+  });
 }

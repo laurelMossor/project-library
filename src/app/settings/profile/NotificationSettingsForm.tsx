@@ -17,6 +17,7 @@ const CATEGORY_ROWS: { key: NotificationCategory; label: string; description: st
 	{ key: "COMMENTS", label: "Comments", description: "When someone comments on your posts or events" },
 	{ key: "REQUESTS", label: "Follow & join requests", description: "Requests to follow you or join a page you manage" },
 	{ key: "RSVPS", label: "Event RSVPs", description: "When someone RSVPs to your event" },
+	{ key: "EVENTS", label: "Events", description: "Updates, time or place changes, cancellations, and reminders for events you RSVPed to" },
 	{ key: "FOLLOWS", label: "New followers & members", description: "When someone follows you or joins a page" },
 	{ key: "PAGE_ACTIVITY", label: "Page activity", description: "When someone posts or adds an event in a page you're a member of", personalOnly: true },
 ];

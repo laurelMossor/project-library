@@ -37,4 +37,12 @@ describe("content authority", () => {
     expect(await canEditContent("editor", asPagePost)).toBe(true);
     expect(await canModerateContent("editor", memberPost)).toBe(true);
   });
+
+  test("an event host can edit without being the author or a page editor", async () => {
+    vi.mocked(prisma.permission.findFirst).mockResolvedValue({ role: "ADMIN" } as never);
+    expect(await canEditContent("cohost", { userId: "alice", asPageId: null, pageId: null, eventId: "ev1" })).toBe(true);
+    expect(prisma.permission.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: "cohost", resourceId: "ev1", resourceType: "EVENT" }),
+    }));
+  });
 });

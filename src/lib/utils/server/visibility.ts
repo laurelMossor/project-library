@@ -2,7 +2,8 @@
 //
 // Profile Visibility (who can see a profile) and a post's or event's visibility (who can open
 // it) are different questions. The content question is one query clause, `contentVisibleTo`,
-// used to open one item, list a collection, and decide who's notified. Callers use
+// used to open one item, list a collection, and decide who's notified. Invite-only is the
+// first tier where those three answers differ; callers pass the question. Callers use
 // `whereVisibleTo` or `collectionOf` so that clause sits beside their own filter.
 
 import { cache } from "react";
@@ -11,7 +12,7 @@ import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type Speaker } fr
 import { isActingRole } from "@/lib/const/roles";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
-import { canManagePage, getActingRole, getManagedPageIds, getPageRoles, getUserPermission } from "./permission";
+import { canManagePage, getActingRole, getHostedEventIds, getManagedPageIds, getPageRoles, getUserPermission } from "./permission";
 import { followerColumns } from "./follow-edge";
 import { eventAccessFields, postAccessFields } from "./fields";
 import { DomainError } from "./domain-error";
@@ -34,6 +35,8 @@ export type ViewerContext = {
   memberPageIds: string[];
   /** Pages whose drafts this profile may edit. */
   canPostAsPageIds: string[];
+  /** Personal events this person hosts (EVENT ADMIN). Empty while acting as a page. */
+  hostedEventIds: string[];
 };
 
 export const UNAUTHED_VIEWER: ViewerContext = {
@@ -42,18 +45,24 @@ export const UNAUTHED_VIEWER: ViewerContext = {
   ownUserIds: [],
   memberPageIds: [],
   canPostAsPageIds: [],
+  hostedEventIds: [],
 };
 
 type PageRole = { pageId: string; role: string };
 
 /** The person, with every role they hold. The only personal constructor. */
-export function personalViewer(userId: string, pageRoles: readonly PageRole[]): ViewerContext {
+export function personalViewer(
+  userId: string,
+  pageRoles: readonly PageRole[],
+  hostedEventIds: readonly string[] = [],
+): ViewerContext {
   return {
     userId,
     actingPageId: null,
     ownUserIds: [userId],
     memberPageIds: pageRoles.map((role) => role.pageId),
     canPostAsPageIds: pageRoles.filter((role) => isActingRole(role.role)).map((role) => role.pageId),
+    hostedEventIds: [...hostedEventIds],
   };
 }
 
@@ -65,6 +74,7 @@ export function pageViewer(userId: string, pageId: string): ViewerContext {
     ownUserIds: [],
     memberPageIds: [pageId],
     canPostAsPageIds: [pageId],
+    hostedEventIds: [],
   };
 }
 
@@ -83,7 +93,7 @@ export const actingViewer = cache(async (userId: string, pageId: string): Promis
 export const viewerFor = cache(async (userId: string | null, pageId: string | null): Promise<ViewerContext> => {
   if (!userId) return UNAUTHED_VIEWER;
   return (pageId && (await actingViewer(userId, pageId)))
-    || personalViewer(userId, await getPageRoles(userId));
+    || personalViewer(userId, await getPageRoles(userId), await getHostedEventIds(userId));
 });
 
 /** The profile this viewer is: the page they're acting as, or the person. */
@@ -204,8 +214,9 @@ export function canViewMemberList(viewer: ViewerContext, pageId: string): boolea
  */
 export function isContentOwner(
   viewer: ViewerContext,
-  content: { userId: string; asPageId?: string | null },
+  content: { userId: string; asPageId?: string | null; eventId?: string | null },
 ): boolean {
+  if (content.eventId && viewer.hostedEventIds.includes(content.eventId)) return true;
   return content.asPageId
     ? viewer.canPostAsPageIds.includes(content.asPageId)
     : viewer.ownUserIds.includes(content.userId);
@@ -226,6 +237,9 @@ type ContentWhere = {
   id?: string | { in: string[] };
   parentPostId?: string | null;
   eventId?: string | null;
+  rsvps?: { some: { userId: string } };
+  invites?: { some: { userId: string } };
+  event?: ContentWhere;
   user?: { followers: { some: Prisma.FollowWhereInput } };
   page?: { followers?: { some: Prisma.FollowWhereInput }; profileVisibility?: ProfileVisibility };
   AND?: ContentWhere[];
@@ -265,21 +279,82 @@ function draftsEditableBy(viewer: ViewerContext): ContentWhere {
   };
 }
 
+type ContentTable = "post" | "event";
+
+/** Hosts open the event (by id) and its updates (by eventId). Event has no eventId column. */
+function hostedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  if ((viewer.hostedEventIds ?? []).length === 0) return null;
+  return table === "event"
+    ? { id: { in: viewer.hostedEventIds } }
+    : { eventId: { in: viewer.hostedEventIds } };
+}
+
+/** Opening, listing, and notifying are the same answer on every tier except invite-only. */
+export type ContentQuestion = "open" | "list" | "notify";
+
+/** Invite-only listing: whoever can moderate it (hosts, plus posting as/to the page). */
+function listableInviteOnly(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  if (viewer.canPostAsPageIds.length === 0) return null;
+  const pages = { in: viewer.canPostAsPageIds };
+  const postedOn = { OR: [{ asPageId: pages }, { pageId: pages }] };
+  return {
+    status: "PUBLISHED",
+    contentVisibility: ContentVisibility.INVITE_ONLY,
+    ...(table === "event" ? postedOn : { event: postedOn }),
+  };
+}
+
+/** Invite-only notifying: hosts, plus anyone who RSVPed or was invited. */
+function notifiableInviteOnly(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  if (!viewer.userId) return null;
+  const eventOr: ContentWhere[] = [
+    { rsvps: { some: { userId: viewer.userId } } },
+    { invites: { some: { userId: viewer.userId } } },
+    ...((viewer.hostedEventIds ?? []).length ? [{ id: { in: viewer.hostedEventIds } }] : []),
+  ];
+  const eventWhere: ContentWhere = { OR: eventOr };
+  return {
+    status: "PUBLISHED",
+    contentVisibility: ContentVisibility.INVITE_ONLY,
+    ...(table === "event" ? eventWhere : { event: eventWhere }),
+  };
+}
+
 /** THE rule: the posts or events this viewer may open, see in a collection, or be told about. */
-function contentVisibleTo(viewer: ViewerContext): ContentWhere {
+function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", question: ContentQuestion = "open"): ContentWhere {
+  const hosted = hostedContent(viewer, table);
+  const tiers = question === "open"
+    ? TIERS
+    : TIERS.filter((tier) => CONTENT_TIERS[tier].inCollection);
+  const extra: ContentWhere[] = [];
+  if (hosted) extra.push(hosted);
+  if (question === "list") {
+    const listed = listableInviteOnly(viewer, table);
+    if (listed) extra.push(listed);
+  }
+  if (question === "notify") {
+    const notified = notifiableInviteOnly(viewer, table);
+    if (notified) extra.push(notified);
+  }
   return { OR: [
-    ...TIERS.map((tier): ContentWhere => ({
+    ...tiers.map((tier): ContentWhere => ({
       status: "PUBLISHED",
       contentVisibility: tier,
       ...CONTENT_FOR_AUDIENCE[CONTENT_TIERS[tier].audience](viewer),
     })),
     draftsEditableBy(viewer),
+    ...extra,
   ] };
 }
 
 /** How callers use the rule: beside their own filter, never spread into it, so its OR can't collide with another. */
-export function whereVisibleTo<Where extends object>(viewer: ViewerContext, where: Where) {
-  return { AND: [where, contentVisibleTo(viewer)] };
+export function whereVisibleTo<Where extends object>(
+  viewer: ViewerContext,
+  where: Where,
+  table: ContentTable = "post",
+  question: ContentQuestion = "open",
+) {
+  return { AND: [where, contentVisibleTo(viewer, table, question)] };
 }
 
 /** What belongs to a profile's collection, before asking who may see it.
@@ -302,8 +377,13 @@ const CONTENT_IN_COLLECTION = {
   }),
 } satisfies Record<EntityRef["type"], (id: string, viewer: ViewerContext) => ContentWhere>;
 
-export function collectionOf<Where extends object>(profile: EntityRef, viewer: ViewerContext, where: Where) {
-  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer)] };
+export function collectionOf<Where extends object>(
+  profile: EntityRef,
+  viewer: ViewerContext,
+  where: Where,
+  table: ContentTable = "post",
+) {
+  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer, table, "list")] };
 }
 
 export const postsOnExplore = () => ({
@@ -315,6 +395,7 @@ export const postsOnExplore = () => ({
 
 export const eventsOnExplore = () => ({
   status: "PUBLISHED" as const,
+  cancelledAt: null,
   contentVisibility: { in: TIERS_ON_EXPLORE },
 });
 
@@ -329,7 +410,7 @@ export async function requireViewablePost(id: string, viewer: ViewerContext) {
 /** Fetch an event by id and gate it. Missing and not viewable are both null (404). */
 export async function requireViewableEvent(id: string, viewer: ViewerContext) {
   return prisma.event.findFirst({
-    where: whereVisibleTo(viewer, { id }),
+    where: whereVisibleTo(viewer, { id }, "event"),
     select: eventAccessFields,
   });
 }
@@ -339,24 +420,23 @@ export function viewerKey(userId: string, contextPageId: string | null): string 
   return `${userId}:${contextPageId ?? ""}`;
 }
 
-const CONTENT_BY_TYPE = {
-  POST: (viewer: ViewerContext, id: string) => prisma.post.findFirst({ where: whereVisibleTo(viewer, { id }), select: { id: true } }),
-  EVENT: (viewer: ViewerContext, id: string) => prisma.event.findFirst({ where: whereVisibleTo(viewer, { id }), select: { id: true } }),
-};
-
 /**
  * Which recipients may open this post or event, each checked as the profile the notice was sent to.
- * One query per recipient, the same rule as opening the item. Returns `viewerKey`s.
+ * Pass the question (`open` / `list` / `notify`). Returns `viewerKey`s.
  */
 export async function recipientsWhoCanOpen(
   object: { type: "POST" | "EVENT"; id: string },
   recipients: { userId: string; contextPageId: string | null }[],
+  question: ContentQuestion = "open",
 ): Promise<Set<string>> {
   const unique = [...new Map(recipients.map((r) => [viewerKey(r.userId, r.contextPageId), r])).values()];
   if (unique.length === 0) return new Set();
+  const table = object.type === "EVENT" ? "event" : "post";
   const checks = await Promise.all(unique.map(async (recipient) => {
     const viewer = await viewerFor(recipient.userId, recipient.contextPageId);
-    const row = await CONTENT_BY_TYPE[object.type](viewer, object.id);
+    const row = object.type === "EVENT"
+      ? await prisma.event.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } })
+      : await prisma.post.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } });
     return row ? viewerKey(recipient.userId, recipient.contextPageId) : null;
   }));
   return new Set(checks.filter((id): id is string => id !== null));
