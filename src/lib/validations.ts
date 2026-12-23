@@ -211,8 +211,20 @@ export function validateProfileData(data: ProfileData): { valid: boolean; error?
 }
 
 const validTimezones = new Set(Intl.supportedValuesOf("timeZone"));
-function isValidTimezone(tz: string): boolean {
+export function isValidTimezone(tz: string): boolean {
 	return validTimezones.has(tz);
+}
+
+/** End is optional; when set it must be after the start. */
+export function validateEventTimes(start: Date, end?: Date | null): { valid: boolean; error?: string } {
+	if (end == null) return { valid: true };
+	if (!(end instanceof Date) || Number.isNaN(end.getTime())) {
+		return { valid: false, error: "Event end must be a valid date" };
+	}
+	if (end.getTime() <= start.getTime()) {
+		return { valid: false, error: "Event end must be after the start" };
+	}
+	return { valid: true };
 }
 
 function isValidFutureDate(value: Date | undefined | null): boolean {
@@ -245,6 +257,9 @@ export function validateEventData(data: EventCreateInput): { valid: boolean; err
 	if (!isValidFutureDate(data.eventDateTime)) {
 		return { valid: false, error: "Event date must be in the future" };
 	}
+
+	const endCheck = validateEventTimes(data.eventDateTime, data.eventEndDateTime ?? null);
+	if (!endCheck.valid) return endCheck;
 
 	if (data.eventTimezone !== undefined && data.eventTimezone !== null) {
 		if (typeof data.eventTimezone !== "string" || !isValidTimezone(data.eventTimezone)) {
@@ -343,6 +358,17 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
 		return { valid: false, error: "Event date must be in the future" };
 	}
 
+	if (data.eventEndDateTime !== undefined && data.eventEndDateTime !== null) {
+		const end = data.eventEndDateTime instanceof Date ? data.eventEndDateTime : new Date(data.eventEndDateTime);
+		if (Number.isNaN(end.getTime())) {
+			return { valid: false, error: "Event end must be a valid date" };
+		}
+		if (data.eventDateTime !== undefined) {
+			const times = validateEventTimes(data.eventDateTime, end);
+			if (!times.valid) return times;
+		}
+	}
+
 	if (data.eventTimezone !== undefined && data.eventTimezone !== null) {
 		if (typeof data.eventTimezone !== "string" || !isValidTimezone(data.eventTimezone)) {
 			return { valid: false, error: "Invalid timezone" };
@@ -393,6 +419,13 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
 		}
 	}
 
+	if (data.capacity !== undefined && data.capacity !== null) {
+		const n = typeof data.capacity === "number" ? data.capacity : Number(data.capacity);
+		if (!Number.isInteger(n) || n < 1 || n > 10000) {
+			return { valid: false, error: "Attendance limit must be between 1 and 10,000" };
+		}
+	}
+
 	if (data.status !== undefined) {
 		if (data.status !== "DRAFT" && data.status !== "PUBLISHED") {
 			return { valid: false, error: "Status must be DRAFT or PUBLISHED" };
@@ -406,13 +439,18 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
 
 /**
  * Gate the DRAFT→PUBLISHED transition (INV-10): a published event must have a non-empty
- * title + content and a valid future date (location is optional — Partiful-style). Callers
- * merge the stored row with the incoming patch and pass the result, so a draft that was
- * created empty cannot be flipped to PUBLISHED without those fields being set. Delegates to
- * validateEventData so the publish bar and the create bar never diverge.
+ * title + content, a valid future date, and a timezone (location is optional — Partiful-style).
+ * Callers merge the stored row with the incoming patch and pass the result, so a draft that was
+ * created empty cannot be flipped to PUBLISHED without those fields being set. Starts from
+ * validateEventData, then requires a zone.
  */
 export function validateEventPublishable(merged: EventCreateInput): { valid: boolean; error?: string } {
-	return validateEventData(merged);
+	const data = validateEventData(merged);
+	if (!data.valid) return data;
+	if (!merged.eventTimezone || !isValidTimezone(merged.eventTimezone)) {
+		return { valid: false, error: "A timezone is required" };
+	}
+	return { valid: true };
 }
 
 // RSVP validation utilities
@@ -587,10 +625,12 @@ const CONTENT_CHANGE_TYPES: Record<string, (value: unknown) => boolean> = {
 const EVENT_CHANGE_TYPES: Record<string, (value: unknown) => boolean> = {
 	...CONTENT_CHANGE_TYPES,
 	eventDateTime: isAbsentOr((value) => isString(value) || value instanceof Date),
+	eventEndDateTime: isAbsentOr((value) => value === null || isString(value) || value instanceof Date),
 	eventTimezone: isAbsentOr(isStringOrNull),
 	location: isAbsentOr(isString),
 	latitude: isAbsentOr(isNumberOrStringOrNull),
 	longitude: isAbsentOr(isNumberOrStringOrNull),
+	capacity: isAbsentOr((value) => value === null || isNumberOrStringOrNull(value)),
 };
 
 /**

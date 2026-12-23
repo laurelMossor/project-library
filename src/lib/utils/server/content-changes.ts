@@ -1,19 +1,19 @@
 // One save for a post or an event: parse → the next row → the rules for what changed → write what changed.
 
 import { isDeepStrictEqual } from "node:util";
-import { AttachmentTarget, ContentVisibility, type Prisma } from "@prisma/client";
+import { AttachmentTarget, ContentVisibility, PermissionRole, ResourceType, type Prisma } from "@prisma/client";
 import { carryTierOver, isTierAllowed, whoIsSpeaking, CONTENT_TIERS, type Speaker } from "@/lib/const/content-visibility";
 import { descendantPostsWhere } from "./content-tree";
 import { resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { assertStatusTransition } from "./content-status";
 import { notifyPageActivity } from "./content-activity";
 import { DomainError } from "./domain-error";
-import { canEditContent } from "./permission";
+import { canEditContent, canPlaceContent, grantPermission, revokePermission } from "./permission";
 import { assertPinChange } from "./pin";
 import { prisma } from "./prisma";
 import { lockContentSetting } from "./visibility";
 import { postHasContent } from "@/lib/utils/content";
-import { validateContentChange, validateEventPublishable, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
+import { validateContentChange, validateEventPublishable, validateEventTimes, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
 import type { EntityRef } from "./activity";
 
 export type PostText = {
@@ -25,10 +25,12 @@ export type PostText = {
 
 export type EventText = PostText & {
 	eventDateTime?: Date;
+	eventEndDateTime?: Date | null;
 	eventTimezone?: string | null;
 	location?: string;
 	latitude?: number | null;
 	longitude?: number | null;
+	capacity?: number | null;
 };
 
 export type ContentItem<Text> = ContentPlacement & {
@@ -41,6 +43,8 @@ export type ContentItem<Text> = ContentPlacement & {
 	parentStatus: "DRAFT" | "PUBLISHED" | null;
 	contentVisibility: ContentVisibility;
 	pinnedAt: Date | null;
+	/** Set when the event has been cancelled. Posts omit this. */
+	cancelledAt?: Date | null;
 	text: Text;
 };
 
@@ -55,7 +59,7 @@ export type ContentChange = {
 };
 
 const POST_TEXT = ["title", "content", "tags", "topics"] as const;
-const EVENT_TEXT = [...POST_TEXT, "eventDateTime", "eventTimezone", "location", "latitude", "longitude"] as const;
+const EVENT_TEXT = [...POST_TEXT, "eventDateTime", "eventEndDateTime", "eventTimezone", "location", "latitude", "longitude", "capacity"] as const;
 const TEXT_KEYS = { post: POST_TEXT, event: EVENT_TEXT } satisfies Record<ContentItem<unknown>["kind"], readonly string[]>;
 
 function defined<T extends object>(value: T): Partial<T> {
@@ -86,26 +90,38 @@ function normalizeEventText(text: EventText): EventText {
 	const eventDateTime = text.eventDateTime === undefined
 		? undefined
 		: text.eventDateTime instanceof Date ? text.eventDateTime : new Date(text.eventDateTime);
+	const eventEndDateTime = text.eventEndDateTime === undefined
+		? undefined
+		: text.eventEndDateTime === null ? null
+		: text.eventEndDateTime instanceof Date ? text.eventEndDateTime : new Date(text.eventEndDateTime);
 	const latitude = text.latitude === undefined ? undefined : parseNumber(text.latitude);
 	const longitude = text.longitude === undefined ? undefined : parseNumber(text.longitude);
+	const capacity = text.capacity === undefined
+		? undefined
+		: text.capacity === null ? null
+		: parseNumber(text.capacity);
 	const validation = validateEventUpdateData({
 		title: text.title,
 		content: text.content,
 		eventDateTime,
+		eventEndDateTime,
 		eventTimezone: text.eventTimezone,
 		location: text.location,
 		latitude,
 		longitude,
+		capacity,
 		tags: text.tags,
 	});
 	if (!validation.valid) throw new DomainError(validation.error ?? "Invalid update");
 	return defined({
 		...normalizePostText(text),
 		eventDateTime,
+		eventEndDateTime,
 		eventTimezone: text.eventTimezone,
 		location: text.location === undefined ? undefined : text.location.trim(),
 		latitude,
 		longitude,
+		capacity,
 	});
 }
 
@@ -184,11 +200,11 @@ function nextRow<Text extends object>(current: ContentItem<Text>, input: StepInp
 }
 
 type ColumnGroup = "text" | "placement" | "tier" | "status" | "pin";
-type Permission = "editIt" | "pinIt";
+type Permission = "editIt" | "pinIt" | "placeIt";
 
 const COLUMN_RULES: Record<ColumnGroup, { needs: Permission; allowedWhile: readonly ("DRAFT" | "PUBLISHED")[]; onUpdatesAndReplies: boolean; label: string }> = {
-	text:      { needs: "editIt", allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "The text" },
-	placement: { needs: "editIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Post to and Posting as" },
+	text:      { needs: "editIt",  allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "The text" },
+	placement: { needs: "placeIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Post to and Posting as" },
 	tier:      { needs: "editIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Visibility" },
 	status:    { needs: "editIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: true,  label: "Publishing" },
 	pin:       { needs: "pinIt",  allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "Pinning" },
@@ -196,7 +212,7 @@ const COLUMN_RULES: Record<ColumnGroup, { needs: Permission; allowedWhile: reado
 
 const COLUMN_GROUP: Record<string, ColumnGroup> = {
 	title: "text", content: "text", tags: "text", topics: "text",
-	eventDateTime: "text", eventTimezone: "text", location: "text", latitude: "text", longitude: "text",
+	eventDateTime: "text", eventEndDateTime: "text", eventTimezone: "text", location: "text", latitude: "text", longitude: "text", capacity: "text",
 	pageId: "placement", asPageId: "placement", showOnAuthorProfile: "placement",
 	contentVisibility: "tier",
 	status: "status",
@@ -266,10 +282,29 @@ function assertAllowedNow(group: ColumnGroup, current: ContentItem<unknown>) {
 	}
 }
 
+function authorityFor(item: ContentItem<unknown>) {
+	return {
+		userId: item.userId,
+		asPageId: item.asPageId,
+		pageId: item.pageId,
+		eventId: item.kind === "event" ? item.id : null,
+	};
+}
+
 const PERMISSION_CHECKS: Record<Permission, (attempt: { userId: string; current: ContentItem<unknown>; next: ContentItem<unknown> }) => Promise<void>> = {
 	editIt: async ({ userId, current, next }) => {
-		const allowed = await Promise.all([canEditContent(userId, current), canEditContent(userId, next)]);
+		const allowed = await Promise.all([
+			canEditContent(userId, authorityFor(current)),
+			canEditContent(userId, authorityFor(next)),
+		]);
 		if (allowed.includes(false)) throw new DomainError(`You can only edit your own ${current.kind}s`, "forbidden");
+	},
+	placeIt: async ({ userId, current, next }) => {
+		const allowed = await Promise.all([
+			canPlaceContent(userId, authorityFor(current)),
+			canPlaceContent(userId, authorityFor(next)),
+		]);
+		if (allowed.includes(false)) throw new DomainError("Only the person who started this draft can change Posting as.", "forbidden");
 	},
 	pinIt: ({ userId, next }) => assertPinChange(userId, { kind: next.kind, id: next.id, userId: next.userId, pageId: next.pageId }, next.pinnedAt?.toISOString() ?? null),
 };
@@ -287,6 +322,13 @@ export async function decideContentChange<Text extends object>(
 	};
 	const { publishes } = assertStatusTransition(current.status, change.status, current.parentStatus);
 	const next = nextRow(current, { change, text, placement, settings, publishes, now: new Date() });
+	if (current.kind === "event") {
+		const merged = next.text as EventText;
+		if (merged.eventDateTime) {
+			const times = validateEventTimes(merged.eventDateTime, merged.eventEndDateTime ?? null);
+			if (!times.valid) throw new DomainError(times.error ?? "Invalid event times");
+		}
+	}
 	const changed = changedGroups(current, next);
 	changed.forEach((group) => assertAllowedNow(group, current));
 	const permissionsNeeded = new Set(changed.map((group) => COLUMN_RULES[group].needs));
@@ -326,6 +368,7 @@ async function assertPublishable(next: ContentItem<object>) {
 		title: text.title ?? "",
 		content: text.content ?? "",
 		eventDateTime: text.eventDateTime ?? new Date(0),
+		eventEndDateTime: text.eventEndDateTime ?? null,
 		eventTimezone: text.eventTimezone ?? undefined,
 		location: text.location ?? "",
 		latitude: text.latitude,
@@ -341,6 +384,24 @@ const UPDATE_ROW = {
 	event: (tx: Prisma.TransactionClient, where: Prisma.EventWhereInput, data: Record<string, unknown>) =>
 		tx.event.updateMany({ where, data }),
 };
+
+/** Keep a personal event's creator host row in step with placement. */
+async function syncEventCreatorHost(
+	tx: Prisma.TransactionClient,
+	current: ContentItem<unknown>,
+	next: ContentItem<unknown>,
+) {
+	const wasPersonal = !current.asPageId;
+	const isPersonal = !next.asPageId;
+	if (wasPersonal && !isPersonal) {
+		await revokePermission(current.userId, next.id, ResourceType.EVENT, tx);
+	} else if (!wasPersonal && isPersonal) {
+		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.ADMIN, tx);
+	} else if (isPersonal && current.userId !== next.userId) {
+		await revokePermission(current.userId, next.id, ResourceType.EVENT, tx);
+		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.ADMIN, tx);
+	}
+}
 
 export async function saveContentChange<Text extends object>(current: ContentItem<Text>, next: ContentItem<Text>, actorUserId: string): Promise<void> {
 	const columns = changedColumns(current, next);
@@ -358,7 +419,10 @@ export async function saveContentChange<Text extends object>(current: ContentIte
 			tierAsSent(next.contentVisibility, whoIsSpeaking(next), setting);
 		}
 		const { count } = await UPDATE_ROW[next.kind](tx, where, columns);
-		if (count === 1) await copyToUpdates(tx, next, placementAndTier);
+		if (count === 1) {
+			await copyToUpdates(tx, next, placementAndTier);
+			if (next.kind === "event") await syncEventCreatorHost(tx, current, next);
+		}
 		return count === 1;
 	});
 	if (publishing && written) {

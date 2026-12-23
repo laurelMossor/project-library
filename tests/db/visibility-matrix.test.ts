@@ -21,20 +21,28 @@ import {
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
-const NAMES = ["unauthed", "stranger", "follower", "pageFollower", "member", "author", "editor", "editorAsPage", "editorAsOther", "removed"] as const;
+const NAMES = ["unauthed", "stranger", "follower", "pageFollower", "member", "author", "editor", "editorAsPage", "editorAsOther", "removed", "host"] as const;
 type ViewerName = (typeof NAMES)[number];
 const EVERYONE: ViewerName[] = [...NAMES];
 const PAGE_EDGE: ViewerName[] = ["pageFollower", "member", "author", "editor", "editorAsPage"];
 
 function expectedOpeners(item: MatrixItem): ViewerName[] {
+  let names: ViewerName[];
   if (item.status === "DRAFT") {
-    if (item.asPageId) return ["editor", "editorAsPage"];
-    if (item.placement === "removed") return ["removed"];
-    return ["author"];
+    if (item.asPageId) names = ["editor", "editorAsPage"];
+    else if (item.placement === "removed") names = ["removed"];
+    else names = ["author"];
+  } else if (item.visibility !== "FOLLOWERS_ONLY") {
+    names = [...EVERYONE];
+  } else if (!item.pageId) {
+    names = ["follower", "author"];
+  } else {
+    names = [...PAGE_EDGE];
   }
-  if (item.visibility !== "FOLLOWERS_ONLY") return EVERYONE;
-  if (!item.pageId) return ["follower", "author"];
-  return PAGE_EDGE;
+  if (item.id === world.updateParentId || item.eventId === world.updateParentId) {
+    names = [...new Set([...names, "host"])];
+  }
+  return names;
 }
 
 let world: VisibilityWorld;
@@ -49,6 +57,7 @@ const viewers: Record<ViewerName, ViewerContext> = {
   editorAsPage: UNAUTHED_VIEWER,
   editorAsOther: UNAUTHED_VIEWER,
   removed: UNAUTHED_VIEWER,
+  host: UNAUTHED_VIEWER,
 };
 /** Who actually opened each item. Surfaces are checked against this, after it matches the literals. */
 const opened = new Map<string, Set<ViewerName>>();
@@ -66,6 +75,7 @@ beforeAll(async () => {
   viewers.editorAsPage = await viewerFor(ids.editor.id, world.pages.page.id);
   viewers.editorAsOther = await viewerFor(ids.editor.id, world.pages.other.id);
   viewers.removed = await viewerFor(ids.removed.id, null);
+  viewers.host = await viewerFor(ids.host.id, null);
 
   for (const item of world.items) {
     const who = new Set<ViewerName>();
@@ -154,10 +164,10 @@ describe("explore and the list routes", () => {
 describe("who is told, comment voices, and bell titles", () => {
   const recipients = () => NAMES.filter((name) => name !== "unauthed").map((name) => ({
     name,
-    userId: name === "editorAsPage" || name === "editorAsOther" ? world.users.editor.id : world.users[name].id,
+    userId: name === "editorAsPage" || name === "editorAsOther" ? world.users.editor.id : world.users[name as Exclude<ViewerName, "unauthed" | "editorAsPage" | "editorAsOther">].id,
     contextPageId: name === "editorAsPage" ? world.pages.page.id : name === "editorAsOther" ? world.pages.other.id : null,
     key: viewerKey(
-      name === "editorAsPage" || name === "editorAsOther" ? world.users.editor.id : world.users[name].id,
+      name === "editorAsPage" || name === "editorAsOther" ? world.users.editor.id : world.users[name as Exclude<ViewerName, "unauthed" | "editorAsPage" | "editorAsOther">].id,
       name === "editorAsPage" ? world.pages.page.id : name === "editorAsOther" ? world.pages.other.id : null,
     ),
   }));

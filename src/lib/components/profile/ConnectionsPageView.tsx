@@ -555,6 +555,7 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 			activeTop={activeTop}
 			onActiveTopChange={setActiveTop}
 			leftTabs={leftTabs}
+			collapseLeftOnMobile
 			getCount={getCount}
 			renderLeftTab={() => (
 				<ProfileTag

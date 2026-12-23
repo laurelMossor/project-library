@@ -36,6 +36,7 @@ const viewer = (userId: string | null): ViewerContext => ({
   userId,
   actingPageId: null,
   ownUserIds: userId ? [userId] : [],
+  hostedEventIds: [],
   memberPageIds: [],
   canPostAsPageIds: [],
 });

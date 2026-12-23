@@ -16,13 +16,16 @@ type PostsListProps = {
 	collectionType: CollectionType;
 	showTitle?: boolean;
 	maxPosts?: number;
+	/** Bump to reload after posting an update. */
+	reloadKey?: number;
 };
 
 export function PostsList({
 	collectionId,
 	collectionType,
 	showTitle = true,
-	maxPosts
+	maxPosts,
+	reloadKey = 0,
 }: PostsListProps) {
 	const [posts, setPosts] = useState<PostItem[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -42,7 +45,7 @@ export function PostsList({
 			}
 		}
 		loadPosts();
-	}, [collectionId, collectionType]);
+	}, [collectionId, collectionType, reloadKey]);
 
 	if (loading) {
 		return <div className="text-sm text-misty-forest">Loading posts...</div>;

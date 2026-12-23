@@ -10,6 +10,8 @@ import { VerifyEmail } from "./templates/VerifyEmail";
 import { PasswordReset } from "./templates/PasswordReset";
 import { NotificationEmail, type NotificationEmailProps } from "./templates/NotificationEmail";
 import { PageInviteEmail, pageInviteSubject, type PageInviteEmailProps } from "./templates/PageInviteEmail";
+import { EventEmail, eventEmailSubject, type EventEmailProps } from "./templates/EventEmail";
+import { EventInviteEmail, eventInviteSubject, type EventInviteEmailProps } from "./templates/EventInviteEmail";
 
 export function sendVerificationEmail(to: string, verifyUrl: string): Promise<SendEmailResult> {
 	return sendEmail({
@@ -48,6 +50,32 @@ export function sendPageInviteEmails(
 			to,
 			subject: pageInviteSubject(props.inviterName, props.pageName),
 			react: PageInviteEmail(props),
+		})),
+	);
+}
+
+/** An event host's invite-by-email: a short letter with the event link, sent once. */
+export function sendEventInviteEmails(
+	invites: (EventInviteEmailProps & { to: string })[],
+): Promise<SendEmailResult> {
+	return sendEmailBatch(
+		invites.map(({ to, ...props }) => ({
+			to,
+			subject: eventInviteSubject(props.inviterName, props.eventTitle),
+			react: EventInviteEmail(props),
+		})),
+	);
+}
+
+/** Event emails to addresses without an account (and RSVP receipts). One batch, sent once. */
+export function sendEventEmails(
+	emails: (EventEmailProps & { to: string })[],
+): Promise<SendEmailResult> {
+	return sendEmailBatch(
+		emails.map(({ to, ...props }) => ({
+			to,
+			subject: eventEmailSubject(props),
+			react: EventEmail(props),
 		})),
 	);
 }

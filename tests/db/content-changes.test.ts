@@ -63,7 +63,7 @@ describe("content changes", () => {
 		expect(stored.status).toBe("DRAFT");
 	});
 
-	test("a removed member can't publish, or start, a reply or event update on the page", async () => {
+	test("a removed member can't publish or start a reply on the page, and still hosts an event they posted there", async () => {
 		const author = await makeUser();
 		const page = await prisma.page.create({
 			data: {
@@ -82,16 +82,17 @@ describe("content changes", () => {
 		const post = await createPost(author.id, { content: "mine", title: "Mine", pageId: page.id });
 		await updatePost(viewer(author.id, page.id, "MEMBER"), post.id, { status: "PUBLISHED" });
 		const reply = await createPost(author.id, { content: "reply", parentPostId: post.id });
-		const eventId = await createEvent(author.id, { title: "Meet", content: "Come", eventDateTime: WHEN, location: "Hall", pageId: page.id });
+		const eventId = await createEvent(author.id, { title: "Meet", content: "Come", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles", location: "Hall", pageId: page.id });
 		const update = await createPost(author.id, { content: "update", eventId });
 		await prisma.permission.deleteMany({ where: { userId: author.id, resourceId: page.id } });
 
-		for (const id of [reply.id, update.id]) {
-			await expect(updatePost(viewer(author.id), id, { status: "PUBLISHED" })).rejects.toThrow(/permission to post to this page/i);
-			const stored = await prisma.post.findUniqueOrThrow({ where: { id }, select: { status: true } });
-			expect(stored.status).toBe("DRAFT");
-		}
+		await expect(updatePost(viewer(author.id), reply.id, { status: "PUBLISHED" })).rejects.toThrow(/permission to post to this page/i);
+		expect((await prisma.post.findUniqueOrThrow({ where: { id: reply.id }, select: { status: true } })).status).toBe("DRAFT");
 		await expect(createPost(author.id, { content: "late", parentPostId: post.id })).rejects.toThrow(/permission to post to this page/i);
+
+		// They still host the event, so an update already started can publish.
+		await updatePost(viewer(author.id), update.id, { status: "PUBLISHED" });
+		expect((await prisma.post.findUniqueOrThrow({ where: { id: update.id }, select: { status: true } })).status).toBe("PUBLISHED");
 		await expect(createPost(author.id, { content: "late", eventId })).rejects.toThrow(/permission to post to this page/i);
 	});
 
@@ -116,7 +117,7 @@ describe("content changes", () => {
 			],
 		});
 		const post = await createPost(author.id, { content: "theirs", title: "Theirs", asPageId: page.id });
-		await expect(updatePost(viewer(editor.id, page.id, "EDITOR"), post.id, { asPageId: null, status: "PUBLISHED" })).rejects.toThrow(/only edit your own/i);
+		await expect(updatePost(viewer(editor.id, page.id, "EDITOR"), post.id, { asPageId: null, status: "PUBLISHED" })).rejects.toThrow(/only edit your own|Posting as/i);
 		const stored = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, select: { asPageId: true, status: true } });
 		expect(stored).toEqual({ asPageId: page.id, status: "DRAFT" });
 	});

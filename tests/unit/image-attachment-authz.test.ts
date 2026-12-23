@@ -34,7 +34,7 @@ describe("canManageAttachmentTarget", () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "owner-1", pageId: "page-1", asPageId: null } as never);
     vi.mocked(canEditContent).mockResolvedValue(false);
     expect(await canManageAttachmentTarget("u1", AttachmentTarget.EVENT, "e1")).toBe(false);
-    expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ asPageId: null, pageId: "page-1" }));
+    expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ asPageId: null, pageId: "page-1", eventId: "e1" }));
   });
 
   test("POST target → defers to canEditContent", async () => {

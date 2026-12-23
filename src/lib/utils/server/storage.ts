@@ -54,11 +54,9 @@ export type ImageBytes = {
 	extension?: string;
 };
 
-/** Build a unique `timestamp-random.ext` object key, optionally under a folder prefix. */
+/** Build a unique `uuid.ext` object key, optionally under a folder prefix. */
 function buildFilepath(folder: string, extension: string): string {
-	const timestamp = Date.now();
-	const random = Math.random().toString(36).substring(2, 9);
-	const filename = `${timestamp}-${random}.${extension || "jpg"}`;
+	const filename = `${crypto.randomUUID()}.${extension || "jpg"}`;
 	// Supabase "folders" are just key prefixes; an empty folder uploads to the bucket root.
 	return folder ? `${folder}/${filename}` : filename;
 }

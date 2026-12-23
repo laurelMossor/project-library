@@ -3,8 +3,10 @@ import { AttachmentTarget } from "@prisma/client";
 
 const tx = {
 	$queryRaw: vi.fn(),
+	$executeRaw: vi.fn(),
 	post: { findMany: vi.fn() },
-	event: { delete: vi.fn() },
+	event: { delete: vi.fn(), findUnique: vi.fn() },
+	rsvp: { count: vi.fn() },
 };
 
 vi.mock("@/lib/utils/server/prisma", () => ({
@@ -23,6 +25,10 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 	collectionVisibilityWhere: vi.fn(),
 	draftsOnPageWhere: vi.fn(),
 }));
+vi.mock("@/lib/utils/server/permission", () => ({
+	revokeAllForResource: vi.fn(),
+	contentAuthority: (row: unknown) => row,
+}));
 
 import { deleteEvent } from "@/lib/utils/server/event";
 import { detachAllForTargets } from "@/lib/utils/server/image-attachment";
@@ -31,6 +37,8 @@ import { removeStoragePaths } from "@/lib/utils/server/storage";
 beforeEach(() => {
 	vi.clearAllMocks();
 	tx.post.findMany.mockResolvedValue([{ id: "update-1" }]);
+	tx.event.findUnique.mockResolvedValue({ status: "DRAFT", cancelledAt: null, eventDateTime: new Date(), eventEndDateTime: null });
+	tx.rsvp.count.mockResolvedValue(0);
 	tx.event.delete.mockResolvedValue({});
 	vi.mocked(detachAllForTargets).mockResolvedValue(["uploads/update.jpg"]);
 });

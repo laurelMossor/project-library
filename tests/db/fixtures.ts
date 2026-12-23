@@ -19,7 +19,7 @@ export type MatrixItem = {
 };
 
 export type VisibilityWorld = {
-  users: Record<"author" | "stranger" | "follower" | "pageFollower" | "member" | "editor" | "removed", { id: string }>;
+  users: Record<"author" | "stranger" | "follower" | "pageFollower" | "member" | "editor" | "removed" | "host", { id: string }>;
   pages: Record<"page" | "locked" | "other", { id: string; profileVisibility: ProfileVisibility }>;
   items: MatrixItem[];
   /** Published listed post on the author's profile, and its reply ids. */
@@ -47,7 +47,7 @@ async function makeUser(handle: string) {
 }
 
 export async function seedVisibilityMatrix(): Promise<VisibilityWorld> {
-  const [author, stranger, follower, pageFollower, member, editor, removed] = await Promise.all([
+  const [author, stranger, follower, pageFollower, member, editor, removed, host] = await Promise.all([
     makeUser("author"),
     makeUser("stranger"),
     makeUser("follower"),
@@ -55,6 +55,7 @@ export async function seedVisibilityMatrix(): Promise<VisibilityWorld> {
     makeUser("member"),
     makeUser("editor"),
     makeUser("removed"),
+    makeUser("host"),
   ]);
 
   const page = await prisma.page.create({
@@ -228,8 +229,12 @@ export async function seedVisibilityMatrix(): Promise<VisibilityWorld> {
     });
   }
 
+  await prisma.permission.create({
+    data: { userId: host.id, resourceId: updateParent.id, resourceType: "EVENT", role: "ADMIN" },
+  });
+
   return {
-    users: { author, stranger, follower, pageFollower, member, editor, removed },
+    users: { author, stranger, follower, pageFollower, member, editor, removed, host },
     pages: { page, locked, other },
     items,
     replyParentId: replyParent.id,

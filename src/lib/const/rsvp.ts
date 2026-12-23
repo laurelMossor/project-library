@@ -1,0 +1,15 @@
+// RSVP status vocabulary — the single source for attendee sets, as roles.ts is for pages.
+// Pure constants plus a type-only Prisma import (erased from client bundles).
+
+import type { RsvpStatus } from "@prisma/client";
+
+/** Going, Maybe, and (later) Waitlist — people who still care about the event. */
+export const ATTENDEE_STATUSES = ["GOING", "MAYBE", "WAITLIST"] as const satisfies readonly RsvpStatus[];
+
+export type EventAudience = "HOSTS" | "ATTENDEES" | "GOING";
+
+/** Who an EVENT-target notification reaches, by RSVP status. HOSTS are Permission rows, not this map. */
+export const AUDIENCE_RSVP_STATUSES = {
+	ATTENDEES: ATTENDEE_STATUSES,
+	GOING: ["GOING"],
+} as const satisfies Record<Exclude<EventAudience, "HOSTS">, readonly RsvpStatus[]>;

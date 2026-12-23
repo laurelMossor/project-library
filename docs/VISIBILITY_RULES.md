@@ -16,7 +16,7 @@ Visibility is **two orthogonal concerns**, one per object:
 |-------|----|--------|---------|
 | `profileVisibility` | User, Page | `PUBLIC` \| `PRIVATE` | the **profile page** — full profile vs identity stub |
 | `contentVisibility` | User, Page | `LISTED` \| `UNLISTED` \| `FOLLOWERS_ONLY` | the **default** a new post/event inherits |
-| `contentVisibility` | Post, Event | `LISTED` \| `UNLISTED` \| `FOLLOWERS_ONLY` | the item's own visibility (a tier). Followers only means followers and members |
+| `contentVisibility` | Post, Event | `LISTED` \| `UNLISTED` \| `FOLLOWERS_ONLY` \| `INVITE_ONLY` (events) | the item's own visibility (a tier). Followers only means followers and members. Invite only is events only: the link opens it; listing and notifying are narrower (see below) |
 
 - **`PUBLIC` profile** — full profile, discoverable in search.
 - **`PRIVATE` profile** — still discoverable in search, but renders an **identity-only stub**
@@ -24,6 +24,7 @@ Visibility is **two orthogonal concerns**, one per object:
 - **`LISTED` content** — appears in the public collections (Explore/feeds) **and** on the profile.
 - **`UNLISTED` content** — on the profile only, never in the public collections.
 - **`FOLLOWERS_ONLY` content** — followers of a person, or followers and members of a page.
+- **`INVITE_ONLY` events** — anyone with the link can open them. They do not show on Explore. They list on a profile only for hosts and people who can post as the page it's posted to. Notifications go to hosts, people who RSVPed, and people who were invited. Hosts invite profiles and emails.
 
 Profile Visibility and Content Visibility are separate. Profile Visibility is who can see the profile. Content Visibility is the default for new posts and events there. A post's or event's own visibility is the tier stored on that item.
 
@@ -206,10 +207,10 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | full profile or locked stub | `resolveProfileAccess` → `ProfileAccess` `FULL` / `LOCKED` |
 | a profile's follower list | `canViewFollowList(access)` |
 | a page's member list | `canViewMemberList(viewer, pageId)` |
-| may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause |
+| may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause. Event hosts are in `hostedEventIds`; `canEditContent` takes `eventId` through `contentAuthority` |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
-| any other post or event query | `whereVisibleTo(viewer, where)` — the rule beside the caller's filter |
-| a profile's collection | `collectionOf(profile, viewer, where)` |
+| any other post or event query | `whereVisibleTo(viewer, where)` — open. Pass `"notify"` as the fourth argument when deciding who may be told |
+| a profile's collection | `collectionOf(profile, viewer, where)` — list |
 | Explore | `postsOnExplore()` / `eventsOnExplore()` |
 | who may be told | `recipientsWhoCanOpen(object, recipients)` — keys from `viewerKey` |
 | which voices may comment | `voicesThatCanView(userId, object)` |

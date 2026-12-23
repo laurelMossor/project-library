@@ -79,6 +79,11 @@ export const NEW_IN_PARAM = "to";
 export const NEW_IN_OWN_PROFILE = "me";
 export const EVENT_NEW_IN = (to: string) => `${EVENT_NEW}?${NEW_IN_PARAM}=${encodeURIComponent(to)}`;
 export const EVENT_DETAIL = (id: string) => `/events/${id}`;
+/** Prefetch-safe manage link for an anonymous RSVP (`/events/:id/rsvp?t=`). */
+export const EVENT_RSVP = (id: string) => `${EVENT_DETAIL(id)}/rsvp`;
+export const RSVP_TOKEN_QUERY = "t";
+export const EVENT_RSVP_WITH_TOKEN = (id: string, token: string) =>
+	`${EVENT_RSVP(id)}?${RSVP_TOKEN_QUERY}=${encodeURIComponent(token)}`;
 
 // ============================================================================
 // Post Routes
@@ -132,6 +137,11 @@ export const API_NOTIFICATIONS_FLUSH = "/api/notifications/flush";
 // Event API Routes
 export const API_EVENTS = "/api/events";
 export const API_EVENT_POSTS = (id: string) => `/api/events/${id}/posts`;
+export const API_EVENT_CALENDAR = (id: string) => `/api/events/${id}/calendar`;
+/** Query param for a signed calendar token (`/api/events/:id/calendar?t=`). */
+export const CALENDAR_TOKEN_QUERY = "t";
+export const API_EVENT_CALENDAR_WITH_TOKEN = (id: string, token: string) =>
+	`${API_EVENT_CALENDAR(id)}?${CALENDAR_TOKEN_QUERY}=${encodeURIComponent(token)}`;
 
 // Post API Routes
 export const API_POSTS = "/api/posts";

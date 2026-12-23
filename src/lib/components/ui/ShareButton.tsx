@@ -4,36 +4,43 @@ import { useState } from "react";
 
 type ShareButtonProps = {
 	className?: string;
+	title?: string;
 };
 
-export function ShareButton({ className = "" }: ShareButtonProps) {
+export function ShareButton({ className = "", title }: ShareButtonProps) {
 	const [copied, setCopied] = useState(false);
 
-	const handleCopy = async () => {
+	const handleShare = async () => {
+		const url = window.location.href;
+		if (typeof navigator.share === "function") {
+			try {
+				await navigator.share({ title: title || document.title, url });
+				return;
+			} catch (err) {
+				if (err instanceof DOMException && err.name === "AbortError") return;
+			}
+		}
 		try {
-			await navigator.clipboard.writeText(window.location.href);
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
+			await navigator.clipboard.writeText(url);
 		} catch {
-			// Fallback for older browsers
 			const textArea = document.createElement("textarea");
-			textArea.value = window.location.href;
+			textArea.value = url;
 			document.body.appendChild(textArea);
 			textArea.select();
 			document.execCommand("copy");
 			document.body.removeChild(textArea);
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
 		}
+		setCopied(true);
+		setTimeout(() => setCopied(false), 2000);
 	};
 
 	return (
 		<button
 			type="button"
-			onClick={handleCopy}
+			onClick={() => void handleShare()}
 			className={`px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors ${className}`}
 		>
-			{copied ? "Copied!" : "Copy link"}
+			{copied ? "Copied!" : "Share"}
 		</button>
 	);
 }

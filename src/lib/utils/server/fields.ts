@@ -49,6 +49,7 @@ export const eventBaseFields = {
   title: true,
   content: true,
   eventDateTime: true,
+  eventEndDateTime: true,
   eventTimezone: true,
   location: true,
   latitude: true,
@@ -56,6 +57,8 @@ export const eventBaseFields = {
   status: true,
   contentVisibility: true,
   pinnedAt: true,
+  cancelledAt: true,
+  capacity: true,
   tags: true,
   topics: true,
   createdAt: true,
@@ -119,6 +122,9 @@ export const eventAccessFields = {
   showOnAuthorProfile: true,
   status: true,
   contentVisibility: true,
+  eventDateTime: true,
+  eventEndDateTime: true,
+  cancelledAt: true,
 } as const;
 
 export const postBaseFields = {

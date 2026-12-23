@@ -1,5 +1,8 @@
 // ⚠️ SERVER-ONLY: Page utility functions
 import { prisma } from "./prisma";
+import { DomainError } from "./domain-error";
+import { needsCancelBeforeDelete } from "@/lib/utils/event-time";
+import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 import { AttachmentTarget, MembershipPolicy, PermissionRole, ResourceType, type ContentVisibility, type ProfileVisibility, type Prisma } from "@prisma/client";
 
 import { profileElementFields } from "./profile-element";
@@ -201,9 +204,23 @@ export async function deletePage(pageId: string, tx: Prisma.TransactionClient): 
 
 	const [posts, events, participations] = await Promise.all([
 		tx.post.findMany({ where: { pageId }, select: { id: true } }),
-		tx.event.findMany({ where: { pageId }, select: { id: true } }),
+		tx.event.findMany({
+			where: { pageId },
+			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		}),
 		tx.conversationParticipant.findMany({ where: { pageId }, select: { conversationId: true } }),
 	]);
+	if (events.length > 0) {
+		const counts = await tx.rsvp.groupBy({
+			by: ["eventId"],
+			where: { eventId: { in: events.map((e) => e.id) }, status: { in: [...ATTENDEE_STATUSES] } },
+			_count: { _all: true },
+		});
+		const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
+		if (events.some((event) => needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 }))) {
+			throw new DomainError("Cancel these events first.");
+		}
+	}
 
 	const paths = await detachAllForTargets(
 		[
@@ -224,6 +241,9 @@ export async function deletePage(pageId: string, tx: Prisma.TransactionClient): 
 		data: { content: "", deletedAs: "PAGE", authorId: null },
 	});
 
+	for (const event of events) {
+		await revokeAllForResource(event.id, tx, ResourceType.EVENT);
+	}
 	await revokeAllForResource(pageId, tx);
 	await tx.page.delete({ where: { id: pageId } });
 

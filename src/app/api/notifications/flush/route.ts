@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { flushEmailOutbox } from "@/lib/utils/server/email-flush";
+import { sendDueEventReminders } from "@/lib/utils/server/event-news";
 
 // Sends email + mutates the outbox — never cache, and allow headroom for the sends.
 export const dynamic = "force-dynamic";
@@ -24,6 +25,11 @@ function authorized(request: Request): boolean {
 export async function POST(request: Request) {
 	if (!authorized(request)) {
 		return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+	}
+	try {
+		await sendDueEventReminders();
+	} catch (err) {
+		console.error("POST /api/notifications/flush reminders error:", err);
 	}
 	try {
 		const result = await flushEmailOutbox();

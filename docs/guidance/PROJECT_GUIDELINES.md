@@ -25,7 +25,7 @@ The Project Library is a website dedicated to creativity, mutuality, and lifelon
 - **Routes**: All route constants in `src/lib/const/routes.ts` — never hardcode paths
 - **Server utils**: DB queries live in `src/lib/utils/server/` (e.g. `user.ts`, `page.ts`, `event.ts`, `permission.ts`)
 - **Field selectors**: Reusable Prisma `select` objects in `src/lib/utils/server/fields.ts`
-- **Permissions**: `permission.ts` owns all role logic. `canManagePage()` = ADMIN (members, roles, privacy, membership settings, destructive). `canPostAsPage()`/`canActAsEntity()` = ADMIN/EDITOR (speak as the page, message, pin on the page). `canPostToPage()` = ADMIN/EDITOR always; a MEMBER only when the page's `allowMemberPosts` is on. `canEditContent()` = a current ADMIN/EDITOR when the content is spoken as a page (`asPageId` set); otherwise the author (personal posts and posts to a page). `canModerateContent()` = editors, plus a manager of the page the content *lives on* (delete a member post, never rewrite it). Role values/predicates/sets live in `src/lib/const/roles.ts` (client-safe); `assignableRoles(policy)` decides which roles a page may offer. Never compare `PermissionRole` inline.
+- **Permissions**: `permission.ts` owns all role logic. `canManagePage()` = ADMIN (members, roles, privacy, membership settings, destructive). `canPostAsPage()`/`canActAsEntity()` = ADMIN/EDITOR (speak as the page, message, pin on the page). `canPostToPage()` = ADMIN/EDITOR always; a MEMBER only when the page's `allowMemberPosts` is on. `canEditContent()` = a current ADMIN/EDITOR when the content is spoken as a page (`asPageId` set); otherwise the author (personal posts and posts to a page); an EVENT ADMIN (host) also edits that event. `canModerateContent()` = editors, plus a manager of the page the content *lives on* (delete a member post, never rewrite it). Role values/predicates/sets live in `src/lib/const/roles.ts` (client-safe); `assignableRoles(policy)` decides which roles a page may offer. Never compare `PermissionRole` inline.
 - **Feature flags**: compile-time constants in `src/lib/const/features.ts` (`FEATURES.*`), importable server + client. Membership is not a flag: a page's `membershipPolicy` (CLOSED by default, INVITE_ONLY, REQUEST_TO_JOIN; OPEN exists and is rejected until it ships) decides who can join.
 - **Identity context**: `ActiveProfileContext` (`src/lib/contexts/`) — provides `activeEntity`, `activePageId`, `currentUser`, `switchProfile()`. All identity-aware UI reads from this context.
 - **Shared text utils**: Initials, truncation, display names → `src/lib/utils/text.ts`
@@ -62,6 +62,12 @@ Posts on cards: PostsList (fetches child posts/updates for a parent post or even
 Layout:        CenteredLayout, FormLayout, TabbedPanel (dual-axis tabbed container)
 Forms:         FormField, FormInput, FormTextarea, FormActions, FormError
 Notifications: NotificationDot (unread indicator on nav icons / profile switcher)
+Events:        AddToCalendar (Google + .ics next to Copy link on a published event)
+               EventUpdateComposer (hosts post an update; attendees are notified)
+               EventHosts (posted-as identity plus extra hosts; add/remove for editors)
+               EventInvites (invite-only events: profiles and emails)
+               RsvpCounts (going, spots left / Full · waiting)
+               AttendeeList (hosts: Going/Maybe plus an ordered Waitlist section)
 ```
 
 ## Schema

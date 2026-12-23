@@ -25,6 +25,7 @@ vi.mock("@/lib/utils/server/permission", () => ({
   canPostAsPage: vi.fn().mockResolvedValue(true),
   getUserPermission: vi.fn().mockResolvedValue("ADMIN"),
   canEditContent: vi.fn().mockResolvedValue(true),
+  canPlaceContent: vi.fn().mockResolvedValue(true),
   canModerateContent: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/utils/server/user", () => ({ publicUserEmbedFields: {} }));
@@ -34,7 +35,7 @@ import { updatePost } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
 import { canEditContent, canPostAsPage } from "@/lib/utils/server/permission";
 
-const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [] };
 const patch = (id: string, data: unknown) => updatePost(viewer, id, data);
 
 function row(over: Record<string, unknown> = {}) {

@@ -18,12 +18,19 @@ export function notificationHref({ type, objectType, objectId, commentId, actorH
 	switch (type) {
 		case NotificationType.COMMENT:
 		case NotificationType.MENTION:
-		case NotificationType.PAGE_ACTIVITY: {
+		case NotificationType.PAGE_ACTIVITY:
+		case NotificationType.EVENT_UPDATE:
+		case NotificationType.EVENT_CHANGED:
+		case NotificationType.EVENT_CANCELLED:
+		case NotificationType.EVENT_REMINDER:
+		case NotificationType.EVENT_HOST_ADDED:
+		case NotificationType.EVENT_INVITED: {
 			if (!objectId) return CONNECTIONS; // defensive; these always carry their object
 			const detail = objectType === NotificationObject.EVENT ? EVENT_DETAIL(objectId) : POST_DETAIL(objectId);
 			return commentId ? COMMENT_LINK(detail, commentId) : detail;
 		}
 		case NotificationType.RSVP:
+		case NotificationType.SPOT_OPENED:
 			return objectId ? EVENT_DETAIL(objectId) : CONNECTIONS;
 		case NotificationType.NEW_FOLLOWER:
 		case NotificationType.NEW_MEMBER:

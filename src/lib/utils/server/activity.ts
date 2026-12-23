@@ -11,14 +11,19 @@ import type { Prisma } from "@prisma/client";
 import { NotificationType, NotificationObject, PermissionRole, ResourceType, EmailSourceType } from "@prisma/client";
 import { logAction } from "./log";
 import { getResourcePermissions } from "./permission";
-import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
+import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES, isAdminRole } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
 import { NOTIFICATION_TYPE_TO_CATEGORY } from "./notification-category";
-import { recipientsWhoCanOpen, viewerKey } from "./visibility";
+import { recipientsWhoCanOpen, viewerKey, type ContentQuestion } from "./visibility";
+import { prisma } from "./prisma";
+import { AUDIENCE_RSVP_STATUSES, type EventAudience } from "@/lib/const/rsvp";
 
 /** An identity that is a user or a page. */
 export type EntityRef = { type: "USER" | "PAGE"; id: string };
+/** An event as an activity target (hosts / attendees), not an identity. */
+export type EventRef = { type: "EVENT"; id: string };
+export type ActivityTarget = EntityRef | EventRef;
 /** Who caused an activity: a user/page identity, or an account-less actor carrying a display label (guest RSVP). */
 export type ActorRef = EntityRef | { type: "ANON"; label: string };
 /**
@@ -49,6 +54,14 @@ const ACTION_TO_TYPE: Record<string, NotificationType> = {
 	"follow.created": NotificationType.NEW_FOLLOWER,
 	"membership.joined": NotificationType.NEW_MEMBER,
 	"rsvp.created": NotificationType.RSVP,
+	"rsvp.going": NotificationType.RSVP,
+	"event.update": NotificationType.EVENT_UPDATE,
+	"event.changed": NotificationType.EVENT_CHANGED,
+	"event.cancelled": NotificationType.EVENT_CANCELLED,
+	"event.reminder": NotificationType.EVENT_REMINDER,
+	"rsvp.spot_opened": NotificationType.SPOT_OPENED,
+	"event.host_added": NotificationType.EVENT_HOST_ADDED,
+	"event.invited": NotificationType.EVENT_INVITED,
 	"request.approved": NotificationType.REQUEST_APPROVED,
 	"membership.invited": NotificationType.MEMBER_INVITE,
 	"role.changed": NotificationType.ROLE_CHANGED,
@@ -73,23 +86,29 @@ const AUDIENCE_ROLES: Record<PageAudience, readonly PermissionRole[]> = {
 
 /**
  * Per-type delivery policy. Exhaustive over NotificationType, so a new type is a compile error here
- * until its audience is decided. `viewGated`: the recipient is NOT the object's owner, so each one is
- * checked against the object's visibility and dropped if they can't view it. A tag or a page post must
- * never leak a PRIVATE post/event, or deep-link someone into a 404. Owner-targeted types skip this:
- * the owner can always see their own content.
+ * until its audience is decided. `viewGated`: false, or the content question to ask (`open` / `list`
+ * / `notify`). A tag or a page post must never leak a PRIVATE post/event, or deep-link someone into
+ * a 404. Owner-targeted types skip this: the owner can always see their own content.
  */
-const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience; viewGated: boolean }> = {
+const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience; eventAudience?: EventAudience; viewGated: false | ContentQuestion }> = {
 	[NotificationType.COMMENT]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.FOLLOW_REQUEST]: { pageAudience: "ADMINS", viewGated: false },
 	[NotificationType.JOIN_REQUEST]: { pageAudience: "ADMINS", viewGated: false },
 	[NotificationType.NEW_FOLLOWER]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.NEW_MEMBER]: { pageAudience: "MANAGERS", viewGated: false },
-	[NotificationType.RSVP]: { pageAudience: "MANAGERS", viewGated: false },
+	[NotificationType.RSVP]: { pageAudience: "MANAGERS", eventAudience: "HOSTS", viewGated: false },
 	[NotificationType.REQUEST_APPROVED]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.MEMBER_INVITE]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.ROLE_CHANGED]: { pageAudience: "MANAGERS", viewGated: false },
-	[NotificationType.MENTION]: { pageAudience: "MANAGERS", viewGated: true },
-	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: true },
+	[NotificationType.MENTION]: { pageAudience: "MANAGERS", viewGated: "open" },
+	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: "open" },
+	[NotificationType.EVENT_UPDATE]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
+	[NotificationType.EVENT_CHANGED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
+	[NotificationType.EVENT_CANCELLED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: false },
+	[NotificationType.SPOT_OPENED]: { pageAudience: "MANAGERS", viewGated: false },
+	[NotificationType.EVENT_REMINDER]: { pageAudience: "MEMBERS", eventAudience: "GOING", viewGated: "notify" },
+	[NotificationType.EVENT_HOST_ADDED]: { pageAudience: "MANAGERS", viewGated: false },
+	[NotificationType.EVENT_INVITED]: { pageAudience: "MANAGERS", viewGated: false },
 };
 
 /** The actor columns for a notification row, from an ActorRef. */
@@ -105,9 +124,61 @@ function actorColumns(actor: ActorRef): Pick<Prisma.NotificationCreateManyInput,
  * tagged with contextPageId so the bell scopes to that page, and members' rows go to their personal
  * bell. Self-notifications (actor === recipient user) are dropped.
  */
+async function pageRecipients(
+	pageId: string,
+	pageAudience: PageAudience,
+): Promise<{ recipientUserId: string; contextPageId: string | null }[]> {
+	const roles = AUDIENCE_ROLES[pageAudience];
+	const contextPageId = pageAudience === "MEMBERS" ? null : pageId;
+	const perms = await getResourcePermissions(pageId, ResourceType.PAGE);
+	return perms
+		.filter((p) => roles.includes(p.role))
+		.map((p) => ({ recipientUserId: p.userId, contextPageId }));
+}
+
+async function eventRecipients(
+	eventId: string,
+	audience: EventAudience,
+	pageAudience: PageAudience,
+): Promise<{ recipientUserId: string; contextPageId: string | null }[]> {
+	if (audience === "HOSTS") {
+		const event = await prisma.event.findUnique({
+			where: { id: eventId },
+			select: { userId: true, asPageId: true },
+		});
+		if (!event) return [];
+		const eventPerms = await getResourcePermissions(eventId, ResourceType.EVENT);
+		const hosts = eventPerms
+			.filter((p) => isAdminRole(p.role))
+			.map((p) => ({ recipientUserId: p.userId, contextPageId: null as string | null }));
+		if (!event.asPageId) return hosts;
+		const page = await pageRecipients(event.asPageId, pageAudience);
+		const onPage = new Set(page.map((r) => r.recipientUserId));
+		return [...hosts.filter((h) => !onPage.has(h.recipientUserId)), ...page];
+	}
+
+	const statuses = [...AUDIENCE_RSVP_STATUSES[audience]];
+	const rsvps = await prisma.rsvp.findMany({
+		where: { eventId, status: { in: statuses }, userId: { not: null } },
+		select: { userId: true },
+	});
+	return rsvps.map((r) => ({ recipientUserId: r.userId!, contextPageId: null }));
+}
+
+/** Exported for unit tests of EVENT-target fan-out. */
+export async function resolveActivityRecipients(
+	type: NotificationType,
+	target: ActivityTarget,
+	actor: ActorRef,
+	object?: ActivityObject,
+	options?: ActivityOptions,
+): Promise<Prisma.NotificationCreateManyInput[]> {
+	return resolveRecipients(type, target, actor, object, options);
+}
+
 async function resolveRecipients(
 	type: NotificationType,
-	target: EntityRef,
+	target: ActivityTarget,
 	actor: ActorRef,
 	object: ActivityObject | undefined,
 	options: ActivityOptions | undefined,
@@ -122,13 +193,11 @@ async function resolveRecipients(
 	let recipients: { recipientUserId: string; contextPageId: string | null }[];
 	if (target.type === "USER") {
 		recipients = [{ recipientUserId: target.id, contextPageId: null }];
+	} else if (target.type === "EVENT") {
+		if (!policy.eventAudience) return [];
+		recipients = await eventRecipients(target.id, policy.eventAudience, policy.pageAudience);
 	} else {
-		const roles = AUDIENCE_ROLES[policy.pageAudience];
-		const contextPageId = policy.pageAudience === "MEMBERS" ? null : target.id;
-		const perms = await getResourcePermissions(target.id, ResourceType.PAGE);
-		recipients = perms
-			.filter((p) => roles.includes(p.role))
-			.map((p) => ({ recipientUserId: p.userId, contextPageId }));
+		recipients = await pageRecipients(target.id, policy.pageAudience);
 	}
 
 	// Drop self-notifications: the USER actor, and — when the caller knows it — the human behind a
@@ -142,6 +211,7 @@ async function resolveRecipients(
 		const viewers = await recipientsWhoCanOpen(
 			{ type: object.type, id: object.id },
 			recipients.map((r) => ({ userId: r.recipientUserId, contextPageId: r.contextPageId })),
+			policy.viewGated,
 		);
 		recipients = recipients.filter((r) => viewers.has(viewerKey(r.recipientUserId, r.contextPageId)));
 	}
@@ -159,7 +229,7 @@ async function resolveRecipients(
 export async function emitActivity(
 	action: string,
 	actor: ActorRef,
-	target: EntityRef,
+	target: ActivityTarget,
 	object?: ActivityObject,
 	options?: ActivityOptions,
 ): Promise<void> {

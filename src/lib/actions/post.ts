@@ -13,7 +13,7 @@ import { draftPlacement, type DraftTarget } from "@/lib/utils/draft-placement";
  * session is on; `to` places it (see draftPlacement), and createPost checks the placement.
  */
 export const createDraftPostAction = speakingAction(
-	async (viewer, input: DraftTarget & { as: string | null }): Promise<string> => {
+	async (viewer, input: DraftTarget & { as: string | null; eventTimezone?: string }): Promise<string> => {
 		const to = typeof input?.to === "string" ? input.to : null;
 		const placement = draftPlacement(to, viewer.actingPageId);
 		if (!placement) throw new DomainError("Switch to yourself to post there.", "forbidden");

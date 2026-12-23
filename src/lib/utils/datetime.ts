@@ -1,3 +1,22 @@
+export const EVENT_TIMEZONE_OPTIONS = [
+	{ label: "Pacific", value: "America/Los_Angeles" },
+	{ label: "Mountain", value: "America/Denver" },
+	{ label: "Central", value: "America/Chicago" },
+	{ label: "Eastern", value: "America/New_York" },
+	{ label: "Alaska", value: "America/Anchorage" },
+	{ label: "Hawaii", value: "Pacific/Honolulu" },
+	{ label: "UTC", value: "UTC" },
+] as const;
+
+export const DEFAULT_EVENT_TIMEZONE = "America/Los_Angeles";
+
+/** The browser's IANA zone if the picker offers it, otherwise Pacific. */
+export function detectBrowserTimezone(): string {
+	const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	if (EVENT_TIMEZONE_OPTIONS.some((o) => o.value === detected)) return detected;
+	return DEFAULT_EVENT_TIMEZONE;
+}
+
 /** Wall-clock event time in the stored IANA timezone (e.g. America/Los_Angeles). */
 export const formatDateTime = (date: Date | string, timezone: string): string => {
 	const dateObj = typeof date === "string" ? new Date(date) : date;

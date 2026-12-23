@@ -35,6 +35,7 @@ import {
   postsOnExplore,
   eventsOnExplore,
   whereVisibleTo,
+  collectionOf,
 } from "@/lib/utils/server/visibility";
 import { publicUserEmbedFields } from "@/lib/utils/server/user";
 import { publicPageEmbedFields } from "@/lib/utils/server/fields";
@@ -157,10 +158,49 @@ describe("postsOnExplore / eventsOnExplore", () => {
       eventId: null,
       contentVisibility: { in: ["LISTED"] },
     });
-    expect(eventsOnExplore()).toEqual({ status: "PUBLISHED", contentVisibility: { in: ["LISTED"] } });
+    expect(eventsOnExplore()).toEqual({ status: "PUBLISHED", cancelledAt: null, contentVisibility: { in: ["LISTED"] } });
     const where = whereVisibleTo(ANON, { id: "post-1" });
     expect(where.AND[0]).toEqual({ id: "post-1" });
     expect(where.AND[1]).toHaveProperty("OR");
+  });
+
+  test("invite-only events open by id and stay off profile collections", () => {
+    const open = whereVisibleTo(ANON, { id: "e1" }, "event");
+    const listed = (open.AND[1] as { OR: Array<{ contentVisibility?: string }> }).OR
+      .map((clause) => clause.contentVisibility);
+    expect(listed).toContain("INVITE_ONLY");
+    const collection = collectionOf({ type: "USER", id: "u1" }, ANON, {}, "event");
+    const inCollection = (collection.AND[2] as { OR: Array<{ contentVisibility?: string }> }).OR
+      .map((clause) => clause.contentVisibility);
+    expect(inCollection).not.toContain("INVITE_ONLY");
+  });
+
+  test("a page editor's collection includes invite-only events posted as or to that page", () => {
+    const editor = makeViewer({ userId: "ed", roles: [{ pageId: "page-1", role: "EDITOR" }] });
+    const collection = collectionOf({ type: "PAGE", id: "page-1" }, editor, {}, "event");
+    const extra = (collection.AND[2] as { OR: Array<{ contentVisibility?: string; OR?: unknown }> }).OR
+      .find((clause) => clause.contentVisibility === "INVITE_ONLY");
+    expect(extra).toMatchObject({
+      status: "PUBLISHED",
+      contentVisibility: "INVITE_ONLY",
+      OR: [{ asPageId: { in: ["page-1"] } }, { pageId: { in: ["page-1"] } }],
+    });
+  });
+
+  test("notify for invite-only is hosts, RSVPs, and invites, not anyone with the link", () => {
+    const member = makeViewer({ userId: "viewer-1", hostedEventIds: ["hosted-1"] });
+    const notify = whereVisibleTo(member, { id: "e1" }, "event", "notify");
+    const extra = (notify.AND[1] as { OR: Array<{ contentVisibility?: string; OR?: unknown }> }).OR
+      .find((clause) => clause.contentVisibility === "INVITE_ONLY");
+    expect(extra).toMatchObject({
+      status: "PUBLISHED",
+      contentVisibility: "INVITE_ONLY",
+      OR: [
+        { rsvps: { some: { userId: "viewer-1" } } },
+        { invites: { some: { userId: "viewer-1" } } },
+        { id: { in: ["hosted-1"] } },
+      ],
+    });
   });
 });
 
@@ -223,10 +263,13 @@ describe("viewerFor — the one viewer", () => {
     ["a revoked role, or a page id that was never theirs", null],
   ])("%s → the personal viewer with all of the person's roles", async (_label, row) => {
     vi.mocked(prisma.permission.findUnique).mockResolvedValue(row as never);
-    vi.mocked(prisma.permission.findMany).mockResolvedValue([
-      { resourceId: "page-a", role: "MEMBER" },
-      { resourceId: "page-c", role: "EDITOR" },
-    ] as never);
+    vi.mocked(prisma.permission.findMany).mockImplementation(async (args: { where?: { resourceType?: string } } | undefined) => {
+      if (args?.where?.resourceType === "EVENT") return [];
+      return [
+        { resourceId: "page-a", role: "MEMBER" },
+        { resourceId: "page-c", role: "EDITOR" },
+      ];
+    });
     expect(await viewerFor("viewer-1", "page-a")).toEqual(personalViewer("viewer-1", [
       { pageId: "page-a", role: "MEMBER" },
       { pageId: "page-c", role: "EDITOR" },

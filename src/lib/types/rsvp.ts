@@ -4,8 +4,9 @@
  */
 
 import type { CardUser } from "./card";
+import type { RsvpStatus as PrismaRsvpStatus } from "@prisma/client";
 
-export type RsvpStatus = "GOING" | "MAYBE" | "CANT_MAKE_IT";
+export type RsvpStatus = PrismaRsvpStatus;
 
 export interface RsvpGuestItem {
 	id: string;
@@ -22,6 +23,7 @@ export interface RsvpItem {
 	guests: RsvpGuestItem[];
 	/** Present when userId is set — attribution-only embed for admin attendee list. */
 	user?: CardUser | null;
+	statusChangedAt?: Date;
 	createdAt: Date;
 	updatedAt: Date;
 }
@@ -44,4 +46,7 @@ export interface RsvpCountSummary {
 	guests: number;
 	/** Capacity headcount: GOING hosts + their plus-ones. */
 	goingTotal: number;
+	waitlist: number;
+	capacity: number | null;
+	spotsLeft: number | null;
 }

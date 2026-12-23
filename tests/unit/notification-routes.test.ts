@@ -10,12 +10,17 @@ vi.mock("@/lib/utils/server/prisma", () => {
 		rsvp: {
 			create: vi.fn(),
 			update: vi.fn(),
+			findUnique: vi.fn(),
+			findFirst: vi.fn(),
+			findMany: vi.fn(),
 			findUniqueOrThrow: vi.fn(),
 		},
 		rsvpGuest: {
 			deleteMany: vi.fn(),
 			createMany: vi.fn(),
 		},
+		event: { findUnique: vi.fn() },
+		$executeRaw: vi.fn(),
 	};
 	return {
 		prisma: {
@@ -34,7 +39,10 @@ vi.mock("@/lib/utils/server/prisma", () => {
 	};
 });
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
-vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
+vi.mock("next/headers", () => ({
+	headers: vi.fn(async () => new Headers()),
+	cookies: vi.fn(async () => ({ get: () => undefined, set: vi.fn(), delete: vi.fn() })),
+}));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 
 import { GET as listGET } from "@/app/api/notifications/route";
@@ -50,8 +58,17 @@ import { whereVisibleTo } from "@/lib/utils/server/visibility";
 const notif = vi.mocked(prisma.notification);
 const rsvp = vi.mocked(prisma.rsvp);
 const tx = (prisma as typeof prisma & { __tx: {
-	rsvp: { create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; findUniqueOrThrow: ReturnType<typeof vi.fn> };
+	rsvp: {
+		create: ReturnType<typeof vi.fn>;
+		update: ReturnType<typeof vi.fn>;
+		findUnique: ReturnType<typeof vi.fn>;
+		findFirst: ReturnType<typeof vi.fn>;
+		findMany: ReturnType<typeof vi.fn>;
+		findUniqueOrThrow: ReturnType<typeof vi.fn>;
+	};
 	rsvpGuest: { deleteMany: ReturnType<typeof vi.fn>; createMany: ReturnType<typeof vi.fn> };
+	event: { findUnique: ReturnType<typeof vi.fn> };
+	$executeRaw: ReturnType<typeof vi.fn>;
 } }).__tx;
 
 function asUser(userId: string | null) {
@@ -68,6 +85,13 @@ beforeEach(() => {
 	vi.mocked(prisma.permission.findUnique).mockResolvedValue(null as never);
 	vi.mocked(prisma.follow.findFirst).mockResolvedValue(null as never);
 	vi.mocked(prisma.event.findMany).mockResolvedValue([] as never);
+	tx.rsvp.findMany.mockResolvedValue([]);
+	tx.event.findUnique.mockResolvedValue({
+		capacity: null,
+		cancelledAt: null,
+		eventDateTime: new Date("2099-01-01T18:00:00Z"),
+		eventEndDateTime: null,
+	});
 });
 
 describe("notification routes — auth + scoping", () => {
@@ -157,17 +181,20 @@ describe("getNotificationsForUser — object-title visibility gate", () => {
 
 describe("createOrUpdateRsvp create-detection", () => {
 	test("returns created=true for a brand-new RSVP", async () => {
-		rsvp.findUnique.mockResolvedValue(null as never);
+		tx.rsvp.findUnique.mockResolvedValue(null as never);
+		tx.rsvp.findFirst.mockResolvedValue(null as never);
 		tx.rsvp.create.mockResolvedValue({ id: "r1" } as never);
 		tx.rsvp.findUniqueOrThrow.mockResolvedValue({ id: "r1", guests: [], user: null, userId: null } as never);
-		const { created } = await createOrUpdateRsvp("ev1", { name: "A", email: "A@x.com", status: "GOING" });
+		const { created, statusChanged } = await createOrUpdateRsvp("ev1", { name: "A", email: "A@x.com", status: "GOING" });
 		expect(created).toBe(true);
+		expect(statusChanged).toBe(true);
 		expect(tx.rsvp.create).toHaveBeenCalled();
 		expect(tx.rsvp.update).not.toHaveBeenCalled();
 	});
 
 	test("returns created=false when the RSVP already exists", async () => {
-		rsvp.findUnique.mockResolvedValue({ id: "r1", userId: null } as never);
+		tx.rsvp.findUnique.mockResolvedValue({ id: "r1", userId: null, email: "a@x.com", status: "GOING" } as never);
+		tx.rsvp.findFirst.mockResolvedValue(null as never);
 		tx.rsvp.update.mockResolvedValue({ id: "r1" } as never);
 		tx.rsvp.findUniqueOrThrow.mockResolvedValue({ id: "r1", guests: [], user: null, userId: null } as never);
 		const { created } = await createOrUpdateRsvp("ev1", { name: "A", email: "A@x.com", status: "MAYBE" });

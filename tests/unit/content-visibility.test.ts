@@ -116,8 +116,15 @@ describe("isTierAllowed and allowedContentSetting", () => {
     expect(allowedContentSetting("PRIVATE", "UNLISTED")).toBe("FOLLOWERS_ONLY");
     expect(allowedContentSetting("PRIVATE", "LISTED")).toBe("FOLLOWERS_ONLY");
     expect(allowedContentSetting("PRIVATE", "FOLLOWERS_ONLY")).toBe("FOLLOWERS_ONLY");
+    expect(allowedContentSetting("PUBLIC", "INVITE_ONLY")).toBe("FOLLOWERS_ONLY");
     expect(isTier("FOLLOWERS_ONLY")).toBe(true);
+    expect(isTier("INVITE_ONLY")).toBe(true);
     expect(isTier("PRIVATE")).toBe(false);
+  });
+
+  test("invite-only is allowed on an event and is not a profile Content Visibility", () => {
+    expect(isTierAllowed("INVITE_ONLY", "PROFILE_ITSELF", "LISTED")).toBe(true);
+    expect(isTierAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "LISTED")).toBe(true);
   });
 
   test("who is speaking is posting-as, not a role", () => {

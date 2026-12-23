@@ -11,6 +11,7 @@ import {
   validatePostData,
   validateEventData,
   validateEventPublishable,
+  validateEventTimes,
   validateEventUpdateData,
   validatePageData,
   isValidCoordinate,
@@ -415,6 +416,39 @@ describe("validateEventData", () => {
       })).toMatchObject({ valid: false });
     }
   });
+
+  test("accepts an end after the start", () => {
+    expect(validateEventData({
+      title: "Event",
+      content: "Details",
+      eventDateTime: futureDate,
+      eventEndDateTime: new Date(futureDate.getTime() + 2 * 60 * 60_000),
+      location: "Portland, OR",
+    })).toEqual({ valid: true });
+  });
+
+  test("rejects an end at or before the start", () => {
+    expect(validateEventData({
+      title: "Event",
+      content: "Details",
+      eventDateTime: futureDate,
+      eventEndDateTime: futureDate,
+      location: "Portland, OR",
+    })).toMatchObject({ valid: false, error: "Event end must be after the start" });
+  });
+});
+
+describe("validateEventTimes", () => {
+  const start = new Date("2026-12-13T03:00:00.000Z");
+
+  test("allows a missing end", () => {
+    expect(validateEventTimes(start, null)).toEqual({ valid: true });
+  });
+
+  test("rejects an end that is not after the start", () => {
+    expect(validateEventTimes(start, start)).toMatchObject({ valid: false });
+    expect(validateEventTimes(start, new Date(start.getTime() - 1))).toMatchObject({ valid: false });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -444,16 +478,22 @@ describe("isValidCoordinate", () => {
 describe("validateEventPublishable", () => {
   const futureDate = new Date(Date.now() + 86_400_000);
 
-  test("accepts a complete event (same bar as create)", () => {
+  test("accepts a complete event with a timezone", () => {
     expect(validateEventPublishable({
-      title: "Ready", content: "Details", eventDateTime: futureDate, location: "Portland, OR",
+      title: "Ready", content: "Details", eventDateTime: futureDate, eventTimezone: "America/Los_Angeles", location: "Portland, OR",
     })).toEqual({ valid: true });
   });
 
-  test("accepts a location-less event (title + content + future date is enough)", () => {
+  test("accepts a location-less event (title + content + future date + timezone is enough)", () => {
     expect(validateEventPublishable({
-      title: "Ready", content: "Details", eventDateTime: futureDate, location: "",
+      title: "Ready", content: "Details", eventDateTime: futureDate, eventTimezone: "America/Los_Angeles", location: "",
     })).toEqual({ valid: true });
+  });
+
+  test("rejects publishing without a timezone", () => {
+    expect(validateEventPublishable({
+      title: "Ready", content: "Details", eventDateTime: futureDate, location: "Portland, OR",
+    })).toMatchObject({ valid: false, error: "A timezone is required" });
   });
 
   test("rejects an empty draft being published (blank title + content)", () => {

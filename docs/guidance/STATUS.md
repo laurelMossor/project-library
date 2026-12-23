@@ -27,6 +27,8 @@ Live on prod. First major prod migration: 17 migrations applied behind a mainten
 
 ## Recent work
 
+- **2026-12-23** — `events-release`: end time, calendar, RSVP email, updates/cancel, waitlist, reminders, co-hosts, invite-only events, share/OG. DB races and the Playwright journeys pass. Still on the branch; not committed.
+
 Most recent first. Full detail in `JOURNAL.md`.
 
 - **2026-10-03** — `meatup-5-membership-post-to-page`: membership policy replaces the Join flag; role grants are invitations the invitee accepts; posting to a page (author's voice, page's audience) is separate from posting as the page. Five tickets moved to QA.

@@ -28,7 +28,11 @@ vi.mock("@/lib/utils/server/permission", () => ({
 	canPostAsPage: vi.fn().mockResolvedValue(true),
 	getUserPermission: vi.fn().mockResolvedValue("ADMIN"),
 	canEditContent: vi.fn().mockResolvedValue(true),
+	canPlaceContent: vi.fn().mockResolvedValue(true),
 	canModerateContent: vi.fn(),
+	contentAuthority: (row: unknown) => row,
+	grantPermission: vi.fn(),
+	revokePermission: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/storage", () => ({ removeStoragePaths: vi.fn() }));
@@ -37,7 +41,7 @@ import { updateEvent } from "@/lib/utils/server/event";
 import { prisma } from "@/lib/utils/server/prisma";
 
 const patch = (data: unknown) => updateEvent({
-  userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [],
+  userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [],
 }, "ev1", data);
 
 const updatesWhere = { eventId: { in: ["ev1"] } };

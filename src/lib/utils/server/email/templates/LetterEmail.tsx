@@ -13,13 +13,23 @@ export interface LetterEmailProps {
 	quote?: { attribution: string; text: string };
 	/** Absolute action URL, written out in full. */
 	url: string;
+	/** Sentence before the written-out URL. Signup invites keep the default. */
+	linkLead?: string;
 	/** Expiry sentence, e.g. "This invitation expires in 14 days." */
 	expiryNote: string;
 	/** Optional closing line. */
 	signoff?: string;
 }
 
-export function LetterEmail({ preview, paragraphs, quote, url, expiryNote, signoff }: LetterEmailProps) {
+export function LetterEmail({
+	preview,
+	paragraphs,
+	quote,
+	url,
+	linkLead = "Sign up using this link, or paste it into your browser:",
+	expiryNote,
+	signoff,
+}: LetterEmailProps) {
 	return (
 		<Layout preview={preview} plain>
 			{paragraphs.map((p, i) => (
@@ -34,7 +44,7 @@ export function LetterEmail({ preview, paragraphs, quote, url, expiryNote, signo
 				</>
 			) : null}
 			<Text style={text}>
-				Sign up using this link, or paste it into your browser:{" "}
+				{linkLead}{" "}
 				<Link style={link} href={url}>
 					{url}
 				</Link>
