@@ -16,6 +16,16 @@ export function hasEnded(start: Date | string, end?: Date | string | null, now =
 	return eventEndsAt(start, end).getTime() < now.getTime();
 }
 
+/** Prisma where for "not ended yet": the query form of `!hasEnded`. */
+export function notEndedWhere(now = new Date()) {
+	return {
+		OR: [
+			{ eventEndDateTime: { gte: now } },
+			{ eventEndDateTime: null, eventDateTime: { gte: new Date(now.getTime() - DEFAULT_EVENT_DURATION_MS) } },
+		],
+	};
+}
+
 function toMinute(value: Date | string | null | undefined): number | null {
 	if (value == null || value === "") return null;
 	const date = toDate(value);

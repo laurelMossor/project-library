@@ -91,6 +91,7 @@ beforeEach(() => {
 	tx.rsvp.update.mockResolvedValue({ id: "r1" });
 	tx.rsvp.findMany.mockResolvedValue([]);
 	tx.event.findUnique.mockResolvedValue({
+		status: "PUBLISHED",
 		capacity: null,
 		cancelledAt: null,
 		eventDateTime: upcoming.eventDateTime,

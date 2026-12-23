@@ -6,6 +6,13 @@ import type { RsvpStatus } from "@prisma/client";
 /** Going, Maybe, and (later) Waitlist — people who still care about the event. */
 export const ATTENDEE_STATUSES = ["GOING", "MAYBE", "WAITLIST"] as const satisfies readonly RsvpStatus[];
 
+export const RSVP_STATUS_LABELS: Record<RsvpStatus, string> = {
+	GOING: "Going",
+	MAYBE: "Maybe",
+	CANT_MAKE_IT: "Can't make it",
+	WAITLIST: "Waitlist",
+};
+
 export type EventAudience = "HOSTS" | "ATTENDEES" | "GOING";
 
 /** Who an EVENT-target notification reaches, by RSVP status. HOSTS are Permission rows, not this map. */

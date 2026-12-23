@@ -100,6 +100,9 @@ export const eventCollectionFields = {
 /** Event shape as returned by eventWithUserFields query (without images/type - those are added separately) */
 export type EventFromQuery = Prisma.EventGetPayload<{ select: typeof eventWithUserFields }>;
 
+/** A row from an eventCollectionFields query, before `toCollectionEvents` maps it to a card. */
+export type EventCollectionRow = Prisma.EventGetPayload<{ select: typeof eventCollectionFields }>;
+
 /** Standard fields for Post with user and page info */
 /** The columns a viewability check needs. The detail gate selects these and nothing wider. */
 export const postAccessFields = {

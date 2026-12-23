@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/utils/server/prisma";
 import { serverError } from "@/lib/utils/errors";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
-import { eventCollectionFields, toCollectionMeta } from "@/lib/utils/server/fields";
-import { getImagesForTargetsBatch } from "@/lib/utils/server/image-attachment";
-import { COLLECTION_TYPES } from "@/lib/types/collection";
+import { eventCollectionFields } from "@/lib/utils/server/fields";
+import { toCollectionEvents } from "@/lib/utils/server/event";
 import { eventsOnExplore } from "@/lib/utils/server/visibility";
 import { contentSearchClauses } from "@/lib/utils/server/search";
 
@@ -53,19 +52,7 @@ export async function GET(request: Request) {
 			...(typeof offset === "number" && offset >= 0 ? { skip: offset } : {}),
 		});
 
-		// Batch load images
-		const eventIds = events.map((e) => e.id);
-		const imagesMap = await getImagesForTargetsBatch("EVENT", eventIds);
-
-		// Transform to include type and images
-		const eventsWithImages = events.map(({ _count, updates, ...e }) => ({
-			...e,
-			type: COLLECTION_TYPES.EVENT,
-			images: imagesMap.get(e.id) || [],
-			...toCollectionMeta({ _count, updates }),
-		}));
-
-		return NextResponse.json(eventsWithImages);
+		return NextResponse.json(await toCollectionEvents(events));
 	} catch (error) {
 		console.error("GET /api/events error:", error);
 		return serverError("Failed to fetch events");

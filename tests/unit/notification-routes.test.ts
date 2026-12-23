@@ -87,6 +87,7 @@ beforeEach(() => {
 	vi.mocked(prisma.event.findMany).mockResolvedValue([] as never);
 	tx.rsvp.findMany.mockResolvedValue([]);
 	tx.event.findUnique.mockResolvedValue({
+		status: "PUBLISHED",
 		capacity: null,
 		cancelledAt: null,
 		eventDateTime: new Date("2099-01-01T18:00:00Z"),

@@ -5,8 +5,11 @@ import { PlusSignIcon } from "@/lib/components/icons/icons";
 import { NewItemModal, type NewItemTarget } from "@/lib/components/nav-bar/NewItemModal";
 import { TransparentCTAButton } from "./CreationCTA";
 
-/** "+ Create" on a profile's collection: opens the New Post / New Event modal aimed at that profile. */
-export function CollectionCreateButton({ target }: { target: NewItemTarget }) {
+/**
+ * "+ Create": opens the New Post / New Event modal, aimed at `target`'s collection.
+ * With no target it starts in the profile you're on.
+ */
+export function CollectionCreateButton({ target }: { target?: NewItemTarget }) {
 	const [open, setOpen] = useState(false);
 	return (
 		<>

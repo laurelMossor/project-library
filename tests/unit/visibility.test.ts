@@ -263,13 +263,13 @@ describe("viewerFor — the one viewer", () => {
     ["a revoked role, or a page id that was never theirs", null],
   ])("%s → the personal viewer with all of the person's roles", async (_label, row) => {
     vi.mocked(prisma.permission.findUnique).mockResolvedValue(row as never);
-    vi.mocked(prisma.permission.findMany).mockImplementation(async (args: { where?: { resourceType?: string } } | undefined) => {
+    vi.mocked(prisma.permission.findMany).mockImplementation((async (args: { where?: { resourceType?: string } } | undefined) => {
       if (args?.where?.resourceType === "EVENT") return [];
       return [
         { resourceId: "page-a", role: "MEMBER" },
         { resourceId: "page-c", role: "EDITOR" },
       ];
-    });
+    }) as never);
     expect(await viewerFor("viewer-1", "page-a")).toEqual(personalViewer("viewer-1", [
       { pageId: "page-a", role: "MEMBER" },
       { pageId: "page-c", role: "EDITOR" },
