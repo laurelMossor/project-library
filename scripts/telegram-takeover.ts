@@ -17,6 +17,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadEnv } from "./lib/env";
 import { startRemoteServer, type RemoteServer } from "./lib/remote-server";
+import { checkProdAcceptsSecret, handBack } from "./lib/takeover-handback";
 import {
 	DEFAULT_ALLOWED_UPDATES,
 	WEBHOOK_PATH,
@@ -36,33 +37,6 @@ loadEnv("production");
 
 function readState(): State | null {
 	return existsSync(STATE_FILE) ? (JSON.parse(readFileSync(STATE_FILE, "utf8")) as State) : null;
-}
-
-/**
- * Does the live site accept our TELEGRAM_WEBHOOK_SECRET? Restoring registers the bot with
- * the local secret, so if Vercel's differs, every message after hand-back gets a 401 and
- * intake silently stops. An empty update is safe to send: the route checks the secret,
- * finds no message, and answers 200 without saving or replying.
- */
-async function checkProdAcceptsSecret(url: string, secret: string): Promise<void> {
-	let res: Response;
-	try {
-		res = await fetch(url, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", "x-telegram-bot-api-secret-token": secret },
-			body: "{}",
-			signal: AbortSignal.timeout(15_000),
-		});
-	} catch (err) {
-		throw new Error(`Couldn't reach the live webhook to check the secret (${err instanceof Error ? err.message : err}).`);
-	}
-	if (res.status === 401) {
-		throw new Error(
-			"The live site rejected the local TELEGRAM_WEBHOOK_SECRET. It differs from Vercel's, is unset there, " +
-				"or the URL is behind deployment protection. Fix .env.production to match before taking over.",
-		);
-	}
-	if (!res.ok) throw new Error(`Couldn't verify the secret: the live webhook answered ${res.status}.`);
 }
 
 async function restore(): Promise<void> {
@@ -141,27 +115,21 @@ async function main() {
 		}
 		running = false;
 		stopping = (async () => {
-			try {
-				if (!tookOver) {
-					console.log(`\n${reason} — stopped before taking the bot; nothing to hand back.`);
-					rmSync(STATE_FILE, { force: true });
-					return;
-				}
-				console.log(`\n${reason} — handing the bot back…`);
-				// Confirm what we took, so the live site doesn't process it a second time. This
-				// must come before restore: getUpdates stops working once a webhook is set.
-				if (lastConfirmed !== undefined) await getUpdates(lastConfirmed + 1, 0).catch(() => {});
-				const serverGone = !server || server.child.exitCode !== null;
-				if (!quick && !serverGone) await drain(startedAt).catch((err) => console.error("drain:", err));
-				await restore();
-			} catch (err) {
-				console.error("⚠️ Restore failed:", err instanceof Error ? err.message : err);
-				console.error("   Run: npm run telegram:takeover -- --restore");
-				process.exitCode = 1;
-			} finally {
-				stopServer();
-				process.exit();
-			}
+			const { ok } = await handBack(
+				reason,
+				{ tookOver, lastConfirmed, quick, serverGone: !server || server.child.exitCode !== null },
+				{
+					confirm: (offset) => getUpdates(offset, 0),
+					drain: () => drain(startedAt),
+					restore,
+					stopServer,
+					forgetState: () => rmSync(STATE_FILE, { force: true }),
+					log: console.log,
+					logError: console.error,
+				},
+			);
+			if (!ok) process.exitCode = 1;
+			process.exit();
 		})();
 		return stopping;
 	};
