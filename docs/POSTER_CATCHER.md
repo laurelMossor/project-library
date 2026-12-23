@@ -11,7 +11,8 @@ This doc is the implementation overview. `prisma/schema.prisma` and the source a
 
 1. Forward something to the bot:
    - **A poster photo** (best). A screenshot works too, and so does sending it as a file for full resolution.
-   - **A link** (Eventbrite, Meetup, a venue page, Instagram). The bot reads the page's preview info: title, description and image.
+   - **A link** (Eventbrite, Meetup, a venue page). The bot reads the page's preview info: title, description and image.
+     **Instagram links don't work in practice:** send a screenshot of the post instead (see Known limitations).
    - **A caption or plain text** describing the event.
 
    Any mix works: a photo with a caption, or a link with a note.
@@ -93,9 +94,12 @@ What the extraction does:
   - The model gets the stored image's URL. In local dev, where stored images are relative `/uploads/`
     paths, it gets the bytes instead.
 - **Times** default to Pacific (America/Los_Angeles) with an explicit UTC offset, unless the poster says
-  otherwise. **Relative dates** ("this Friday") resolve against the capture date. Recurring posters log
-  the first occurrence.
-- **Location** is geocoded through Nominatim (best effort), so the review shows a map pin.
+  otherwise. **Relative dates** ("this Friday") resolve against the capture date. A date with **no
+  year** takes the year closest to the capture date (sent Dec 23, "Jan 9" is next year and "Dec 20"
+  is this year). Recurring posters log the first occurrence.
+- **Location** is geocoded through Nominatim (best effort), so the review shows a map pin. Nominatim
+  misses "Venue Name, 123 Street, Town", so on a miss it retries without the leading pieces (up to
+  three tries, a second apart).
 - **Anti-hallucination:**
   - The model must set `found=true` only for a real, specific event.
   - With no readable image, no fetched text, and only a bare-URL caption, the model is skipped
@@ -212,10 +216,18 @@ server stops.
   otherwise the sender's declared type or the file extension. Posters stored before the fix still
   have the wrong type in Supabase, but extraction names the type from the URL, so they read fine. An
   image URL with no extension is still at the mercy of its header.
-- **Instagram links only partly work.** Anonymous requests get only a **center-cropped 640px preview**
-  of a post, and the full image is behind a login. Details near the edges (often the venue or time)
-  can be cut off. A **forwarded screenshot** of the post, or the linked ticket page (e.g. Eventbrite),
-  works reliably. See Future scope.
+- **Instagram links don't work in practice** (confirmed in live testing, Dec 2026). Anonymous requests
+  get only a **center-cropped 640px preview** of a post, and the full image is behind a login.
+  Details near the edges (often the venue or time) get cut off. Send a **screenshot** of the post
+  instead (it reads date, time and description well), or the linked ticket page (e.g. Eventbrite).
+  See Future scope.
+- **Screenshots are cropped to the poster.** The model also returns `posterBox`, where the artwork
+  sits in the image. After extraction, `poster-crop.ts` cuts that region out and it replaces the
+  submission's image (the model already read the full screenshot). It skips the crop when the box
+  covers most of the image (a plain poster photo) or is tiny (a misread), and any failure keeps the
+  full image. The cheap model's box can be a few percent loose; the full screenshot isn't kept on
+  the submission, so a bad crop means resending. `poster:try` saves each crop to `.poster-crops/`
+  so you can check.
 - **Model quality varies on dense posters.** Flash Lite is cheap and usually right. Try
   `google/gemini-2.5-flash` with `poster:try --model` when it misreads.
 - **Solo v1.** One submitter and reviewer. The staging table is the seam for a future multi-user version.

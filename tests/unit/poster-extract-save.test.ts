@@ -17,6 +17,7 @@ vi.mock("@/lib/utils/server/storage", () => ({
 	localStorageFile: vi.fn(() => null),
 }));
 vi.mock("@/lib/utils/server/safe-fetch", () => ({ safeFetch: vi.fn() }));
+vi.mock("@/lib/utils/server/poster-crop", () => ({ cropToPoster: vi.fn(async () => null) }));
 
 import { generateObject } from "ai";
 import { prisma } from "@/lib/utils/server/prisma";
@@ -24,6 +25,7 @@ import { sendMessage } from "@/lib/utils/server/telegram";
 import { createImage } from "@/lib/utils/server/image-attachment";
 import { storeImageBytes } from "@/lib/utils/server/storage";
 import { safeFetch } from "@/lib/utils/server/safe-fetch";
+import { cropToPoster } from "@/lib/utils/server/poster-crop";
 import { extractSubmission } from "@/lib/utils/server/poster-extract";
 
 const FUTURE = "2099-03-14T19:00:00-07:00";
@@ -140,5 +142,37 @@ describe("extractSubmission (saving + replies)", () => {
 		await extractSubmission("sub-1");
 		expect(updateData()).toEqual({ status: "FAILED", errorNote: "gateway down" });
 		expect(lastReply()).toMatch(/added to review with the raw input/);
+	});
+});
+
+describe("extractSubmission (screenshot crop)", () => {
+	const BOX = { ymin: 100, xmin: 0, ymax: 600, xmax: 1000 };
+	beforeEach(() => {
+		vi.mocked(prisma.eventSubmission.findUnique).mockResolvedValue(submission() as never);
+		vi.mocked(safeFetch).mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/jpeg" } }));
+	});
+
+	test("a boxed poster is stored as a new image and replaces the submission's image", async () => {
+		modelSays({ posterBox: BOX });
+		vi.mocked(cropToPoster).mockResolvedValueOnce(Buffer.from([9]));
+		vi.mocked(createImage).mockResolvedValueOnce({ id: "img-crop" } as never);
+		await extractSubmission("sub-1");
+		expect(cropToPoster).toHaveBeenCalledWith(expect.any(Buffer), BOX);
+		expect(storeImageBytes).toHaveBeenCalledWith(expect.objectContaining({ contentType: "image/jpeg" }), "poster-catcher");
+		expect(updateData()).toMatchObject({ status: "READY", rawImageId: "img-crop" });
+	});
+
+	test("no box → the original image stays", async () => {
+		modelSays({ posterBox: null });
+		await extractSubmission("sub-1");
+		expect(cropToPoster).not.toHaveBeenCalled();
+		expect(updateData()).toMatchObject({ status: "READY", rawImageId: "img-1" });
+	});
+
+	test("a failed crop keeps the original image and still saves the extraction", async () => {
+		modelSays({ posterBox: BOX });
+		vi.mocked(cropToPoster).mockRejectedValueOnce(new Error("bad image"));
+		await extractSubmission("sub-1");
+		expect(updateData()).toMatchObject({ status: "READY", rawImageId: "img-1", title: "Pi Night" });
 	});
 });

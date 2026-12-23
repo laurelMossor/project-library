@@ -15,11 +15,12 @@
  *
  * Needs AI_GATEWAY_API_KEY (.env). Submission ids are read from the prod DB (.env.production).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { loadEnv } from "./lib/env";
 import { extensionOf, imageTypeFromExtension } from "../src/lib/utils/image-type";
+import { cropToPoster, type PosterBox } from "../src/lib/utils/server/poster-crop";
 
 export type PosterCase = { name?: string; url?: string; file?: string; submissionId?: string; caption?: string };
 
@@ -27,6 +28,31 @@ const CASES_FILE = "poster-cases.local.json";
 
 function expandPath(p: string): string {
 	return resolve(p.startsWith("~/") ? `${homedir()}${p.slice(1)}` : p);
+}
+
+const CROPS_DIR = ".poster-crops";
+
+/**
+ * Cut the image down to the model's poster box and write it to .poster-crops/ so you can look.
+ * Returns the line to print. Local file only: nothing is stored or uploaded.
+ */
+async function saveCrop(
+	image: URL | { buffer: Buffer; contentType: string } | null,
+	box: PosterBox | null | undefined,
+	n: number,
+	download: (url: string) => Promise<{ buffer: Buffer } | null>,
+): Promise<string> {
+	if (!image) return "— (no image)";
+	if (!box) return "— (model says it's already just the poster)";
+	const bytes = image instanceof URL ? (await download(image.href))?.buffer : image.buffer;
+	if (!bytes) return "— (couldn't download the image)";
+	const cropped = await cropToPoster(bytes, box);
+	const boxText = `box y ${box.ymin}–${box.ymax}, x ${box.xmin}–${box.xmax}`;
+	if (!cropped) return `— (${boxText}: not worth cropping)`;
+	mkdirSync(CROPS_DIR, { recursive: true });
+	const out = resolve(CROPS_DIR, `${n}.jpg`);
+	writeFileSync(out, cropped);
+	return `${out}  (${boxText})`;
 }
 
 /** Turn one bare argument into a case: a link, an image file on disk, or a submission id. */
@@ -131,6 +157,7 @@ async function main() {
 				console.log(`   when     ${when}`);
 				console.log(`   where    ${f.location ?? "—"}${f.latitude != null ? `  [${f.latitude.toFixed(4)}, ${f.longitude!.toFixed(4)}]` : ""}`);
 				console.log(`   tags     ${f.tags.length ? f.tags.join(", ") : "—"}`);
+				console.log(`   crop     ${await saveCrop(image, d.raw?.posterBox, i + 1, run.downloadImage)}`);
 				if (parsed.verbose) console.log(`   content\n${indent(f.content ?? "—")}`);
 			}
 			if (parsed.verbose && d.promptText) console.log(`   prompt text\n${indent(d.promptText)}`);

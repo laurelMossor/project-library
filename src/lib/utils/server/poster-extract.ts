@@ -15,6 +15,7 @@ import { absoluteUrl } from "./url";
 import { ADMIN_SUBMISSIONS } from "../../const/routes";
 import { extensionOf, imageTypeFromExtension } from "../image-type";
 import { downloadImage, fetchLinkMeta, isAbsoluteUrl, runExtraction, NO_LINK } from "./poster-extract-run";
+import { cropToPoster, type PosterBox } from "./poster-crop";
 
 /** A dev upload (relative /uploads/ path) read from disk, so local runs still show the model the poster. */
 function localImageBytes(storagePath: string | null | undefined): ImageBytes | null {
@@ -22,6 +23,31 @@ function localImageBytes(storagePath: string | null | undefined): ImageBytes | n
 	if (!file) return null;
 	const extension = extensionOf(file) || "jpg";
 	return { buffer: fs.readFileSync(file), contentType: imageTypeFromExtension(extension) ?? "image/jpeg", extension };
+}
+
+/**
+ * Crop the image to the model's poster box and store it as a new Image. Returns its id, or null
+ * when there's nothing to crop or anything fails (the full image stays: cropping is best-effort).
+ */
+async function storeCrop(
+	image: URL | ImageBytes | null,
+	box: PosterBox | null | undefined,
+	authorUserId: string | undefined,
+): Promise<string | null> {
+	if (!image || !box || !authorUserId) return null;
+	try {
+		const bytes = image instanceof URL ? (await downloadImage(image.href))?.buffer : image.buffer;
+		const cropped = bytes ? await cropToPoster(bytes, box) : null;
+		if (!cropped) return null;
+		const uploaded = await storeImageBytes({ buffer: cropped, contentType: "image/jpeg", extension: "jpg" }, "poster-catcher");
+		if (!uploaded.imageUrl) return null;
+		const stored = await createImage({ url: uploaded.imageUrl, path: uploaded.path!, uploadedByUserId: authorUserId });
+		console.log("[poster-extract] cropped to poster", { box, imageId: stored.id });
+		return stored.id;
+	} catch (err) {
+		console.error("[poster-extract] crop failed, keeping the full image:", err instanceof Error ? err.message : err);
+		return null;
+	}
 }
 
 /**
@@ -134,6 +160,11 @@ export async function extractSubmission(submissionId: string): Promise<void> {
 			await reply("⚠️ I couldn't find a real event in that one — try a clearer poster or the details.");
 			return;
 		}
+
+		// A screenshot: swap in just the poster artwork as the submission's image. The model
+		// already read the full screenshot (caption text included), and extraction runs once.
+		const cropped = await storeCrop(image, debug.raw?.posterBox, authorUserId);
+		if (cropped) rawImageId = cropped;
 
 		const { status, fields, errorNote, parsedDate } = outcome;
 		await prisma.eventSubmission.update({
