@@ -101,7 +101,7 @@ async function parentOf(userId: string, data: CreatePostData): Promise<(ContentP
 		const event = await prisma.event.findUnique({ where: { id: data.eventId }, select: { ...parentFields, status: true } });
 		if (!event) throw new PostInputError("Event not found");
 		if (event.status !== "PUBLISHED") throw new PostInputError("Updates can only be posted on a published event");
-		if (!(await canEditContent(userId, { ...event, eventId: event.id }))) throw new PostInputError("You can only add updates to your own events");
+		if (!(await canEditContent(userId, { ...event, eventId: data.eventId }))) throw new PostInputError("You can only add updates to your own events");
 		const { status: _status, ...placement } = event;
 		return placement;
 	}

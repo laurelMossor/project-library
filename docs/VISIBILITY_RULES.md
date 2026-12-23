@@ -209,7 +209,7 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | a page's member list | `canViewMemberList(viewer, pageId)` |
 | may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause. Event hosts are in `hostedEventIds`; `canEditContent` takes `eventId` through `contentAuthority` |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
-| any other post or event query | `whereVisibleTo(viewer, where)` — open. Pass `"notify"` as the fourth argument when deciding who may be told |
+| any other post or event query | `whereVisibleTo(viewer, where)` — open. The fourth argument is a `ContentQuestion` (`open` / `list` / `notify`): pass `"notify"` when deciding who may be told |
 | a profile's collection | `collectionOf(profile, viewer, where)` — list |
 | Explore | `postsOnExplore()` / `eventsOnExplore()` |
 | who may be told | `recipientsWhoCanOpen(object, recipients)` — keys from `viewerKey` |

@@ -105,6 +105,16 @@ describe("createPost guards", () => {
     expect(prisma.post.create).not.toHaveBeenCalled();
   });
 
+  test("a co-host may post an update: edit rights are checked against the event itself", async () => {
+    // A co-host isn't the author, so the host row on this event is their only way in.
+    vi.mocked(canEditContent).mockImplementation(async (_userId, content) => content.eventId === "e1");
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      userId: "someone-else", pageId: null, asPageId: null, showOnAuthorProfile: false, status: "PUBLISHED",
+    } as never);
+    await createPost("co-host", { content: "x", eventId: "e1" });
+    expect(prisma.post.create).toHaveBeenCalled();
+  });
+
   test("an event update copies the event's placement and visibility, ignoring the client page", async () => {
     vi.mocked(canEditContent).mockResolvedValue(true);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({

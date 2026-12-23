@@ -40,7 +40,7 @@ function expectedOpeners(item: MatrixItem): ViewerName[] {
     names = [...PAGE_EDGE];
   }
   if (item.id === world.updateParentId || item.eventId === world.updateParentId) {
-    names = [...new Set([...names, "host"])];
+    names = [...new Set<ViewerName>([...names, "host"])];
   }
   return names;
 }

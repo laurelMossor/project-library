@@ -236,7 +236,7 @@ type ContentWhere = {
   showOnAuthorProfile?: boolean;
   id?: string | { in: string[] };
   parentPostId?: string | null;
-  eventId?: string | null;
+  eventId?: string | null | { in: string[] };
   rsvps?: { some: { userId: string } };
   invites?: { some: { userId: string } };
   event?: ContentWhere;
