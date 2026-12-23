@@ -1,18 +1,41 @@
 # Poster Catcher
 
-A personal event-ingestion pipeline. Forward a poster photo, a link, or a caption to a Telegram
-bot; it captures and extracts the event into a **staging record**, then you review and approve it
-into a real Project Library **Event** from an admin surface. Nothing touches the `events` table
-until you approve.
+A personal event-ingestion tool. Forward a poster photo, a link, or a caption to the Telegram bot
+(`PLEvents_bot`). It captures the event into a **staging record** and replies with what it found. You
+then review it at `/admin/submissions` and approve it into a real Project Library **Event**, hosted by
+the "PL Events" page. Nothing touches the `events` table until you approve.
 
-> Product context lives in [`docs/scratch/POSTER_CATCHER_PRD.md`](scratch/POSTER_CATCHER_PRD.md).
-> This doc is the implementation overview. `prisma/schema.prisma` and the source are the source of truth.
+This doc is the implementation overview. `prisma/schema.prisma` and the source are the source of truth.
+
+## Using it
+
+1. Forward something to the bot:
+   - **A poster photo** (best). A screenshot works too, and so does sending it as a file for full resolution.
+   - **A link** (Eventbrite, Meetup, a venue page, Instagram). The bot reads the page's preview info: title, description and image.
+   - **A caption or plain text** describing the event.
+
+   Any mix works: a photo with a caption, or a link with a note.
+2. The bot replies "Got it — extracting event details…", then the outcome, with a link to the review queue.
+3. Open `/admin/submissions` (superadmins only). Fix anything that's off, then **approve** (publish or save as draft) or **reject**.
+
+**Core principle:** the bot *captures and stages*; your approval *creates* the event. Approving goes
+through `createEventAction`, the same write path as the rest of the app, called in your own session.
+There is one event-creation path, not two.
 
 ## Flow
 
-**Core principle:** the bot *captures and stages*; your approval *creates* the event. Event creation
-goes through `createEventAction`, the same write path as the rest of the app — the review page
-calls it in your session, so there is a single write path and no divergent event-creation logic.
+```
+Telegram ──► /api/telegram/webhook ──► EventSubmission (PENDING) ──► 200 to Telegram
+                                            │
+                                   after()  ▼
+                              extractSubmission (poster-extract.ts)
+                                ├─ read the link's Open Graph data, adopt its og:image if no photo
+                                ├─ runExtraction (poster-extract-run.ts): model + date gate + geocode
+                                └─ save the outcome on the row, reply on Telegram
+                                            │
+                                            ▼
+                    /admin/submissions ── approve ──► createEventAction ──► Event (PUBLISHED or draft)
+```
 
 ## Pieces
 
@@ -20,73 +43,95 @@ calls it in your session, so there is a single write path and no divergent event
 |---|---|
 | Intake webhook | [`src/app/api/telegram/webhook/route.ts`](../src/app/api/telegram/webhook/route.ts) |
 | Telegram client (auth, getFile/download/send, message parse) | [`src/lib/utils/server/telegram.ts`](../src/lib/utils/server/telegram.ts) |
-| Extraction (LLM + link/OG fetch + status) | [`src/lib/utils/server/poster-extract.ts`](../src/lib/utils/server/poster-extract.ts) |
+| Extraction, read-only half (link/OG fetch, prompt, model, date gate, geocode) | [`src/lib/utils/server/poster-extract-run.ts`](../src/lib/utils/server/poster-extract-run.ts) |
+| Extraction, saving half (og:image adoption, row update, Telegram reply) | [`src/lib/utils/server/poster-extract.ts`](../src/lib/utils/server/poster-extract.ts) |
 | Staging model | `EventSubmission` in [`prisma/schema.prisma`](../prisma/schema.prisma) |
 | Submission queries | [`src/lib/utils/server/event-submission.ts`](../src/lib/utils/server/event-submission.ts) |
 | Review actions (superadmin) | [`src/lib/actions/admin.ts`](../src/lib/actions/admin.ts) |
 | Review UI | [`src/app/admin/submissions/`](../src/app/admin/submissions/) + [`admin/layout.tsx`](../src/app/admin/layout.tsx) |
 | Superadmin gate | [`src/lib/utils/server/superadmin.ts`](../src/lib/utils/server/superadmin.ts) |
 | Shared image store/create | [`storage.ts`](../src/lib/utils/server/storage.ts) + [`image-attachment.ts`](../src/lib/utils/server/image-attachment.ts) |
-| Webhook registration script | [`scripts/telegram-set-webhook.ts`](../scripts/telegram-set-webhook.ts) (`npm run telegram:webhook`) |
+| Date gate (shared with review edits) | [`src/lib/utils/event-date.ts`](../src/lib/utils/event-date.ts) |
+| Operator scripts | [`scripts/`](../scripts/): `telegram-set-webhook.ts`, `poster-try.ts`, `telegram-takeover.ts`, `dev-remote.ts` |
 
 ## Intake (webhook)
 
-- A Next.js route handler receives Telegram updates. It verifies the `X-Telegram-Bot-Api-Secret-Token`
-  header (constant-time) **and** a sender allowlist; anything else is acked-and-dropped so Telegram
-  doesn't retry.
-- It captures: sender id, the caption/text, any URL, and the largest photo (photos sent as an
-  uncompressed *file/document* are also handled). A forwarded photo is downloaded and stored via the
-  shared Supabase upload path (→ an `Image` row attributed to the Poster Catcher author account).
-- It writes one `EventSubmission` (`PENDING`), returns `200` immediately, then runs extraction as
-  post-response work via `after()`.
+- Telegram calls the route for each message. It checks the `X-Telegram-Bot-Api-Secret-Token` header
+  (constant-time) **and** a sender allowlist. Anything else is acknowledged and dropped, so Telegram
+  doesn't retry it.
+- It captures the sender id, the caption/text, the first URL, and the largest photo. Photos sent as an
+  uncompressed *file* are handled too. A photo is downloaded and stored through the shared upload path,
+  as an `Image` row owned by the Poster Catcher author account.
+- It writes one `EventSubmission` (`PENDING`), answers `200` straight away, and runs extraction
+  afterwards with `after()`. Even on an error it answers 200, because a 5xx makes Telegram resend the
+  same message over and over.
 
 ## Extraction
 
-- One multimodal call through the **Vercel AI Gateway** (`generateObject` + a zod schema) returns
-  `{ found, title, content, eventDate, eventTimezone, location, tags }`.
-- Inputs reduced to **image + text**: the poster image, the forwarded caption, and best-effort
-  fetched link data. For links we read **Open Graph** metadata (`og:title` / `og:description` /
-  `og:image`) — this is how a public Instagram caption is read without login (the login wall is a JS
-  modal over HTML whose `<head>` already holds the OG tags). Instagram is retried with a crawler
-  user-agent, and its engagement chrome is stripped to recover the raw caption.
-- Images are read at **high detail** (`imageDetail: "high"`) so small printed text (dates, addresses)
-  is legible. A link's `og:image` is adopted as the poster when no photo was forwarded.
-- **Relative dates** ("this Friday") resolve against the capture date. Recurring posters log the
-  first occurrence.
-- **Anti-hallucination:** the model must set `found=true` only for a real, specific event; and if
-  there is no readable image, no fetched text, and only a bare-URL caption, the model is skipped
-  entirely (marked `FAILED`) rather than allowed to invent one.
-- Status is set from the date gate and the bot replies on Telegram with the outcome. If
-  `AI_GATEWAY_API_KEY` is absent, extraction no-ops to `NEEDS_FIX` so intake still works.
+Extraction is split in two so it can be tried safely (see [Iterating locally](#iterating-locally)):
+
+- **`runExtraction`** (`poster-extract-run.ts`) only reads. It imports nothing that writes (no DB,
+  storage or Telegram), and a unit test checks that.
+- **`extractSubmission`** (`poster-extract.ts`) wraps it with everything that writes: storing an
+  adopted og:image, updating the row, and replying to the sender.
+
+What the extraction does:
+
+- **One multimodal model call** through the **Vercel AI Gateway** (`generateObject` + a zod schema). It
+  returns `{ found, title, content, eventDate, eventTimezone, location, tags }`. The default model is
+  `google/gemini-2.5-flash-lite`; set `POSTER_CATCHER_MODEL` to override it.
+- **Inputs are the poster image plus text:** the forwarded caption, and best-effort text fetched from
+  the link.
+  - For links it reads **Open Graph** metadata (`og:title`, `og:description`, `og:image`). That's how a
+    public Instagram caption is read without logging in: the login wall is a JS modal, and the page's
+    `<head>` already holds the OG tags.
+  - Instagram is retried with a crawler user-agent, and its engagement text is stripped to recover the
+    raw caption.
+- **The image goes in at high detail**, so small printed text (dates, addresses) is legible.
+  - A link's `og:image` becomes the poster when no photo was forwarded, but only if
+    `POSTER_CATCHER_AUTHOR_USER_ID` is set, since the image has to be stored and owned.
+  - The model gets the stored image's URL. In local dev, where stored images are relative `/uploads/`
+    paths, it gets the bytes instead.
+- **Times** default to Pacific (America/Los_Angeles) with an explicit UTC offset, unless the poster says
+  otherwise. **Relative dates** ("this Friday") resolve against the capture date. Recurring posters log
+  the first occurrence.
+- **Location** is geocoded through Nominatim (best effort), so the review shows a map pin.
+- **Anti-hallucination:**
+  - The model must set `found=true` only for a real, specific event.
+  - With no readable image, no fetched text, and only a bare-URL caption, the model is skipped
+    entirely (`FAILED`), so it can't invent an event.
+  - Caption and page text are fenced as untrusted data in the prompt.
+- If `AI_GATEWAY_API_KEY` is missing, extraction is skipped and the row goes to `NEEDS_FIX`, so intake
+  still works.
 
 ## The validity contract
 
-Submissions can be captured at any completeness. Materializing an Event requires **one hard gate: a
-real, resolved, future date.** Everything else (title, content, location, tags) is soft and editable
-before publish.
+A submission can be captured at any level of completeness. Turning it into an Event has **one hard
+gate: a real, resolved, future date.** Everything else (title, content, location, tags) can be
+edited before publishing.
 
 | Status | Meaning |
 |---|---|
 | `PENDING` | Captured; extraction not finished. |
-| `READY` | Extraction produced a valid future date. Materializable. |
-| `NEEDS_FIX` | Ran, but no resolvable date. Shown with a clear reason; add a date to make it `READY`. |
-| `FAILED` | Extraction failed / nothing usable. Shows raw input for hand-fill. |
-| `PUBLISHED` | Approved and materialized into an Event (terminal). |
-| `REJECTED` | Discarded (terminal). |
+| `READY` | Extraction produced a valid future date. Can be published. |
+| `NEEDS_FIX` | Ran, but no usable future date. Shows the reason; add a date to make it `READY`. |
+| `FAILED` | Nothing usable, the model found no real event, or extraction errored. Shows the raw input for hand-filling. |
+| `PUBLISHED` | Approved and turned into an Event (final). |
+| `REJECTED` | Discarded (final). |
 
-## Review + materialize (`/admin/submissions`)
+## Review + publish (`/admin/submissions`)
 
-- Superadmin-only surface (first `admin/` route). The layout 404s anyone who isn't a superadmin, and
-  each review action re-checks with `assertSuperAdmin`.
-- Lists open submissions with the extracted fields + poster. Per item: **edit**, **approve (publish
-  or save as draft)**, or **reject**.
-- **Disclaimer + source line:** extraction bakes a community-share disclaimer into the editable
-  `content` (always), plus an `Original source: {url}` line when a `sourceUrl` exists. Both are
-  visible/adjustable and publish as shown. No contact email is included; the source line points
-  at the real organizer.
-- **Approve** calls `createEventAction`, then `publishSubmissionAction`. That action attaches the
-  poster in `materializeSubmission` and marks the submission `PUBLISHED`. Any superadmin can
-  approve. The poster `Image` stays owned by the author account.
+- The page is for superadmins only. The layout 404s anyone else, and each review action re-checks
+  with `assertSuperAdmin`.
+- It lists open submissions with the extracted fields and poster. For each one you can **edit**,
+  **approve** (publish, or save as a draft) or **reject**. Approving is idempotent.
+- **Disclaimer and source line:** extraction writes a community-share disclaimer into the editable
+  `content`. It also adds an `Original source: {url}` line when there's a source link. Both stay
+  visible and editable, and publish as shown. There's no contact email; the source line points at the
+  real organizer.
+- **Approve** calls `createEventAction`, then `publishSubmissionAction`. That attaches the poster in
+  `materializeSubmission` and marks the submission `PUBLISHED`. Any superadmin can approve. The poster
+  `Image` stays owned by the author account.
 
 ## Environment variables
 
@@ -96,55 +141,107 @@ Server-side only (local `.env` + Vercel). See [`docs/DEPLOYMENT.md`](DEPLOYMENT.
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | Bot token from BotFather. |
 | `TELEGRAM_WEBHOOK_SECRET` | Secret Telegram echoes back; the webhook verifies it. Must match the value used to register. |
-| `TELEGRAM_ALLOWED_SENDER_IDS` | Comma-separated Telegram user ids allowed to submit. |
+| `TELEGRAM_ALLOWED_SENDER_IDS` | Comma-separated Telegram user ids allowed to submit. Empty means nobody. |
 | `SUPERADMIN_USER_IDS` | Comma-separated app user ids that may open `/admin/*`. |
 | `POSTER_CATCHER_AUTHOR_USER_ID` | App user the bot attributes captured posters to (and you approve as). |
 | `POSTER_CATCHER_PAGE_ID` | The "PL Events" page approved events are hosted by. |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway key. Absent → extraction skipped (manual fill). |
-| `POSTER_CATCHER_MODEL` | Optional vision model id (default `openai/gpt-4o-mini`; `openai/gpt-4o` reads posters more reliably). |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway key. When missing, extraction is skipped (manual fill). |
+| `POSTER_CATCHER_MODEL` | Optional vision model id. Default `google/gemini-2.5-flash-lite`; `google/gemini-2.5-flash` reads dense posters more reliably. |
 
-**Setup:** register the webhook once after deploy — `npm run telegram:webhook -- https://<app-url>`.
+**Setup:** register the webhook once after deploy: `npm run telegram:webhook -- https://<app-url>`.
+
+## Iterating locally
+
+Two ways to try changes without deploying. Both use **prod data**, because that's where the real
+posters, the real bot and the real review queue live.
+
+### `npm run poster:try` — tune the prompt or model (no bot)
+
+Runs your local extraction on real inputs and prints what it found. **It writes nothing:** no row is
+saved, no image is stored, and no Telegram message is sent. Edit the prompt or schema in
+`poster-extract-run.ts`, run it again, and compare.
+
+```bash
+npm run poster:try -- https://www.meetup.com/some-event         # a link
+npm run poster:try -- ~/Desktop/poster.jpg --caption "Saturday!"  # a photo, with a caption
+npm run poster:try -- <submissionId>                             # an existing submission (read from prod)
+npm run poster:try -- <submissionId> --model google/gemini-2.5-flash  # same input, different model
+npm run poster:try                                               # your saved test set
+```
+
+- **Saved test set:** copy `poster-cases.example.json` to `poster-cases.local.json` (gitignored) and
+  list your favorite cases: an Instagram post, a poster photo, a Meetup link, a tricky past
+  submission. With no arguments, every case runs, so after each prompt change you see all the results
+  together.
+- Submission ids come from `/admin/submissions`. For those, the script reads the row from the prod DB
+  with a select only.
+- `--verbose` also prints the event description and the exact text sent to the model.
+- Needs `AI_GATEWAY_API_KEY` (`.env`). Each run is a real model call, so it costs a little.
+
+### `npm run telegram:takeover` — test intake and replies (text the bot)
+
+While it runs, messages to `PLEvents_bot` are handled by **your local code** instead of the live site.
+You forward posters from your phone as usual, the bot replies from your local code, and the
+submissions land in the real review queue. Press **Ctrl-C** to hand the bot back.
+
+What it does:
+1. Checks that the live site accepts your local `TELEGRAM_WEBHOOK_SECRET` (it sends an empty update,
+   which the route ignores). Handing back re-registers the bot with that secret, so a mismatch would
+   leave the live site rejecting every message. If it doesn't match, it refuses to start.
+2. Saves where the bot currently points (`.telegram-takeover.json`).
+3. Starts the local server on prod data (`dev:remote`, see [DEPLOYMENT.md](DEPLOYMENT.md#running-local-code-on-prod-data-npm-run-devremote)).
+4. Clears the bot's webhook and relays each new message to the local webhook route.
+
+On Ctrl-C it marks the messages it already handled (so the live site doesn't process them again),
+waits up to a minute for extractions still running, and re-registers the saved webhook. It hands the
+bot back the same way if it crashes, and, skipping the wait, if you close the terminal or the local
+server stops.
+
+- **Your branch's migrations must match prod's**, or it refuses to start, before touching the bot.
+- The rest of the website is unaffected. Only bot messages move.
+- **If the terminal was killed hard,** the bot has no webhook until you run
+  `npm run telegram:takeover -- --restore`. Nothing is lost: Telegram holds unsent messages for 24
+  hours and delivers them once the webhook is back.
 
 ## Known limitations
 
-- **Instagram link-only is partial.** Instagram serves anonymous requests only a **center-cropped
-  640px preview** of a post (the transform is signed, so it can't be un-cropped), and gates the
-  full-resolution image behind login. Poster edge details (often the venue/time) can be cropped out.
-  The reliable inputs for IG are a **forwarded screenshot** of the poster (full resolution → OCR
-  works) or the **linked ticket page** (e.g. Eventbrite extracts cleanly). See Future Scope.
-- **Vision OCR quality varies with the model.** `gpt-4o-mini` is inconsistent on dense posters;
-  `openai/gpt-4o` is markedly more reliable (set `POSTER_CATCHER_MODEL`).
-- **Solo v1.** One submitter/reviewer; the staging table is the seam for a future multi-user version.
+- **Image types aren't trusted from servers.** Telegram serves photo downloads as
+  `application/octet-stream`, and Gemini refuses an image sent with that type ("Unsupported MIME
+  type"). Before the fix, every forwarded photo ended up `FAILED`. Now `src/lib/utils/image-type.ts`
+  is the one place that names an image's type: a server's header only when it says `image/*`,
+  otherwise the sender's declared type or the file extension. Posters stored before the fix still
+  have the wrong type in Supabase, but extraction names the type from the URL, so they read fine. An
+  image URL with no extension is still at the mercy of its header.
+- **Instagram links only partly work.** Anonymous requests get only a **center-cropped 640px preview**
+  of a post, and the full image is behind a login. Details near the edges (often the venue or time)
+  can be cut off. A **forwarded screenshot** of the post, or the linked ticket page (e.g. Eventbrite),
+  works reliably. See Future scope.
+- **Model quality varies on dense posters.** Flash Lite is cheap and usually right. Try
+  `google/gemini-2.5-flash` with `poster:try --model` when it misreads.
+- **Solo v1.** One submitter and reviewer. The staging table is the seam for a future multi-user version.
 
 ## Future scope
 
 ### Apify (or similar) for full-resolution Instagram
 
-The Instagram limitation above is Instagram's, not ours — a plain server fetch can't get the
-uncropped image without a login. An **Apify integration** would close that gap: Apify's Instagram
-scrapers run with real sessions/proxies server-side and return a public post's **full-resolution
-`displayUrl`** (uncropped) plus the **complete caption** — exactly what IG withholds anonymously.
+The Instagram limitation is Instagram's: a plain server fetch can't get the uncropped image without a
+login. An **Apify integration** would close that gap. Its Instagram scrapers run with real sessions
+server-side and return a public post's full-resolution `displayUrl` and complete caption.
 
-Sketch of the integration (additive, env-gated, with fallback):
-
+Sketch (additive, env-gated, with fallback):
 - Add an `APIFY_TOKEN` env var.
-- In `poster-extract.ts`, when the `sourceUrl` host is Instagram, call the Apify actor's run-sync API,
-  take `displayUrl` + `caption`, download that image via the existing `downloadImage` path, and feed
-  the full-resolution poster to the model.
-- If the token is unset or the run fails, fall back to today's OG-image path — so it never breaks the
-  working Eventbrite / forwarded-photo cases.
+- When the source host is Instagram, call the actor's run-sync API, download `displayUrl` through the
+  existing `downloadImage` path, and feed it to the model.
+- If the token is unset or the run fails, fall back to today's OG-image path.
 
-Tradeoffs to weigh before adopting: it's a **metered paid dependency** (counter to the current
-keep-it-free goal), adds **latency** (actor runs take seconds), and is still **scraping** (can break
-when Instagram changes). Cheaper single-purpose alternatives exist (RapidAPI Instagram endpoints,
-ScrapingBee, Bright Data). For a solo tool, forwarding a screenshot achieves the same result for free;
-Apify becomes worth it only if "forward the IG link and it just works" becomes a relied-on workflow.
+Tradeoffs: it's a **metered paid dependency** (against the keep-it-free goal), adds **latency**, and is
+still **scraping**, so it can break. For a solo tool, forwarding a screenshot does the same thing for
+free. Apify is only worth it if "forward the IG link and it just works" becomes something you rely on.
 
 ### Other deferred work
 
-- **Multi-user.** Sender id is already captured; add a submitter→account mapping and a shared queue.
-  A background worker/cron can later sit *between* the extract and materialize seams and reuse them.
-- **Supported-tags vocabulary.** Move from free-form inferred tags to a site-wide vocabulary (likely
-  on the `Topic` model). Filed as a ticket.
-- **Duplicate detection / richer retry.** A "possible duplicate" flag at review; a re-extract action
-  on `FAILED`/`NEEDS_FIX` items.
+- **Multi-user.** The sender id is already captured. Add a submitter→account mapping and a shared queue.
+- **Supported-tags vocabulary.** Move from free-form tags to a site-wide vocabulary (likely on the
+  `Topic` model). Filed as a ticket.
+- **Duplicates and retries.** A "possible duplicate" flag in review, and a re-extract action on
+  `FAILED` / `NEEDS_FIX` items. `runExtraction` is the seam for the latter.

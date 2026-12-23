@@ -11,19 +11,18 @@
  * recipient counts against Resend's daily quota. Builds its own Resend client for the same
  * reason as send-signup-invites.ts.
  */
-import { config } from "dotenv";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { render } from "@react-email/components";
 import { Resend } from "resend";
 import { AnnouncementEmail } from "@/lib/utils/server/email/templates/AnnouncementEmail";
 import { sendAnnouncement, type Recipient } from "./announcement-send";
+import { loadEnv } from "./lib/env";
 
 const dryRun = process.argv.includes("--dry-run");
 // Any address on the domain verified in Resend can send.
@@ -32,10 +31,7 @@ const FROM = "The Project Library <announcements@send.theprojectlibrary.com>";
 const DAILY_LIMIT = 100;
 
 // Load env before any app import: prisma.ts throws when DATABASE_URL is unset.
-for (const name of dryRun ? [".env", ".env.development", ".env.local"] : [".env", ".env.production"]) {
-	const p = resolve(process.cwd(), name);
-	if (existsSync(p)) config({ path: p, override: name !== ".env", quiet: true });
-}
+loadEnv(dryRun ? "development" : "production");
 
 // ── Terminal ─────────────────────────────────────────────────────────────
 class Quit extends Error {}

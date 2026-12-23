@@ -23,6 +23,10 @@ yarn-error.log*
 .env*.local
 .env
 
+# Poster Catcher local tooling: personal test cases, takeover state
+poster-cases.local.json
+.telegram-takeover.json
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

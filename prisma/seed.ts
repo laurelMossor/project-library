@@ -2,29 +2,15 @@
 /**
  * Seed script — reads per-user and per-page JSON packets from prisma/seed-data/
  */
-// CRITICAL: Load env files BEFORE importing Prisma client
-import { config } from "dotenv";
+// CRITICAL: Load env files BEFORE creating the Prisma client (order: scripts/lib/env.ts)
 import { existsSync, readdirSync, readFileSync } from "fs";
-import { resolve, join } from "path";
+import { join } from "path";
+import { loadEnv } from "../scripts/lib/env";
 
-const isDev = process.env.NODE_ENV !== "production";
-
-// Load environment files in Next.js order (later overrides earlier)
-const envPath = resolve(process.cwd(), ".env");
-if (existsSync(envPath)) config({ path: envPath });
-
-const envSpecificPath = resolve(
-  process.cwd(),
-  isDev ? ".env.development" : ".env.production"
-);
-if (existsSync(envSpecificPath)) {
-  config({ path: envSpecificPath, override: true });
-} else {
-  console.warn(`⚠️  ${isDev ? ".env.development" : ".env.production"} not found`);
-}
-
-const envLocalPath = resolve(process.cwd(), ".env.local");
-if (existsSync(envLocalPath)) config({ path: envLocalPath, override: true });
+const { mode: envMode, missing: missingEnv } = loadEnv();
+const isDev = envMode === "development";
+const modeFile = `.env.${envMode}`;
+if (missingEnv.includes(modeFile)) console.warn(`⚠️  ${modeFile} not found`);
 
 if (isDev && process.env.DATABASE_URL && !process.env.DATABASE_URL.includes("localhost")) {
   console.warn("⚠️  WARNING: DATABASE_URL doesn't point to localhost in dev mode");
