@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Wed 12/23/2026 12:39 PST
+Finished the rest of events-release. Events can have a limit and a waitlist, hosts can post an update or cancel, guests get a confirmation email, and everyone Going gets a reminder the day before. A personal event's creator can leave as a host, and the event moves to whoever remains. Hidden events 404 before a host write. The tab title is what you can see, and Open Graph stays what a stranger would see. Calendar files mark a cancelled event, and a member RSVP token cannot set the guest cookie.
+
 #### Entry: Wed 12/23/2026 11:16 PST
 Events can have co-hosts, and a personal event survives when its creator leaves if someone else hosts. Drafts can be invite only: the link still opens them, and they stay off Explore and the profile. Share copies the link or uses the device sheet, and event pages send a title and cover for previews.
 
