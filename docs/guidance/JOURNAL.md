@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Wed 12/23/2026 13:09 PST
+Poster Catcher can now be tried without deploying (PR #73). `poster:try` runs the extraction on a link, a photo, or a past submission and saves nothing. `telegram:takeover` points the real bot at the laptop and hands it back on exit, crash, or a closed terminal. Building it turned up why every forwarded photo was failing on prod. Telegram doesn't label its photos as images, so the model refused them. That's fixed, and a poster that had failed now reads correctly.
+
 #### Entry: Sun 12/06/2026 14:10 PST
 Reviewed `meatup-14` and landed the fixes. Saves now wait for a visibility setting change, so overlapping saves can't leave a private profile with Unlisted content or a member post wider than its page. A member who left a page can no longer publish a reply or event update there. A reply or update now publishes only after its parent. The page settings notice names the member posts a change will move, checked live in the app.
 
