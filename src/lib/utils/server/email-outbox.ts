@@ -16,8 +16,16 @@ export type EmailOutboxEntry = {
 	sourceId: string;
 };
 
-/** Enqueue pending email rows. No-op on empty. */
+/**
+ * Enqueue pending email rows. No-op on empty, and when EMAIL_OUTBOX_DISABLED=1: set by
+ * `npm run dev:remote`, so local code on prod data can't queue mail that prod's flush
+ * would then send to real people.
+ */
 export async function enqueueEmails(entries: EmailOutboxEntry[]): Promise<void> {
 	if (entries.length === 0) return;
+	if (process.env.EMAIL_OUTBOX_DISABLED === "1") {
+		console.log(`[email-outbox] disabled: skipped ${entries.length} queued email(s)`);
+		return;
+	}
 	await prisma.emailOutbox.createMany({ data: entries });
 }

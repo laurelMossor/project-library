@@ -1,0 +1,6 @@
+[
+	{ "name": "Eventbrite link", "url": "https://www.eventbrite.com/e/example-event-tickets-000000000000" },
+	{ "name": "Instagram post", "url": "https://www.instagram.com/p/EXAMPLE/" },
+	{ "name": "Poster photo", "file": "~/Desktop/poster.jpg", "caption": "Saturday at the library!" },
+	{ "name": "A real submission", "submissionId": "paste-an-id-from-admin-submissions" }
+]

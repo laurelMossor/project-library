@@ -275,12 +275,22 @@ SUPERADMIN_USER_IDS="<user-id>"             # comma-separated app user ids that 
 POSTER_CATCHER_AUTHOR_USER_ID="<user-id>"   # app user the bot attributes captured posters to
 POSTER_CATCHER_PAGE_ID="<page-id>"          # the "PL Events" page approved events are hosted by
 AI_GATEWAY_API_KEY="<vercel-ai-gateway-key>" # extraction is skipped (NEEDS_FIX) when unset
-POSTER_CATCHER_MODEL="openai/gpt-4o-mini"   # optional; vision-capable model id (default shown)
+POSTER_CATCHER_MODEL="google/gemini-2.5-flash-lite" # optional; vision-capable model id (default shown)
 ```
 
 - Find your Telegram sender id by forwarding any message to `@userinfobot`, or read it from the first webhook log.
 - After deploy, register the webhook once: `npm run telegram:webhook -- https://<your-app-url>`.
 - `POSTER_CATCHER_AUTHOR_USER_ID` should match the account you're logged in as when approving, because attaching the poster to a new event requires owning the image.
+
+### Running local code on prod data (`npm run dev:remote`)
+
+`npm run dev:remote` starts `next dev` with `.env.production` loaded first, so the local code reads and writes the **prod** DB and Supabase storage. (`next dev` on its own always reads `.env.development`, but it never overwrites a variable that's already set.) It prints a banner with the DB host.
+
+- **Refuses to start unless this branch's migrations exactly match prod's** `_prisma_migrations`, in both directions. Run it from a branch that matches what's deployed.
+- **Email is off by default, both kinds.** Direct mail (password resets, verification) is logged to the terminal, not sent. Notification emails aren't queued either (`EMAIL_OUTBOX_DISABLED=1`), because prod's flush would send anything that lands in the outbox. In-app notifications still appear, since they're ordinary data. `npm run dev:remote -- --email` turns both back on, so real users get mail.
+- Maintenance mode and the dev-only secrets (signup bypass, Notion) are blanked.
+- Closing the terminal stops the server too (it would otherwise keep running on prod data in the background).
+- Everything you click changes real data. `npm run telegram:takeover` uses the same server; see [`POSTER_CATCHER.md`](POSTER_CATCHER.md#iterating-locally).
 
 ---
 

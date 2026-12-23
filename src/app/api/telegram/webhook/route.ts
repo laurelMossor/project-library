@@ -47,7 +47,7 @@ export async function POST(request: Request) {
 	}
 
 	try {
-		const { caption, sourceUrl, photoFileId } = parseTelegramMessage(msg);
+		const { caption, sourceUrl, photoFileId, photoMimeType } = parseTelegramMessage(msg);
 
 		// Nothing actionable (no photo, no link, no caption) → ack-and-drop.
 		if (!photoFileId && !sourceUrl && !caption) {
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
 			if (!authorUserId) {
 				imageErrorNote = "POSTER_CATCHER_AUTHOR_USER_ID unset — poster not stored";
 			} else {
-				const bytes = await fetchPhotoBytes(photoFileId);
+				const bytes = await fetchPhotoBytes(photoFileId, photoMimeType);
 				if (bytes) {
 					const uploaded = await storeImageBytes(bytes, "poster-catcher");
 					if (uploaded.imageUrl) {

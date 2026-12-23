@@ -25,21 +25,14 @@
  * invite and prints the link without sending — the dev/local path. This one is
  * additive; both call createSignupInvite().
  */
-import { config } from "dotenv";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { loadEnv } from "./lib/env";
 
 // CRITICAL: load env BEFORE importing any app code — src/lib/utils/server/prisma.ts
 // throws at module evaluation when DATABASE_URL is unset, so every app import
 // below is a dynamic await import() inside main(), after this runs.
-// This script always targets prod, so .env.production is loaded last with override.
-// .env.local is deliberately skipped (its job is overriding toward local).
-const root = process.cwd();
-for (const name of [".env", ".env.production"] as const) {
-	const p = resolve(root, name);
-	if (existsSync(p)) config({ path: p, override: name === ".env.production" });
-}
+// This script always targets prod (production mode skips .env.local).
+loadEnv("production");
 
 // Resend free tier is ~2 req/sec — stay under it when sending a batch.
 const SEND_DELAY_MS = 600;
