@@ -23,7 +23,7 @@ import { resolveContentPlacement, speakerRef } from "./content-placement";
 import { createPost } from "./post";
 import { lockEventRsvps } from "./rsvp";
 import { notifyEventAttendees } from "./event-news";
-import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 import { absoluteUrl } from "./url";
 import { EVENT_DETAIL } from "@/lib/const/routes";
 import { after } from "next/server";
@@ -35,7 +35,7 @@ import { isDeepStrictEqual } from "node:util";
 import { removeStoragePaths } from "./storage";
 import { isValidCoordinate, isValidTimezone, normalizeEmail, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
 import { logAction } from "./log";
-import { eventWithUserFields, eventCollectionFields, EventFromQuery, publicPageEmbedFields, toCollectionMeta } from "./fields";
+import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery, publicPageEmbedFields, toCollectionMeta } from "./fields";
 import { publicUserEmbedFields } from "./user";
 import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
@@ -58,6 +58,15 @@ function toEventItem(event: EventFromQuery, images: ImageItem[]): EventItem {
 	};
 }
 
+/** Rows from an `eventCollectionFields` query as cards: images, update and comment counts. */
+export async function toCollectionEvents(rows: EventCollectionRow[]): Promise<EventItem[]> {
+	const imagesMap = await getImagesForTargetsBatch("EVENT", rows.map((row) => row.id));
+	return rows.map(({ _count, updates, ...event }) => ({
+		...toEventItem(event, imagesMap.get(event.id) || []),
+		...toCollectionMeta({ _count, updates }),
+	}));
+}
+
 /** One event, already gated, with its images. Null when it's missing or this viewer can't open it. */
 export async function getEventVisibleTo(id: string, viewer: ViewerContext): Promise<EventItem | null> {
 	const event = await prisma.event.findFirst({
@@ -76,13 +85,57 @@ export async function getEvents(profile: EntityRef, viewer: ViewerContext): Prom
 		select: eventCollectionFields,
 		orderBy: { createdAt: "desc" },
 	});
-	const eventIds = events.map(e => e.id);
-	const imagesMap = await getImagesForTargetsBatch("EVENT", eventIds);
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(events.map(({ _count, updates, ...e }) => ({
-		...toEventItem(e, imagesMap.get(e.id) || []),
-		...toCollectionMeta({ _count, updates }),
-	})), viewer.userId, scope, viewer);
+	return withCanPin(await toCollectionEvents(events), viewer.userId, scope, viewer);
+}
+
+export type MyEvents = { hosting: EventItem[]; invited: EventItem[]; going: EventItem[] };
+
+/**
+ * The profile's own events: what it hosts, is invited to, and is going to. Upcoming only, except
+ * drafts it hosts. Not `collectionOf`: that is scoped to the profile's own content, so it misses
+ * events it co-hosts or attends.
+ */
+export async function getMyEvents(viewer: ViewerContext, now = new Date()): Promise<MyEvents> {
+	const me = viewer.ownUserIds; // Empty while acting as a page: pages don't RSVP or get invited.
+	const hostedBy = viewer.actingPageId
+		? { asPageId: viewer.actingPageId }
+		: { id: { in: viewer.hostedEventIds } };
+	const upcoming = notEndedWhere(now);
+	const guestOf = (relation: Prisma.EventWhereInput): Prisma.EventWhereInput =>
+		({ status: "PUBLISHED", ...relation, AND: [upcoming, { NOT: hostedBy }] });
+	const orderBy = { eventDateTime: "asc" as const };
+	const answered = { userId: { in: me }, status: { in: [...ATTENDEE_STATUSES] } };
+
+	const [hosting, going, invited] = await Promise.all([
+		prisma.event.findMany({
+			where: whereVisibleTo(viewer, { AND: [hostedBy, { OR: [{ status: "DRAFT" as const }, upcoming] }] }, "event"),
+			select: eventCollectionFields,
+			orderBy,
+		}),
+		me.length === 0 ? [] : prisma.event.findMany({
+			where: whereVisibleTo(viewer, guestOf({ rsvps: { some: answered } }), "event"),
+			select: { ...eventCollectionFields, rsvps: { where: answered, select: { status: true }, take: 1 } },
+			orderBy,
+		}),
+		me.length === 0 ? [] : prisma.event.findMany({
+			where: whereVisibleTo(viewer, guestOf({ invites: { some: { userId: { in: me } } }, rsvps: { none: { userId: { in: me } } } }), "event"),
+			select: eventCollectionFields,
+			orderBy,
+		}),
+	]);
+
+	const [hostingCards, goingCards, invitedCards] = await Promise.all([
+		toCollectionEvents(hosting),
+		toCollectionEvents(going.map(({ rsvps: _rsvps, ...event }) => event)),
+		toCollectionEvents(invited),
+	]);
+	return {
+		// Hosting it means being able to edit it, which is what shows the card's Unlisted label.
+		hosting: hostingCards.map((event) => ({ ...event, canEdit: true })),
+		going: goingCards.map((event, i) => ({ ...event, viewerRsvp: going[i].rsvps[0]?.status })),
+		invited: invitedCards,
+	};
 }
 
 function parseNumber(value: unknown): number | null {

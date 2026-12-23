@@ -1,13 +1,19 @@
 
 
-export const SearchBar = ({ searchValue, onSearchChange }: { searchValue: string; onSearchChange: (value: string) => void }) => {
+type SearchBarProps = {
+    searchValue: string;
+    onSearchChange: (value: string) => void;
+    placeholder?: string;
+};
+
+export const SearchBar = ({ searchValue, onSearchChange, placeholder = "Search projects and events..." }: SearchBarProps) => {
 
     return (
         <div className="flex justify-end">
             <div className="relative w-full">
                 <input
                     type="text"
-                    placeholder="Search projects and events..."
+                    placeholder={placeholder}
                     value={searchValue}
                     onChange={(e) => onSearchChange(e.target.value)}
                     className="w-full border p-2 pr-10 rounded"

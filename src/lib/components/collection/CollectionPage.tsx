@@ -31,6 +31,9 @@ type CollectionPageProps = {
 	title?: string;
 	/** Sits where the heading would, left of the search bar. */
 	headerAction?: ReactNode;
+	searchPlaceholder?: string;
+	/** The collection holds one type only, so the type filter and sort are hidden. */
+	fixedType?: "event";
 	itemsPerPage?: number;
 	showCreateLinks?: boolean;
 	pinConfig?: PinConfig;
@@ -56,6 +59,8 @@ export function CollectionPage({
 	availableTags,
 	title,
 	headerAction,
+	searchPlaceholder,
+	fixedType,
 	itemsPerPage = 12,
 	showCreateLinks = true,
 	pinConfig,
@@ -76,11 +81,12 @@ export function CollectionPage({
 				{title && <HeadingTitle title={title} />}
 				{headerAction}
 				<div className="flex-1 max-w-lg ml-auto">
-					<SearchBar searchValue={search} onSearchChange={onSearchChange} />
+					<SearchBar searchValue={search} onSearchChange={onSearchChange} placeholder={searchPlaceholder} />
 				</div>
 			</div>
 
 			<FilterBoard
+				fixedType={fixedType}
 				collectionTypeFilter={collectionTypeFilter}
 				onCollectionTypeChange={onCollectionTypeChange}
 				sort={sort}

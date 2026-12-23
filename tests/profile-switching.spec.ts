@@ -19,6 +19,13 @@ test.describe("Profile switching", () => {
     await page.waitForURL(/\/portland-makers-guild/, { timeout: 10_000 });
   });
 
+  test("the Events menu item opens the Events home", async ({ page }) => {
+    await page.goto("/explore");
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Events/ }).click();
+    await page.waitForURL(/\/events$/, { timeout: 10_000 });
+  });
+
   test("switches back to the personal identity", async ({ page }) => {
     await page.goto("/explore");
     await switchToPage(page, "Portland Makers Guild", "admin");

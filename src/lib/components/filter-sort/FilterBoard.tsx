@@ -15,6 +15,8 @@ type FilterBoardProps = {
 	selectedTags: string[];
 	onTagsChange: (tags: string[]) => void;
 	availableTags: string[];
+	/** One type only: no type filter, and no sort, since events always list upcoming first. */
+	fixedType?: "event";
 };
 
 export function FilterBoard({
@@ -28,30 +30,35 @@ export function FilterBoard({
 	selectedTags,
 	onTagsChange,
 	availableTags: _availableTags,
+	fixedType,
 }: FilterBoardProps) {
 
 	return (
 		<div className="mb-8">
 			{/* Title and collection type filters */}
-			<div className="flex items-center justify-end mb-4">
-				<CollectionTypeFilters
-					collectionTypeFilter={collectionTypeFilter}
-					onCollectionTypeChange={onCollectionTypeChange}
-				/>
-			</div>
+			{!fixedType && (
+				<div className="flex items-center justify-end mb-4">
+					<CollectionTypeFilters
+						collectionTypeFilter={collectionTypeFilter}
+						onCollectionTypeChange={onCollectionTypeChange}
+					/>
+				</div>
+			)}
 
 			{/* Sort and view toggle */}
 			<div className="flex flex-wrap items-center gap-4 mb-4">
 				{/* Sort dropdown */}
-				<select
-					value={sort}
-					onChange={(e) => onSortChange(e.target.value as SortType)}
-					className="border border-rich-brown bg-warm-grey p-2 text-grey-white rounded text-sm font-semibold"
-				>
-					<option value="newest">Newest First</option>
-					<option value="oldest">Oldest First</option>
-					<option value="relevance">Relevance</option>
-				</select>
+				{!fixedType && (
+					<select
+						value={sort}
+						onChange={(e) => onSortChange(e.target.value as SortType)}
+						className="border border-rich-brown bg-warm-grey p-2 text-grey-white rounded text-sm font-semibold"
+					>
+						<option value="newest">Newest First</option>
+						<option value="oldest">Oldest First</option>
+						<option value="relevance">Relevance</option>
+					</select>
+				)}
 
 				{/* View toggle */}
 				<ViewToggle

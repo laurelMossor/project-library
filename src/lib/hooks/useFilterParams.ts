@@ -2,6 +2,9 @@ import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FILTER_COLLECTION_TYPES, FilterCollectionType } from "@/lib/types/collection";
 import { SortType, ViewType, FilterInitialValues } from "./useFilter";
+import { EVENTS } from "@/lib/const/routes";
+
+const LAST_COLLECTION_KEY = "lastCollection";
 
 // Valid values for URL params
 const VALID_TYPES = Object.values(FILTER_COLLECTION_TYPES) as FilterCollectionType[];
@@ -63,8 +66,12 @@ export function useFilterParams() {
 
 		const qs = params.toString();
 		const url = qs ? `${pathname}?${qs}` : pathname;
-		router.replace(url);
-		try { sessionStorage.setItem(`filterUrl:${pathname}`, url); } catch {}
+		// A filter change stays where you are. The default jumps to the top of the page.
+		router.replace(url, { scroll: false });
+		try {
+			sessionStorage.setItem(`filterUrl:${pathname}`, url);
+			sessionStorage.setItem(LAST_COLLECTION_KEY, pathname);
+		} catch {}
 	}, [pathname, router]);
 
 	return {
@@ -77,4 +84,17 @@ export function useFilterParams() {
 export function getPersistedFilterUrl(pathname: string, fallback: string): string {
 	if (typeof window === "undefined") return fallback;
 	try { return sessionStorage.getItem(`filterUrl:${pathname}`) ?? fallback; } catch { return fallback; }
+}
+
+/**
+ * The "Back to …" link to whichever of Explore or Events this tab last showed, with its filters.
+ * `fallback` is the collection for a direct visit.
+ */
+export function getBackToCollection(fallback: string): { href: string; label: string } {
+	let path = fallback;
+	try { path = sessionStorage.getItem(LAST_COLLECTION_KEY) ?? fallback; } catch {}
+	return {
+		href: getPersistedFilterUrl(path, path),
+		label: path === EVENTS ? "Back to Events" : "Back to Explore",
+	};
 }

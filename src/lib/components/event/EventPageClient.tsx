@@ -35,7 +35,7 @@ import { eventHasContent } from "@/lib/utils/content";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
 import { DropdownProfileSelector } from "@/lib/components/profile/DropdownProfileSelector";
 import { PencilIcon } from "@/lib/components/icons/icons";
-import { MESSAGE_CONVERSATION, EXPLORE_PAGE, PUBLIC_PROFILE } from "@/lib/const/routes";
+import { MESSAGE_CONVERSATION, EVENTS, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
@@ -43,7 +43,7 @@ import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisi
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
 import { draftTierField, whoIsSpeaking } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
-import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
+import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
 import { Breadcrumb } from "@/lib/components/layout/Breadcrumb";
 import { ContentCard } from "@/lib/components/layout/ContentCard";
@@ -522,7 +522,7 @@ function EventPageContent({
 								itemTitle={event.title || "Untitled Event"}
 								onDelete={async () => {
 									const result = await removeEvent({ id: event.id });
-									if (result.ok) router.push(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE));
+									if (result.ok) router.push(getBackToCollection(EVENTS).href);
 									else if (result.error !== "unauthorized") throw new Error(result.message);
 								}}
 							/>
@@ -599,14 +599,14 @@ export function EventPageClient({
 	invites,
 }: EventPageClientProps) {
 	const { run: saveEvent } = useAction(updateEventAction);
-	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
-	useEffect(() => { setExploreHref(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE)); }, []);
+	const [back, setBack] = useState({ href: EVENTS, label: "Back to Events" });
+	useEffect(() => { setBack(getBackToCollection(EVENTS)); }, []);
 
 	const isDraft = event.status === "DRAFT";
 	const isPublished = event.status === "PUBLISHED";
 
 	return (
-		<PostPageShell breadcrumb={<Breadcrumb href={exploreHref} label="Back to Explore" />}>
+		<PostPageShell breadcrumb={<Breadcrumb href={back.href} label={back.label} />}>
 			<ContentCard>
 				<InlineEditSession
 					resource={event as unknown as Record<string, unknown>}

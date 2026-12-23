@@ -1,3 +1,4 @@
+import type { RsvpStatus } from "@prisma/client";
 import { BaseCollectionItem } from "./collection-item";
 import { ImageItem } from "./image";
 import type { PostItem } from "./post";
@@ -21,6 +22,8 @@ export interface EventItem extends BaseCollectionItem {
 	status: EventStatus;
 	cancelledAt?: Date | null;
 	capacity?: number | null;
+	/** The viewer's own answer. Only `getMyEvents` sets it, on the Going list. */
+	viewerRsvp?: RsvpStatus;
 	images: ImageItem[]; // Images associated with this event (via ImageAttachment)
 	updates?: PostItem[]; // Child posts (optional, loaded when needed)
 }
