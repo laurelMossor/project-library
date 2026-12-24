@@ -187,7 +187,7 @@ describe("postsOnExplore / eventsOnExplore", () => {
     });
   });
 
-  test("notify for invite-only is hosts, RSVPs, and invites, not anyone with the link", () => {
+  test("notify for invite-only is hosts and invites, not anyone with the link", () => {
     const member = makeViewer({ userId: "viewer-1", hostedEventIds: ["hosted-1"] });
     const notify = whereVisibleTo(member, { id: "e1" }, "event", "notify");
     const extra = (notify.AND[1] as { OR: Array<{ contentVisibility?: string; OR?: unknown }> }).OR
@@ -196,10 +196,37 @@ describe("postsOnExplore / eventsOnExplore", () => {
       status: "PUBLISHED",
       contentVisibility: "INVITE_ONLY",
       OR: [
-        { rsvps: { some: { userId: "viewer-1" } } },
         { invites: { some: { userId: "viewer-1" } } },
         { id: { in: ["hosted-1"] } },
       ],
+    });
+  });
+
+  // Rule 10: an RSVP keeps the event — opens and notifies on any tier, never lists.
+  test("an RSVP opens and notifies on any tier but never lists", () => {
+    const member = makeViewer({ userId: "viewer-1" });
+    const rsvped = { status: "PUBLISHED", rsvps: { some: { userId: { in: ["viewer-1"] } } } };
+    const branches = (where: { AND: unknown[] }) => (where.AND[1] as { OR: unknown[] }).OR;
+    expect(branches(whereVisibleTo(member, { id: "e1" }, "event"))).toContainEqual(rsvped);
+    expect(branches(whereVisibleTo(member, { id: "e1" }, "event", "notify"))).toContainEqual(rsvped);
+    expect(branches(collectionOf({ type: "USER", id: "host-1" }, member, {}, "event") as never)).not.toContainEqual(rsvped);
+  });
+
+  test("an update opens through its event's RSVP", () => {
+    const member = makeViewer({ userId: "viewer-1" });
+    const where = whereVisibleTo(member, { eventId: "e1" }, "post");
+    expect((where.AND[1] as { OR: unknown[] }).OR).toContainEqual({
+      status: "PUBLISHED",
+      event: { rsvps: { some: { userId: { in: ["viewer-1"] } } } },
+    });
+  });
+
+  test("a guest is recognized by their RSVP cookie id", () => {
+    const guest = { ...ANON, guestRsvpIds: ["rsvp-9"] };
+    const where = whereVisibleTo(guest, { id: "e1" }, "event");
+    expect((where.AND[1] as { OR: unknown[] }).OR).toContainEqual({
+      status: "PUBLISHED",
+      rsvps: { some: { id: { in: ["rsvp-9"] }, userId: null } },
     });
   });
 });

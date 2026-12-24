@@ -90,8 +90,14 @@ async function addEndAndPublish(page: Page) {
 	await page.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(page.getByText(/unsaved change/)).not.toBeVisible({ timeout: 10_000 });
 	await page.getByRole("button", { name: "Publish" }).click();
-	await expect(page.getByText("Live")).toBeVisible({ timeout: 10_000 });
+	// A published event offers Edit; the Live pill is gone.
+	await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible({ timeout: 10_000 });
 	await page.keyboard.press("Escape");
+}
+
+/** Host add and remove show only in edit mode. */
+async function startEditing(page: Page) {
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
 }
 
 test("the end-time range shows", async ({ page }) => {
@@ -146,9 +152,10 @@ test("the host posts an update: sam gets a bell row and an EmailOutbox row", asy
 	});
 
 	await page.goto(EVENT_DETAIL(event.id));
+	await page.getByRole("button", { name: "+ Add update" }).click();
 	await page.getByPlaceholder("What's new?").fill("Bring a dish.");
 	await page.getByRole("button", { name: "Post update" }).click();
-	await expect(page.getByPlaceholder("What's new?")).toHaveValue("", { timeout: 10_000 });
+	await expect(page.getByPlaceholder("What's new?")).toHaveCount(0, { timeout: 10_000 });
 	await expect(page.getByText("Bring a dish.")).toBeVisible();
 
 	const outbox = await prisma.emailOutbox.findFirst({
@@ -169,9 +176,34 @@ test("the host posts an update: sam gets a bell row and an EmailOutbox row", asy
 	}
 });
 
+test("a co-host posts an update", async ({ browser }) => {
+	const event = await seedEvent();
+	const sam = await samUser();
+	await prisma.permission.create({
+		data: { userId: sam.id, resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.ADMIN },
+	});
+
+	const samCtx = await browser.newContext({ storageState: STORAGE_STATE.sam });
+	try {
+		const samPage = await samCtx.newPage();
+		await samPage.goto(EVENT_DETAIL(event.id));
+		await samPage.getByRole("button", { name: "+ Add update" }).click();
+		await samPage.getByPlaceholder("What's new?").fill("Parking is out back.");
+		await samPage.getByRole("button", { name: "Post update" }).click();
+		await expect(samPage.getByPlaceholder("What's new?")).toHaveCount(0, { timeout: 10_000 });
+		await expect(samPage.getByText("Parking is out back.")).toBeVisible();
+		// The update is the co-host's own: authored by sam, placed with the event.
+		const update = await prisma.post.findFirst({ where: { eventId: event.id, userId: sam.id, content: "Parking is out back." } });
+		expect(update).not.toBeNull();
+	} finally {
+		await samCtx.close();
+	}
+});
+
 test("Alice can't remove herself as the only host", async ({ page }) => {
 	const event = await seedEvent();
 	await page.goto(EVENT_DETAIL(event.id));
+	await startEditing(page);
 	await page.getByRole("button", { name: "Remove me as a host" }).click();
 	await expect(page.getByText(/last host/i)).toBeVisible({ timeout: 10_000 });
 	const remaining = await prisma.permission.count({
@@ -193,6 +225,7 @@ test("Alice removes herself and the event passes to sam", async ({ page, browser
 	});
 
 	await page.goto(EVENT_DETAIL(event.id));
+	await startEditing(page);
 	await page.getByRole("button", { name: "Remove me as a host" }).click();
 	await expect(page.getByRole("button", { name: "Remove me as a host" })).toHaveCount(0, { timeout: 10_000 });
 	await expect(page.getByText(/last host/i)).toHaveCount(0);
@@ -207,6 +240,7 @@ test("Alice removes herself and the event passes to sam", async ({ page, browser
 	try {
 		const samPage = await samCtx.newPage();
 		await samPage.goto(EVENT_DETAIL(event.id));
+		await startEditing(samPage);
 		await expect(samPage.getByRole("button", { name: "Remove me as a host" })).toBeVisible();
 	} finally {
 		await samCtx.close();
@@ -216,7 +250,8 @@ test("Alice removes herself and the event passes to sam", async ({ page, browser
 test("Sam can remove Alice as the posted-as host", async ({ page, browser }) => {
 	const event = await seedEvent();
 	await page.goto(EVENT_DETAIL(event.id));
-	await page.getByRole("button", { name: "Add a host" }).click();
+	await startEditing(page);
+	await page.getByRole("button", { name: "+ Add a host" }).click();
 	await page.getByPlaceholder("Search by name or handle...").fill("sam.example");
 	await page.getByRole("option", { name: /sam\.example/i }).click();
 	await expect(page.getByText("Sam Example")).toBeVisible({ timeout: 10_000 });
@@ -225,6 +260,7 @@ test("Sam can remove Alice as the posted-as host", async ({ page, browser }) => 
 	try {
 		const samPage = await samCtx.newPage();
 		await samPage.goto(EVENT_DETAIL(event.id));
+		await startEditing(samPage);
 		await samPage.getByRole("button", { name: "Remove", exact: true }).click();
 		await expect(samPage.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0, { timeout: 10_000 });
 		await expect(samPage.getByText(/last host/i)).toHaveCount(0);
@@ -242,7 +278,8 @@ test("Sam can remove Alice as the posted-as host", async ({ page, browser }) => 
 test("Alice adds sam as host; sam cancels and Delete returns", async ({ page, browser }) => {
 	const event = await seedEvent();
 	await page.goto(EVENT_DETAIL(event.id));
-	await page.getByRole("button", { name: "Add a host" }).click();
+	await startEditing(page);
+	await page.getByRole("button", { name: "+ Add a host" }).click();
 	await page.getByPlaceholder("Search by name or handle...").fill("sam.example");
 	await page.getByRole("option", { name: /sam\.example/i }).click();
 	await expect(page.getByText("Sam Example")).toBeVisible({ timeout: 10_000 });
@@ -260,7 +297,7 @@ test("Alice adds sam as host; sam cancels and Delete returns", async ({ page, br
 	}
 });
 
-test("waitlist promotion", async ({ page, browser }) => {
+test("waitlist promotion", async ({ browser }) => {
 	const event = await seedEvent({ capacity: 1 });
 	const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
 	try {
@@ -281,7 +318,8 @@ test("waitlist promotion", async ({ page, browser }) => {
 			await expect(samPage.getByText(/waitlist/i)).toBeVisible({ timeout: 10_000 });
 
 			await anonPage.getByRole("button", { name: "Remove my RSVP" }).click();
-			await expect(anonPage.getByText("We'll miss you!")).toBeVisible({ timeout: 10_000 });
+			// A guest's removal deletes the RSVP: the form comes back blank.
+			await expect(anonPage.getByLabel("Name")).toHaveValue("", { timeout: 10_000 });
 
 			await samPage.reload();
 			await expect(samPage.getByText("You're on the list!")).toBeVisible({ timeout: 10_000 });

@@ -36,7 +36,7 @@ describe("requireViewableEvent", () => {
   test("the query is the rule beside the id", async () => {
     vi.mocked(prisma.event.findFirst).mockResolvedValue({ id: "e1" } as never);
     await requireViewableEvent("e1", viewer);
-    expect(vi.mocked(prisma.event.findFirst).mock.calls[0][0]?.where).toEqual(whereVisibleTo(viewer, { id: "e1" }));
+    expect(vi.mocked(prisma.event.findFirst).mock.calls[0][0]?.where).toEqual(whereVisibleTo(viewer, { id: "e1" }, "event"));
   });
 });
 

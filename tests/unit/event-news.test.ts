@@ -7,7 +7,7 @@ vi.mock("next/server", () => ({ after: (fn: () => unknown) => { void fn(); } }))
 
 vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: {
-		rsvp: { findMany: vi.fn() },
+		rsvp: { findMany: vi.fn(), count: vi.fn() },
 		event: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
 	},
 }));
@@ -22,7 +22,7 @@ vi.mock("@/lib/utils/server/url", () => ({ absoluteUrl: (path: string) => `https
 vi.mock("@/lib/utils/server/signed-token", () => ({ signCalendarToken: () => "tok" }));
 vi.mock("@/lib/utils/server/rsvp-access", () => ({ rsvpManageLink: () => "/manage" }));
 
-import { notifyEventAttendees, sendDueEventReminders } from "@/lib/utils/server/event-news";
+import { countCancellationAudience, eventEmailFor, notifyEventAttendees, sendDueEventReminders } from "@/lib/utils/server/event-news";
 import { emitActivity } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
 import { requireViewableEvent } from "@/lib/utils/server/visibility";
@@ -62,26 +62,91 @@ describe("notifyEventAttendees", () => {
 		]);
 	});
 
-	test("skips anonymous email when the event is view-gated and unopenable", async () => {
+	// Rule 10: an RSVP keeps the event, so a guest hears its news even when a stranger couldn't open it.
+	test("emails anonymous attendees even when a stranger can't open the event", async () => {
 		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ id: "r1", email: "ana@x.com", userId: null }] as never);
 		vi.mocked(requireViewableEvent).mockResolvedValue(null);
 
 		await notifyEventAttendees("event.update", "ev1", { type: "USER", id: "host" });
 
-		expect(emitActivity).toHaveBeenCalled();
-		expect(sendEventEmails).not.toHaveBeenCalled();
+		expect(requireViewableEvent).not.toHaveBeenCalled();
+		expect(sendEventEmails).toHaveBeenCalledWith([
+			expect.objectContaining({ to: "ana@x.com", kind: "update" }),
+		]);
 	});
 
-	test("cancellation is not view-gated for anonymous mail", async () => {
-		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ id: "r1", email: "ana@x.com", userId: null }] as never);
-		vi.mocked(requireViewableEvent).mockResolvedValue(null);
+	test("cancellation emails carry no calendar links and no Change your RSVP line", async () => {
+		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ id: "r1", email: "ana@x.com", userId: null, status: "GOING" }] as never);
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, cancelledAt: new Date() } as never);
 
 		await notifyEventAttendees("event.cancelled", "ev1", { type: "USER", id: "host" });
 
-		expect(requireViewableEvent).not.toHaveBeenCalled();
 		expect(sendEventEmails).toHaveBeenCalledWith([
-			expect.objectContaining({ to: "ana@x.com", kind: "cancelled" }),
+			expect.objectContaining({ to: "ana@x.com", kind: "cancelled", googleUrl: null, icsUrl: null, manageUrl: null, isMember: false }),
 		]);
+	});
+});
+
+const openEvent = {
+	id: "ev1",
+	title: "Zine night",
+	eventDateTime: new Date("2099-01-01T18:00:00Z"),
+	eventEndDateTime: null,
+	eventTimezone: "America/Los_Angeles",
+	location: "The shop",
+	cancelledAt: null,
+};
+
+describe("eventEmailFor", () => {
+	const guest = { id: "r1", email: "ana@x.com", userId: null, status: "GOING", name: "Ana B." };
+	const member = { ...guest, userId: "u1" };
+
+	test("a guest's event link is their signed link, and an open event offers calendar and Change your RSVP", () => {
+		const email = eventEmailFor("confirmation", openEvent, guest);
+		expect(email.eventUrl).toBe("https://x/manage");
+		expect(email.manageUrl).toBe("https://x/manage");
+		expect(email.googleUrl).toBeTruthy();
+		expect(email.icsUrl).toBe("https://x/api/events/ev1/calendar?t=tok");
+	});
+
+	test("confirmations and spot-opened emails say the name; news doesn't", () => {
+		expect(eventEmailFor("confirmation", openEvent, guest).name).toBe("Ana B.");
+		expect(eventEmailFor("spot_opened", openEvent, guest).name).toBe("Ana B.");
+		expect(eventEmailFor("update", openEvent, guest).name).toBeNull();
+	});
+
+	test("waitlist and can't-make-it get no calendar links", () => {
+		expect(eventEmailFor("confirmation", openEvent, { ...guest, status: "WAITLIST" }).googleUrl).toBeNull();
+		expect(eventEmailFor("confirmation", openEvent, { ...guest, status: "CANT_MAKE_IT" }).icsUrl).toBeNull();
+	});
+
+	test("a cancelled event gets no calendar links and no manage line", () => {
+		const email = eventEmailFor("cancelled", { ...openEvent, cancelledAt: new Date() }, guest);
+		expect(email.googleUrl).toBeNull();
+		expect(email.manageUrl).toBeNull();
+		expect(email.eventUrl).toBe("https://x/manage");
+	});
+
+	test("an ended event's members get no manage line", () => {
+		const ended = { ...openEvent, eventDateTime: new Date("2000-01-01T18:00:00Z") };
+		const email = eventEmailFor("update", ended, member);
+		expect(email.isMember).toBe(false);
+		expect(email.manageUrl).toBeNull();
+		expect(email.eventUrl).toBe("https://x/events/ev1");
+	});
+});
+
+describe("countCancellationAudience", () => {
+	test("counts every attendee but the canceller, guests included", async () => {
+		vi.mocked(prisma.rsvp.count).mockResolvedValue(3 as never);
+		expect(await countCancellationAudience("ev1", "host")).toBe(3);
+		expect(prisma.rsvp.count).toHaveBeenCalledWith({
+			where: expect.objectContaining({
+				eventId: "ev1",
+				OR: [{ userId: null }, { userId: { not: "host" } }],
+				NOT: { email: { endsWith: "@deleted.invalid" } },
+			}),
+		});
 	});
 });
 

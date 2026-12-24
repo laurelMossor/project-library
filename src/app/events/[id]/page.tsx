@@ -6,6 +6,9 @@ import { getUserById } from "@/lib/utils/server/user";
 import { getRsvpByEmail, getRsvpCounts, getRsvpsByEvent, getWaitlistPosition } from "@/lib/utils/server/rsvp";
 import { getAnonymousRsvp } from "@/lib/utils/server/rsvp-access";
 import { getEventComments } from "@/lib/utils/server/comment";
+import { countCancellationAudience } from "@/lib/utils/server/event-news";
+import { getUpdates } from "@/lib/utils/server/post";
+import { hasEnded } from "@/lib/utils/event-time";
 import { auth } from "@/lib/auth";
 import { notFound } from "next/navigation";
 import { EventPageClient } from "@/lib/components/event/EventPageClient";
@@ -123,7 +126,9 @@ export default async function EventDetailPage({ params }: Props) {
 	// event: yourself with your roles, or the page that speaks it — not some other page you act as.
 	const isPublished = event.status === "PUBLISHED";
 	const draft = canEdit && event.status === "DRAFT";
-	const [comments, rsvpCounts, rsvps, commentVoices, postedOn, hosts, invites] = await Promise.all([
+	// Computed here so the server and browser renders agree on whether the event is over.
+	const ended = isPublished && hasEnded(event.eventDateTime, event.eventEndDateTime);
+	const [comments, rsvpCounts, rsvps, commentVoices, postedOn, hosts, invites, cancelAudience, updates] = await Promise.all([
 		isPublished ? getEventComments(id) : [],
 		isPublished ? getRsvpCounts(id) : null,
 		isPublished && isOrganizer ? getRsvpsByEvent(id) : null,
@@ -131,6 +136,11 @@ export default async function EventDetailPage({ params }: Props) {
 		draft ? postedOnProfileFor(event, viewer) : Promise.resolve(null),
 		listEventHosts(id),
 		canEdit ? listEventInvites(id) : Promise.resolve([]),
+		// Who a cancellation would tell — the confirm shows this count.
+		canModerate && session?.user?.id && isPublished && !event.cancelledAt && !ended
+			? countCancellationAudience(id, session.user.id)
+			: Promise.resolve(null),
+		isPublished ? getUpdates({ type: "EVENT", id }, viewer).then((u) => u ?? []) : Promise.resolve([]),
 	]);
 
 	return (
@@ -154,6 +164,9 @@ export default async function EventDetailPage({ params }: Props) {
 			postedOn={postedOn}
 			hosts={hosts}
 			invites={invites}
+			ended={ended}
+			cancelAudience={cancelAudience}
+			updates={updates}
 		/>
 	);
 }

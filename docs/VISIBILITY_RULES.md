@@ -24,7 +24,8 @@ Visibility is **two orthogonal concerns**, one per object:
 - **`LISTED` content** — appears in the public collections (Explore/feeds) **and** on the profile.
 - **`UNLISTED` content** — on the profile only, never in the public collections.
 - **`FOLLOWERS_ONLY` content** — followers of a person, or followers and members of a page.
-- **`INVITE_ONLY` events** — anyone with the link can open them. They do not show on Explore. They list on a profile only for hosts and people who can post as the page it's posted to. Notifications go to hosts, people who RSVPed, and people who were invited. Hosts invite profiles and emails.
+- **`INVITE_ONLY` events** — anyone with the link can open them. They do not show on Explore. They list on a profile only for hosts and people who can post as the page it's posted to. Notifications go to hosts, people who were invited, and people who RSVPed (rule 10). Hosts invite profiles and emails.
+- **An RSVP keeps the event.** Whoever RSVPed, with any answer, can still open the event and its updates on any tier — even after the event is narrowed. Its news (updates, time or place changes, cancellation) reaches only Going, Maybe and Waitlist; Can't make it can open it but isn't told. It never lists for them. See rule 10.
 
 Profile Visibility and Content Visibility are separate. Profile Visibility is who can see the profile. Content Visibility is the default for new posts and events there. A post's or event's own visibility is the tier stored on that item.
 
@@ -47,6 +48,7 @@ Those are the rules, in order:
 7. A private profile's Content Visibility is Followers only. A public profile may use all three.
 8. Publishing uses the same check as creating: the person may still post there.
 9. The request is what the form shows. The server saves that visibility or refuses with a reason. It never saves a different one.
+10. An RSVP, with any answer, keeps the event: it opens on any tier, and never lists. Who hears its news is still chosen by answer (`AUDIENCE_RSVP_STATUSES`: Going, Maybe and Waitlist; reminders Going only); rule 10 only stops visibility from dropping them. For members this holds on their personal profile only (`ownUserIds`, like hosting), not while acting as a page. Guests are recognized by the signed RSVP cookie their email link sets (`guestRsvpIds`, set only by `getViewerContext`); that cookie is sent only on `/events/{id}` paths, so a guest sees an event's updates on the event page, not on `/posts/{id}`. Guest emails are not view-gated.
 
    **Where it lives is not who's speaking.** `pageId` is where it is posted. `asPageId` is the voice. When it is set it equals
    `pageId` (the page is speaking). When it is null the human author is speaking, even if the post
@@ -209,7 +211,8 @@ where an author-voiced, to-page post also appears. It never changes who can see 
 | a page's member list | `canViewMemberList(viewer, pageId)` |
 | may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause. Event hosts are in `hostedEventIds`; `canEditContent` takes `eventId` through `contentAuthority` |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
-| any other post or event query | `whereVisibleTo(viewer, where)` — open. Pass `"notify"` as the fourth argument when deciding who may be told |
+| any other post or event query | `whereVisibleTo(viewer, where)` — open. Pass `"notify"` as the fourth argument when deciding who may be told (a `ContentQuestion`: `open` / `list` / `notify`) |
+| someone who RSVPed (rule 10) | nothing to call: `whereVisibleTo` adds the private `rsvpedContent` clause for `open` and `notify`, never `list`. A guest's RSVP comes in as `ViewerContext.guestRsvpIds`, which only `getViewerContext` sets from the RSVP cookie |
 | a profile's collection | `collectionOf(profile, viewer, where)` — list |
 | Explore | `postsOnExplore()` / `eventsOnExplore()` |
 | who may be told | `recipientsWhoCanOpen(object, recipients)` — keys from `viewerKey` |
@@ -235,6 +238,7 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.
 - [ ] **RSVP / attendee data** (name+email) restricted to the event owner/host.
+- [ ] **RSVP cookie:** read it for visibility only through `getViewerContext` (rule 10). Never build `guestRsvpIds` by hand.
 - [ ] **Messaging:** page access via `getManagedPageIds`/`canPostAsPage`; `asPageId` verified on every method.
 - [ ] **Conversations (DM or group):** participant check → 404 otherwise; messages floored at join time;
       a page message's human sender only for that page's managers; page leave is ADMIN-only.

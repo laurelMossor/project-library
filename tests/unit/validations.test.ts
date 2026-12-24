@@ -17,6 +17,7 @@ import {
   isValidCoordinate,
   validateGroupName,
   validateGroupMemberRefs,
+  isValidTimezone,
 } from "@/lib/validations";
 import { generateHandle, handleFromName, nameFromHandle, sanitizeHandleTyping } from "@/lib/utils/handle";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS } from "@/lib/const/messaging";
@@ -618,5 +619,28 @@ describe("validateGroupMemberRefs", () => {
 	test("rejects more refs than the participant cap", () => {
 		const refs = Array.from({ length: MAX_GROUP_PARTICIPANTS + 1 }, (_, i) => ({ type: "user", id: `u${i}` }));
 		expect(validateGroupMemberRefs(refs).valid).toBe(false);
+	});
+});
+
+describe("isValidTimezone", () => {
+	test("accepts canonical zones and aliases a browser may report", () => {
+		expect(isValidTimezone("America/Los_Angeles")).toBe(true);
+		expect(isValidTimezone("Asia/Kolkata")).toBe(true);
+		expect(isValidTimezone("Asia/Calcutta")).toBe(true);
+	});
+	test("refuses junk", () => {
+		expect(isValidTimezone("Mars/Olympus_Mons")).toBe(false);
+		expect(isValidTimezone("")).toBe(false);
+	});
+});
+
+describe("attendance limit", () => {
+	test("a fraction is refused with a readable message", () => {
+		expect(validateEventUpdateData({ capacity: 2.5 })).toEqual({
+			valid: false,
+			error: "Attendance limit must be a whole number from 1 to 10,000",
+		});
+		expect(validateEventUpdateData({ capacity: 0 }).valid).toBe(false);
+		expect(validateEventUpdateData({ capacity: 12 }).valid).toBe(true);
 	});
 });

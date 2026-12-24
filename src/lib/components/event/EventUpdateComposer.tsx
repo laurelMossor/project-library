@@ -7,10 +7,15 @@ import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 
 type EventUpdateComposerProps = {
 	eventId: string;
-	onPosted: () => void;
+	/** Called after a successful post and on Cancel — the page closes the composer. */
+	onDone: () => void;
 };
 
-export function EventUpdateComposer({ eventId, onPosted }: EventUpdateComposerProps) {
+/**
+ * Opened from "+ Add update". Updates render on the server page, so the action's refresh
+ * shows the new one. A refused post keeps the text and shows why.
+ */
+export function EventUpdateComposer({ eventId, onDone }: EventUpdateComposerProps) {
 	const [content, setContent] = useState("");
 	const { activePageId } = useActiveProfile();
 	const { run, pending, error } = useAction(postEventUpdateAction);
@@ -22,12 +27,12 @@ export function EventUpdateComposer({ eventId, onPosted }: EventUpdateComposerPr
 		const result = await run({ eventId, content: trimmed, as: activePageId });
 		if (result.ok) {
 			setContent("");
-			onPosted();
+			onDone();
 		}
 	};
 
 	return (
-		<form onSubmit={handleSubmit} className="mt-6 space-y-3">
+		<form onSubmit={handleSubmit} className="space-y-3">
 			<label htmlFor="event-update" className="block text-sm font-medium text-rich-brown">
 				Post an update
 			</label>
@@ -41,16 +46,27 @@ export function EventUpdateComposer({ eventId, onPosted }: EventUpdateComposerPr
 				rows={3}
 				maxLength={5000}
 				placeholder="What's new?"
+				autoFocus
 				className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rich-brown/20 focus:border-rich-brown"
 			/>
 			{error && <p className="text-sm text-alert-red">{error}</p>}
-			<button
-				type="submit"
-				disabled={pending || content.trim().length === 0}
-				className="px-4 py-2 text-sm font-semibold text-white bg-rich-brown rounded-lg hover:bg-muted-brown transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-			>
-				{pending ? "Posting..." : "Post update"}
-			</button>
+			<div className="flex items-center gap-4">
+				<button
+					type="submit"
+					disabled={pending || content.trim().length === 0}
+					className="px-4 py-2 text-sm font-semibold text-white bg-rich-brown rounded-lg hover:bg-muted-brown transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+				>
+					{pending ? "Posting..." : "Post update"}
+				</button>
+				<button
+					type="button"
+					onClick={onDone}
+					disabled={pending}
+					className="text-xs text-dusty-grey hover:text-rich-brown transition-colors cursor-pointer"
+				>
+					Cancel
+				</button>
+			</div>
 		</form>
 	);
 }

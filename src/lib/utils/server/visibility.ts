@@ -16,6 +16,7 @@ import { canManagePage, getActingRole, getHostedEventIds, getManagedPageIds, get
 import { followerColumns } from "./follow-edge";
 import { eventAccessFields, postAccessFields } from "./fields";
 import { DomainError } from "./domain-error";
+import { recognizedGuestRsvpId } from "./rsvp-access";
 import type { EntityRef } from "./activity";
 
 type ProfileKind = "USER" | "PAGE";
@@ -37,6 +38,11 @@ export type ViewerContext = {
   canPostAsPageIds: string[];
   /** Personal events this person hosts (EVENT ADMIN). Empty while acting as a page. */
   hostedEventIds: string[];
+  /**
+   * Guest RSVPs this browser holds the signed RSVP cookie for. Only `getViewerContext` sets it,
+   * on a signed-out request. Read as `?? []`.
+   */
+  guestRsvpIds?: string[];
 };
 
 export const UNAUTHED_VIEWER: ViewerContext = {
@@ -118,10 +124,17 @@ export async function canManageFromProfile(viewer: ViewerContext, pageId: string
   return canManagePage(viewer.userId, pageId);
 }
 
-/** Build the viewer context for the current request. Call once at the top of a route handler. */
+/**
+ * Build the viewer context for the current request. Call once at the top of a route handler.
+ * Signed out, a browser holding an event's signed RSVP cookie is that guest (`guestRsvpIds`).
+ * This is the only place the RSVP cookie feeds visibility.
+ */
 export const getViewerContext = cache(async (): Promise<ViewerContext> => {
   const session = await getSessionContext();
-  if (!session) return UNAUTHED_VIEWER;
+  if (!session) {
+    const guestRsvpId = await recognizedGuestRsvpId();
+    return guestRsvpId ? { ...UNAUTHED_VIEWER, guestRsvpIds: [guestRsvpId] } : UNAUTHED_VIEWER;
+  }
   return viewerFor(session.userId, session.activePageId);
 });
 
@@ -236,8 +249,8 @@ type ContentWhere = {
   showOnAuthorProfile?: boolean;
   id?: string | { in: string[] };
   parentPostId?: string | null;
-  eventId?: string | null;
-  rsvps?: { some: { userId: string } };
+  eventId?: string | null | { in: string[] };
+  rsvps?: { some: { userId?: string | null | { in: string[] }; id?: { in: string[] } } };
   invites?: { some: { userId: string } };
   event?: ContentWhere;
   user?: { followers: { some: Prisma.FollowWhereInput } };
@@ -304,11 +317,27 @@ function listableInviteOnly(viewer: ViewerContext, table: ContentTable): Content
   };
 }
 
-/** Invite-only notifying: hosts, plus anyone who RSVPed or was invited. */
+/**
+ * An RSVP keeps the event (rule 10): a published event this viewer RSVPed to, with any answer,
+ * and its updates, open and notify on every tier. Never listed. Members match on their personal
+ * profile only (`ownUserIds`); guests by the signed RSVP cookie (`guestRsvpIds`).
+ */
+function rsvpedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  const guestIds = viewer.guestRsvpIds ?? [];
+  const rsvp = viewer.ownUserIds.length > 0
+    ? { userId: { in: viewer.ownUserIds } }
+    : guestIds.length > 0
+      ? { id: { in: guestIds }, userId: null }
+      : null;
+  if (!rsvp) return null;
+  const eventWhere: ContentWhere = { rsvps: { some: rsvp } };
+  return { status: "PUBLISHED", ...(table === "event" ? eventWhere : { event: eventWhere }) };
+}
+
+/** Invite-only notifying: hosts and anyone invited. People who RSVPed are covered by `rsvpedContent`. */
 function notifiableInviteOnly(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
   if (!viewer.userId) return null;
   const eventOr: ContentWhere[] = [
-    { rsvps: { some: { userId: viewer.userId } } },
     { invites: { some: { userId: viewer.userId } } },
     ...((viewer.hostedEventIds ?? []).length ? [{ id: { in: viewer.hostedEventIds } }] : []),
   ];
@@ -335,6 +364,10 @@ function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", q
   if (question === "notify") {
     const notified = notifiableInviteOnly(viewer, table);
     if (notified) extra.push(notified);
+  }
+  if (question !== "list") {
+    const rsvped = rsvpedContent(viewer, table);
+    if (rsvped) extra.push(rsvped);
   }
   return { OR: [
     ...tiers.map((tier): ContentWhere => ({

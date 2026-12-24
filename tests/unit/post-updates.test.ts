@@ -7,7 +7,7 @@ import { makeViewer } from "../helpers/viewer";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
-    event: { findFirst: vi.fn() },
+    event: { findFirst: vi.fn(), findUnique: vi.fn() },
     post: { findFirst: vi.fn(), findMany: vi.fn() },
   },
 }));
@@ -27,8 +27,9 @@ vi.mock("@/lib/utils/server/image-attachment", () => ({
   deleteAllAttachmentsForTarget: vi.fn(),
 }));
 
-import { getUpdates } from "@/lib/utils/server/post";
+import { createPost, getUpdates } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
+import { canEditContent } from "@/lib/utils/server/permission";
 import { whereVisibleTo } from "@/lib/utils/server/visibility";
 
 const owner = makeViewer({ userId: "owner-1" });
@@ -37,6 +38,20 @@ const stranger = makeViewer({ userId: "viewer-9" });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.post.findMany).mockResolvedValue([] as never);
+});
+
+describe("createPost on an event", () => {
+  // A co-host's permission is found by the event id; the parent select has no `id`.
+  test("asks about the event's hosts by its id", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      userId: "host-1", asPageId: null, pageId: null, showOnAuthorProfile: true,
+      contentVisibility: "LISTED", status: "PUBLISHED",
+    } as never);
+    vi.mocked(canEditContent).mockResolvedValue(false);
+
+    await expect(createPost("cohost-1", { eventId: "ev1", content: "Doors at 7" } as never)).rejects.toThrow();
+    expect(canEditContent).toHaveBeenCalledWith("cohost-1", expect.objectContaining({ eventId: "ev1", userId: "host-1" }));
+  });
 });
 
 describe("getUpdates for a post", () => {

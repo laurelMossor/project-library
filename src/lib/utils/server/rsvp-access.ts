@@ -63,6 +63,17 @@ export async function clearRsvpCookie(eventId: string): Promise<void> {
 }
 
 /**
+ * The guest RSVP id this request's cookie names, or null. No DB read: the token is signed.
+ * The browser only sends the cookie on `/events/{id}` paths, so it names that event's RSVP.
+ * Feeds `getViewerContext` (rule 10, "an RSVP keeps the event"); read it nowhere else.
+ */
+export async function recognizedGuestRsvpId(): Promise<string | null> {
+	const raw = (await cookies()).get(COOKIE)?.value;
+	if (!raw) return null;
+	return verifyRsvpToken(raw)?.r ?? null;
+}
+
+/**
  * The anonymous RSVP this browser is recognized as, or null. Signed-in viewers are never
  * recognized this way — their account RSVP is the source of truth.
  */

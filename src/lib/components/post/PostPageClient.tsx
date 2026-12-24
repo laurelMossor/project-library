@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { PostItem } from "@/lib/types/post";
+import { PostItem, isEventPost } from "@/lib/types/post";
 import { InlineEditSession } from "@/lib/components/inline-editable/InlineEditSession";
 import { InlineEditable } from "@/lib/components/inline-editable/InlineEditable";
 import { OptionalTitle } from "@/lib/components/inline-editable/OptionalTitle";
@@ -12,7 +12,7 @@ import { TagsField } from "@/lib/components/tag/TagsField";
 import { PostsList } from "@/lib/components/post/PostsList";
 import { DeleteConfirmButton } from "@/lib/components/ui/DeleteConfirmButton";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
-import { DropdownProfileSelector } from "@/lib/components/profile/DropdownProfileSelector";
+import { DraftPlacementFields } from "@/lib/components/profile/DraftPlacementFields";
 import { ShareButton } from "@/lib/components/ui/ShareButton";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
 import { Breadcrumb } from "@/lib/components/layout/Breadcrumb";
@@ -30,15 +30,12 @@ import { useDiscardEmptyDraftOnLeave } from "@/lib/hooks/useDiscardEmptyDraftOnL
 import { postHasContent } from "@/lib/utils/content";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
-import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
-import { PostToSelector } from "@/lib/components/profile/PostToSelector";
-import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { draftTierField, whoIsSpeaking } from "@/lib/const/content-visibility";
+import { draftTierField } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
-import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
+import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
 import { useInlineField } from "@/lib/hooks/useInlineField";
 import type { ImageItem } from "@/lib/types/image";
 import type { CommentItem } from "@/lib/types/comment";
@@ -54,6 +51,8 @@ type PostPageClientProps = {
 	commentVoices: (string | null)[];
 	/** Set for a top-level draft the viewer may edit. Absent means no visibility picker. */
 	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
+	/** Updates on this post, gated on the server. Empty on an update itself. */
+	updates: PostItem[];
 };
 
 /**
@@ -68,6 +67,7 @@ function PostPageContent({
 	canModerate,
 	isLoggedIn,
 	postedOn,
+	updates,
 }: {
 	post: PostItem;
 	images: ImageItem[];
@@ -75,9 +75,9 @@ function PostPageContent({
 	canModerate: boolean;
 	isLoggedIn: boolean;
 	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
+	updates: PostItem[];
 }) {
 	const router = useRouter();
-	const { currentUser } = useActiveProfile();
 	const session = useInlineEditSession();
 	const { run: savePost } = useAction(updatePostAction);
 	const { run: removePost } = useAction(deletePostAction);
@@ -105,10 +105,6 @@ function PostPageContent({
 
 	const handlePostTo = (next: { pageId: string | null; showOnAuthorProfile: boolean }) =>
 		savePost({ id: post.id, data: { asPageId: null, ...next } });
-
-	// Close any open field when editing ends (cancel reverts values automatically
-	// because dirtyFields clears and useInlineField reads from it).
-	useOnEditingClosed(() => setEditingField(null));
 
 	// Drop out of edit mode when the post transitions to PUBLISHED
 	// (happens after Save-and-publish commits via onSaved)
@@ -164,36 +160,20 @@ function PostPageContent({
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<div className="flex-1">
 						{canEdit && isDraft ? (
-							<div className="space-y-2">
-								<DropdownProfileSelector
-									label="Posting as"
-									hint="Pages you can manage"
-									value={post.asPageId ?? null}
-									content={{ kind: "post", id: post.id }}
-									unavailableReason={(pageId) =>
-										pageId === null && currentUser && post.userId !== currentUser.id
-											? "Only the person who started this draft can post it as themselves."
-											: null
-									}
-								/>
-								{post.asPageId ? (
-									<p className="text-xs text-dusty-grey">Posts as {post.page?.name ?? "this page"} go on its page.</p>
-								) : (
-									<PostToSelector
-										pageId={post.asPageId ? null : post.pageId}
-										showOnProfile={post.pageId ? post.showOnAuthorProfile : true}
-										onChange={handlePostTo}
-									/>
-								)}
-								{postedOn && (
-									<ContentVisibilityPicker
-										value={visibility}
-										onChange={setVisibility}
-										postedOn={postedOn}
-										speaker={whoIsSpeaking({ pageId: post.pageId, asPageId: post.asPageId ?? null })}
-									/>
-								)}
-							</div>
+							<DraftPlacementFields
+								content={{ kind: "post", id: post.id }}
+								draft={{
+									userId: post.userId,
+									asPageId: post.asPageId ?? null,
+									pageId: post.pageId,
+									showOnAuthorProfile: post.showOnAuthorProfile,
+									page: post.page ?? null,
+								}}
+								onPostTo={handlePostTo}
+								visibility={visibility}
+								onVisibilityChange={setVisibility}
+								postedOn={postedOn}
+							/>
 						) : (
 							<ProfileTag
 								entity={voice}
@@ -218,11 +198,6 @@ function PostPageContent({
 							</Link>
 						)}
 						<TierLabel tier={post.contentVisibility} canEdit={canEdit} />
-						{canEdit && isPublished && (
-							<span className="px-3 py-1 text-xs font-semibold text-moss-green border border-melon-green rounded-full">
-								Live
-							</span>
-						)}
 					</div>
 				</div>
 
@@ -311,10 +286,8 @@ function PostPageContent({
 					onCancel={() => setEditingField(null)}
 				/>
 
-				{/* Child updates */}
-				{post.parentPostId === null && (
-					<PostsList collectionId={post.id} collectionType="post" showTitle />
-				)}
+				{/* Child updates (gated on the server) */}
+				<PostsList posts={updates} />
 
 				{/* Footer actions */}
 				{(canEdit || canModerate) && (
@@ -325,7 +298,8 @@ function PostPageContent({
 								itemTitle={post.title || post.content.substring(0, 40) + (post.content.length > 40 ? "..." : "")}
 								onDelete={async () => {
 									const result = await removePost({ id: post.id });
-									if (result.ok) router.push(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE));
+									// An event's update goes back to its event; anything else to Explore.
+								if (result.ok) router.push(isEventPost(post) ? EVENT_DETAIL(post.eventId) : getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE));
 									else if (result.error !== "unauthorized") throw new Error(result.message);
 								}}
 							/>
@@ -359,7 +333,7 @@ function PostPageContent({
 	);
 }
 
-export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices, postedOn }: PostPageClientProps) {
+export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices, postedOn, updates }: PostPageClientProps) {
 	const { run: savePost } = useAction(updatePostAction);
 	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
 	useEffect(() => { setExploreHref(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE)); }, []);
@@ -390,6 +364,7 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 						canModerate={canModerate}
 						isLoggedIn={isLoggedIn}
 						postedOn={postedOn}
+						updates={updates}
 					/>
 				</InlineEditSession>
 			</ContentCard>

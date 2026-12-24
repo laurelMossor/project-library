@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useLayoutEffect, useState, ReactNode } from "react";
+import { useEffect, useRef, useLayoutEffect, useState, ReactNode } from "react";
 
 export const dropdownMenuStyles = {
 	container: "z-50 min-w-[220px] rounded-lg border border-rich-brown bg-grey-white shadow-lg py-2 overflow-y-auto",
@@ -121,6 +121,16 @@ export function DropdownMenu({
 			window.removeEventListener("scroll", onScroll, true);
 		};
 	}, [isOpen, align]);
+
+	// Escape closes the menu, like a click outside. Every caller's onClose toggles, so this closes it.
+	useEffect(() => {
+		if (!isOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") onClose();
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [isOpen, onClose]);
 
 	return (
 		<div className="relative flex items-center">

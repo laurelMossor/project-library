@@ -121,7 +121,7 @@ export function ProfileTag({
 	const textAlignClass = align === "right" ? "text-right" : "text-left";
 
 	return (
-		<div className={`${linkedClass} flex items-center ${justifyClass} ${textAlignClass} px-3 py-2.5 rounded-lg border border-soft-grey/60 bg-white/70 hover:bg-white transition-colors ${className}`}>
+		<div className={`${linkedClass} flex items-center gap-3 ${justifyClass} ${textAlignClass} px-3 py-2.5 rounded-lg border border-soft-grey/60 bg-white/70 hover:bg-white transition-colors ${className}`}>
 			<div className={`flex ${alignClass} gap-3 min-w-0`}>
 				<span className="shrink-0">{picture}</span>
 				{nameBlock}

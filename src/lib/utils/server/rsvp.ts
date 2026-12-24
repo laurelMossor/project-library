@@ -7,30 +7,24 @@ import { prisma } from "./prisma";
 import { getUserById, publicUserEmbedFields } from "./user";
 import { DomainError } from "./domain-error";
 import type { SessionContext } from "./session";
-import { requireViewableEvent, viewerFor } from "./visibility";
+import { getViewerContext, requireViewableEvent, viewerFor } from "./visibility";
 import { emitActivity, type ActorRef } from "./activity";
 import { speakerRef } from "./content-placement";
 import { validateRsvpData } from "@/lib/validations";
 import { getUserDisplayName } from "@/lib/types/user";
 import { NotificationObject } from "@prisma/client";
 import type { RsvpItem, RsvpCreateInput, RsvpCountSummary, RsvpStatus } from "@/lib/types/rsvp";
-import { hasEnded, formatEventWhen } from "@/lib/utils/event-time";
-import { googleCalendarUrl } from "@/lib/utils/event-calendar";
-import { DEFAULT_EVENT_TIMEZONE } from "@/lib/utils/datetime";
+import { hasEnded } from "@/lib/utils/event-time";
 import { checkRateLimit } from "./rate-limit";
 import { sendEventEmails } from "./email/emails";
 import { logAction } from "./log";
-import { absoluteUrl } from "./url";
-import { API_EVENT_CALENDAR_WITH_TOKEN, EVENT_DETAIL } from "@/lib/const/routes";
-import { signCalendarToken } from "./signed-token";
+import { eventEmailFor, eventEmailSelect } from "./event-news";
 import {
 	clearRsvpCookie,
 	getAnonymousRsvp,
 	rsvpCookieExpires,
-	rsvpManageLink,
 	setRsvpCookie,
 } from "./rsvp-access";
-import type { EventEmailProps, EventEmailStatus } from "./email/templates/EventEmail";
 import { assignGoingStatus, choosePromotions, partySize } from "@/lib/utils/waitlist";
 
 const rsvpWithGuestsSelect = {
@@ -100,6 +94,20 @@ export async function promoteWaitlist(tx: Prisma.TransactionClient, eventId: str
 	return promoted;
 }
 
+type RsvpGateRow = {
+	status: string;
+	cancelledAt: Date | null;
+	eventDateTime: Date;
+	eventEndDateTime: Date | null;
+};
+
+/** Refuse RSVP changes on an event that is unpublished, cancelled, or over. */
+function assertAcceptingRsvps<T extends RsvpGateRow>(event: T | null): asserts event is T {
+	if (!event || event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
+	if (event.cancelledAt) throw new DomainError("This event was cancelled");
+	if (hasEnded(event.eventDateTime, event.eventEndDateTime)) throw new DomainError("This event has ended");
+}
+
 /**
  * Create or update an RSVP for an event (one RSVP per email per event).
  *
@@ -136,9 +144,7 @@ export async function createOrUpdateRsvp(
 			where: { id: eventId },
 			select: { capacity: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true, status: true },
 		});
-		if (!eventRow || eventRow.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
-		if (eventRow.cancelledAt) throw new DomainError("This event was cancelled");
-		if (hasEnded(eventRow.eventDateTime, eventRow.eventEndDateTime)) throw new DomainError("This event has ended");
+		assertAcceptingRsvps(eventRow);
 		const capacity = eventRow.capacity ?? null;
 
 		let resolved: RsvpStatus = requested;
@@ -299,62 +305,12 @@ export async function getWaitlistPosition(
 	});
 }
 
-const confirmationEventSelect = {
-	id: true,
-	title: true,
-	eventDateTime: true,
-	eventEndDateTime: true,
-	eventTimezone: true,
-	location: true,
-} as const;
-
-function confirmationEmail(
-	rsvp: RsvpItem,
-	event: {
-		id: string;
-		title: string | null;
-		eventDateTime: Date;
-		eventEndDateTime: Date | null;
-		eventTimezone: string | null;
-		location: string;
-	},
-	waitlistPosition?: number,
-): EventEmailProps & { to: string } {
-	const title = event.title?.trim() || "the event";
-	const tz = event.eventTimezone || DEFAULT_EVENT_TIMEZONE;
-	const eventUrl = absoluteUrl(EVENT_DETAIL(event.id));
-	const calendar = rsvp.status !== "CANT_MAKE_IT" && rsvp.status !== "WAITLIST";
-	const calendarToken = calendar ? signCalendarToken(event.id) : null;
-	return {
-		to: rsvp.email,
-		kind: "confirmation",
-		status: rsvp.status as EventEmailStatus,
-		eventTitle: title,
-		when: formatEventWhen(event.eventDateTime, event.eventEndDateTime, tz),
-		location: event.location,
-		eventUrl,
-		waitlistPosition,
-		googleUrl: calendar
-			? googleCalendarUrl({
-				title,
-				location: event.location,
-				start: event.eventDateTime,
-				end: event.eventEndDateTime,
-				url: eventUrl,
-			})
-			: null,
-		icsUrl: calendarToken ? absoluteUrl(API_EVENT_CALENDAR_WITH_TOKEN(event.id, calendarToken)) : null,
-		manageUrl: rsvp.userId ? null : absoluteUrl(rsvpManageLink(event.id, rsvp.id)),
-		isMember: !!rsvp.userId,
-	};
-}
-
 function queueRsvpConfirmation(rsvp: RsvpItem, eventId: string): void {
 	if (!checkRateLimit(`rsvp-confirm:${rsvp.id}`, CONFIRM_LIMIT).allowed) return;
 	after(async () => {
 		const event = await prisma.event.findUnique({
 			where: { id: eventId },
-			select: confirmationEventSelect,
+			select: eventEmailSelect,
 		});
 		if (!event) return;
 		let waitlistPosition: number | undefined;
@@ -367,7 +323,7 @@ function queueRsvpConfirmation(rsvp: RsvpItem, eventId: string): void {
 				},
 			});
 		}
-		const sent = await sendEventEmails([confirmationEmail(rsvp, event, waitlistPosition)]);
+		const sent = await sendEventEmails([eventEmailFor("confirmation", event, rsvp, { waitlistPosition })]);
 		if (!sent.ok) {
 			logAction("event.rsvp_email_failed", undefined, {
 				eventId,
@@ -393,14 +349,11 @@ export async function submitRsvp(
 	const userId = ctx?.userId ?? null;
 	// A viewer who can't see the event (missing / PRIVATE / another owner's draft) gets not_found BEFORE
 	// the published-state check, so a non-owner can't tell an unpublished draft from a missing event.
-	const viewer = await viewerFor(userId, ctx?.activePageId ?? null);
+	// A signed-out guest is the request's viewer, so their RSVP cookie keeps a narrowed event (rule 10).
+	const viewer = userId ? await viewerFor(userId, ctx?.activePageId ?? null) : await getViewerContext();
 	const event = await requireViewableEvent(eventId, viewer);
 	if (!event) throw new DomainError("Event not found", "not_found");
-	if (event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
-	if (event.cancelledAt) throw new DomainError("This event was cancelled");
-	if (hasEnded(event.eventDateTime, event.eventEndDateTime)) {
-		throw new DomainError("This event has ended");
-	}
+	assertAcceptingRsvps(event);
 
 	let data: RsvpCreateInput;
 	if (userId) {
@@ -425,7 +378,9 @@ export async function submitRsvp(
 		await setRsvpCookie(eventId, rsvp.id, rsvpCookieExpires(event.eventDateTime, event.eventEndDateTime));
 	}
 
-	if (created || statusChanged) {
+	// A guest this browser didn't know (a fresh browser, or after "Not you?") gets a confirmation
+	// even for the same answer: it's how they get their manage link back.
+	if (created || statusChanged || (!userId && !recognized)) {
 		queueRsvpConfirmation(rsvp, eventId);
 	}
 
@@ -460,18 +415,40 @@ async function notifyPromoted(
 			);
 		} else {
 			after(async () => {
-				const event = await prisma.event.findUnique({ where: { id: eventId }, select: confirmationEventSelect });
+				const event = await prisma.event.findUnique({ where: { id: eventId }, select: eventEmailSelect });
 				if (!event) return;
-				const sent = await sendEventEmails([{
-					...confirmationEmail({ ...row, eventId, status: "GOING", guests: [], createdAt: new Date(), updatedAt: new Date() }, event),
-					kind: "spot_opened",
-					status: "GOING",
-				}]);
+				const sent = await sendEventEmails([eventEmailFor("spot_opened", event, { ...row, status: "GOING" })]);
 				if (!sent.ok) logAction("event.spot_opened_email_failed", undefined, { eventId, rsvpId: row.id, error: sent.error });
 			});
 		}
 		await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
 	}
+}
+
+/**
+ * A recognized guest takes their RSVP back: the row (and its +1) goes, the waitlist moves up,
+ * and the cookie is cleared. Members say Can't make it instead (`submitRsvp`).
+ */
+export async function removeAnonymousRsvp(eventId: string): Promise<void> {
+	const viewer = await getViewerContext();
+	const event = await requireViewableEvent(eventId, viewer);
+	if (!event) throw new DomainError("Event not found", "not_found");
+	const recognized = await getAnonymousRsvp(eventId);
+	if (!recognized) throw new DomainError("We couldn't find your RSVP", "not_found");
+
+	const promoted = await prisma.$transaction(async (tx) => {
+		await lockEventRsvps(eventId, tx);
+		const row = await tx.event.findUnique({
+			where: { id: eventId },
+			select: { status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		});
+		assertAcceptingRsvps(row);
+		await tx.rsvp.deleteMany({ where: { id: recognized.id, eventId, userId: null } });
+		return promoteWaitlist(tx, eventId);
+	});
+
+	await clearRsvpCookie(eventId);
+	await notifyPromoted(eventId, event.userId, event.asPageId, promoted);
 }
 
 /** Drop the anonymous recognition cookie so this browser can RSVP as someone else. */

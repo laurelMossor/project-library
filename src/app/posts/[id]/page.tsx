@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { getImagesForTarget } from "@/lib/utils/server/image-attachment";
 import { getPostComments } from "@/lib/utils/server/comment";
 import { PostPageClient } from "@/lib/components/post/PostPageClient";
-import { getPostVisibleTo } from "@/lib/utils/server/post";
+import { getPostVisibleTo, getUpdates } from "@/lib/utils/server/post";
 import { getViewerContext, postedOnProfileFor, voicesThatCanView } from "@/lib/utils/server/visibility";
-import { canEditContent, canModerateContent } from "@/lib/utils/server/permission";
+import { canEditContent, canModerateContent, contentAuthority } from "@/lib/utils/server/permission";
 
 type Props = {
 	params: Promise<{ id: string }>;
@@ -20,7 +20,8 @@ export default async function PostDetailPage({ params }: Props) {
 
 	// Once it's visible, the edit controls come from the person's roles.
 	const isLoggedIn = !!session?.user?.id;
-	const authority = { userId: post.userId, asPageId: post.asPageId, pageId: post.pageId };
+	// Carries eventId, so an event's hosts get Delete on its updates.
+	const authority = contentAuthority(post);
 	const [canEdit, canModerate] = session?.user?.id
 		? await Promise.all([
 			canEditContent(session.user.id, authority),
@@ -31,11 +32,14 @@ export default async function PostDetailPage({ params }: Props) {
 	// Published posts carry a comment thread; drafts can't be commented on yet.
 	const isPublished = post.status === "PUBLISHED";
 	const topLevelDraft = canEdit && post.status === "DRAFT" && !post.parentPostId && !post.eventId;
-	const [images, comments, commentVoices, postedOn] = await Promise.all([
+	const [images, comments, commentVoices, postedOn, updates] = await Promise.all([
 		getImagesForTarget("POST", id),
 		isPublished ? getPostComments(id) : Promise.resolve([]),
 		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "POST", id }) : Promise.resolve([]),
 		topLevelDraft ? postedOnProfileFor(post, viewer) : Promise.resolve(null),
+		isPublished && post.parentPostId === null
+			? getUpdates({ type: "POST", id }, viewer).then((u) => u ?? [])
+			: Promise.resolve([]),
 	]);
 
 	return (
@@ -48,6 +52,7 @@ export default async function PostDetailPage({ params }: Props) {
 			isLoggedIn={isLoggedIn}
 			commentVoices={commentVoices}
 			postedOn={postedOn}
+			updates={updates}
 		/>
 	);
 }

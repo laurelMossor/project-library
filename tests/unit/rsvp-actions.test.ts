@@ -24,6 +24,8 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 		actingPageId: pageId,
 		memberPageIds: pageId ? [pageId] : [],
 	})),
+	// Signed-out guests are the request's viewer (their RSVP cookie counts).
+	getViewerContext: vi.fn(async () => ({ userId: null, actingPageId: null, memberPageIds: [] })),
 	requireViewableEvent: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
@@ -35,8 +37,16 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("@/lib/utils/server/rsvp-access", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/utils/server/rsvp-access")>()),
+	getAnonymousRsvp: vi.fn(async () => null),
+	setRsvpCookie: vi.fn(),
+	clearRsvpCookie: vi.fn(),
+}));
 
-import { submitRsvpAction } from "@/lib/actions/rsvp";
+import { removeAnonymousRsvpAction, submitRsvpAction } from "@/lib/actions/rsvp";
+import { after } from "next/server";
+import { clearRsvpCookie, getAnonymousRsvp } from "@/lib/utils/server/rsvp-access";
 import { prisma } from "@/lib/utils/server/prisma";
 import { isRateLimited } from "@/lib/utils/server/rate-limit";
 import { requireViewableEvent } from "@/lib/utils/server/visibility";
@@ -53,6 +63,7 @@ const tx = {
 		findFirst: vi.fn(),
 		findMany: vi.fn(),
 		findUniqueOrThrow: vi.fn(),
+		deleteMany: vi.fn(),
 	},
 	rsvpGuest: { deleteMany: vi.fn(), createMany: vi.fn() },
 	event: { findUnique: vi.fn() },
@@ -85,12 +96,14 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(isRateLimited).mockResolvedValue(false);
 	vi.mocked(requireViewableEvent).mockResolvedValue(upcoming as never);
+	vi.mocked(getAnonymousRsvp).mockResolvedValue(null);
 	existingRsvp(null);
 	vi.mocked(prisma.$transaction).mockImplementation((async (cb: (t: typeof tx) => unknown) => cb(tx)) as never);
 	tx.rsvp.create.mockResolvedValue({ id: "r1" });
 	tx.rsvp.update.mockResolvedValue({ id: "r1" });
 	tx.rsvp.findMany.mockResolvedValue([]);
 	tx.event.findUnique.mockResolvedValue({
+		status: "PUBLISHED",
 		capacity: null,
 		cancelledAt: null,
 		eventDateTime: upcoming.eventDateTime,
@@ -240,5 +253,67 @@ describe("submitRsvpAction", () => {
 
 		expect(res).toMatchObject({ ok: false, error: "rate_limited" });
 		expect(prisma.$transaction).not.toHaveBeenCalled();
+	});
+
+	test("a guest this browser doesn't know gets a confirmation even for the same answer", async () => {
+		asViewer(null);
+		existingRsvp({ userId: null, status: "GOING", email: "guest@x.com", id: "r1" });
+
+		const res = await submitRsvpAction({ eventId: "ev1", status: "GOING", name: "Guest B.", email: "guest@x.com" });
+
+		expect(res.ok).toBe(true);
+		expect(after).toHaveBeenCalledTimes(1);
+	});
+
+	test("a recognized guest giving the same answer gets no new confirmation", async () => {
+		asViewer(null);
+		vi.mocked(getAnonymousRsvp).mockResolvedValue({ id: "r1" } as never);
+		tx.rsvp.findFirst.mockResolvedValue({ id: "r1", userId: null, status: "GOING", email: "guest@x.com" } as never);
+
+		const res = await submitRsvpAction({ eventId: "ev1", status: "GOING", name: "Guest", email: "guest@x.com" });
+
+		expect(res.ok).toBe(true);
+		expect(after).not.toHaveBeenCalled();
+	});
+});
+
+describe("removeAnonymousRsvpAction", () => {
+	test("a recognized guest's RSVP is deleted, the waitlist moves up, and the cookie clears", async () => {
+		asViewer(null);
+		vi.mocked(getAnonymousRsvp).mockResolvedValue({ id: "r1" } as never);
+		tx.rsvp.findMany.mockImplementation((async (args: { where?: { status?: string } }) =>
+			args?.where?.status === "WAITLIST"
+				? [{ id: "w1", userId: "u9", name: "Wait", email: "w@x.com", _count: { guests: 0 } }]
+				: []) as never);
+
+		const res = await removeAnonymousRsvpAction({ eventId: "ev1" });
+
+		expect(res.ok).toBe(true);
+		expect(tx.$executeRaw).toHaveBeenCalled();
+		expect(tx.rsvp.deleteMany).toHaveBeenCalledWith({ where: { id: "r1", eventId: "ev1", userId: null } });
+		expect(tx.rsvp.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "w1" } }));
+		expect(clearRsvpCookie).toHaveBeenCalledWith("ev1");
+		expect(emit).toHaveBeenCalledWith("rsvp.spot_opened", expect.any(Object), { type: "USER", id: "u9" }, expect.any(Object));
+	});
+
+	test("no recognized RSVP is not_found", async () => {
+		asViewer(null);
+
+		const res = await removeAnonymousRsvpAction({ eventId: "ev1" });
+
+		expect(res).toMatchObject({ ok: false, error: "not_found" });
+		expect(tx.rsvp.deleteMany).not.toHaveBeenCalled();
+	});
+
+	test("a cancelled event refuses inside the lock", async () => {
+		asViewer(null);
+		vi.mocked(getAnonymousRsvp).mockResolvedValue({ id: "r1" } as never);
+		tx.event.findUnique.mockResolvedValue({ status: "PUBLISHED", cancelledAt: new Date(), eventDateTime: upcoming.eventDateTime, eventEndDateTime: null });
+
+		const res = await removeAnonymousRsvpAction({ eventId: "ev1" });
+
+		expect(res).toMatchObject({ ok: false, error: "invalid", message: "This event was cancelled" });
+		expect(tx.rsvp.deleteMany).not.toHaveBeenCalled();
+		expect(clearRsvpCookie).not.toHaveBeenCalled();
 	});
 });

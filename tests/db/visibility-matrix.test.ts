@@ -224,3 +224,56 @@ describe("updates of a parent", () => {
     }
   });
 });
+
+// Rule 10: an RSVP keeps the event. Runs last: it adds rows the literal matrix above doesn't know.
+describe("an RSVP keeps a Followers-only event", () => {
+  let eventId: string;
+  let updateId: string;
+  let guestRsvpId: string;
+  const event = (): MatrixItem => ({ ...world.items.find((item) => item.kind === "event")!, id: eventId, kind: "event", pageId: null, asPageId: null });
+
+  beforeAll(async () => {
+    const { prisma } = await import("@/lib/utils/server/prisma");
+    const row = await prisma.event.create({
+      data: {
+        userId: world.users.author.id, title: "Narrowed", content: "Narrowed", status: "PUBLISHED",
+        contentVisibility: "FOLLOWERS_ONLY", eventDateTime: new Date("2099-06-01T18:00:00Z"), location: "Portland",
+      },
+      select: { id: true },
+    });
+    eventId = row.id;
+    // The editor isn't one of the author's followers, so only their RSVP lets them in.
+    await prisma.rsvp.create({ data: { eventId, name: "Ed", email: "ed@rsvp.test", status: "MAYBE", userId: world.users.editor.id } });
+    guestRsvpId = (await prisma.rsvp.create({
+      data: { eventId, name: "Ana", email: "ana@guest.test", status: "GOING", userId: null },
+      select: { id: true },
+    })).id;
+    updateId = (await prisma.post.create({
+      data: { userId: world.users.author.id, eventId, content: "Doors at 7", status: "PUBLISHED", contentVisibility: "FOLLOWERS_ONLY" },
+      select: { id: true },
+    })).id;
+  });
+
+  test("a member who RSVPed opens it and its update, and is told", async () => {
+    expect(await opens(viewers.editor, event())).toBe(true);
+    expect(await opens(viewers.editor, { ...event(), id: updateId, kind: "post", eventId })).toBe(true);
+    const key = viewerKey(world.users.editor.id, null);
+    expect(await told(event(), [{ userId: world.users.editor.id, contextPageId: null, key }])).toEqual(new Set([key]));
+  });
+
+  test("it never lists for them", async () => {
+    expect(await profileCollection(world.users.author.id, viewers.editor)).not.toContain(eventId);
+    expect((await exploreIds()).events).not.toContain(eventId);
+  });
+
+  test("acting as a page, the same person can't open it", async () => {
+    expect(await opens(viewers.editorAsPage, event())).toBe(false);
+    expect(await opens(viewers.editorAsOther, event())).toBe(false);
+  });
+
+  test("a guest with the RSVP cookie opens it; a stranger doesn't", async () => {
+    expect(await opens({ ...UNAUTHED_VIEWER, guestRsvpIds: [guestRsvpId] }, event())).toBe(true);
+    expect(await opens(UNAUTHED_VIEWER, event())).toBe(false);
+    expect(await opens(viewers.stranger, event())).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { API_EVENT_CALENDAR, EVENT_DETAIL } from "@/lib/const/routes";
 import { googleCalendarUrl } from "@/lib/utils/event-calendar";
+import { DropdownMenu } from "@/lib/components/ui/DropdownMenu";
 
 type AddToCalendarProps = {
 	event: {
@@ -15,9 +16,12 @@ type AddToCalendarProps = {
 	};
 };
 
+const itemClass =
+	"block w-full px-3 py-1.5 text-left text-sm text-rich-brown hover:bg-soft-grey/20 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rich-brown/20";
+
 /**
  * Google Calendar (opens a template) and Apple / Outlook (.ics download).
- * Sits next to Copy link on a published event.
+ * Under the time, next to Share. Escape or a click elsewhere closes it (DropdownMenu).
  */
 export function AddToCalendar({ event }: AddToCalendarProps) {
 	const [open, setOpen] = useState(false);
@@ -36,39 +40,20 @@ export function AddToCalendar({ event }: AddToCalendarProps) {
 	};
 
 	return (
-		<div className="relative">
-			<button
-				type="button"
-				aria-expanded={open}
-				aria-haspopup="menu"
-				onClick={() => setOpen((value) => !value)}
-				className="px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors"
-			>
-				Add to calendar
+		<DropdownMenu
+			isOpen={open}
+			onClose={() => setOpen((value) => !value)}
+			trigger="Add to calendar"
+			triggerAriaLabel="Add to calendar"
+			triggerClassName="px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors"
+			align="left"
+		>
+			<button type="button" role="menuitem" className={itemClass} onClick={openGoogle}>
+				Google
 			</button>
-			{open && (
-				<div
-					role="menu"
-					className="absolute right-0 z-20 mt-2 min-w-[11rem] rounded-lg border border-soft-grey bg-white py-1 shadow-md"
-				>
-					<button
-						type="button"
-						role="menuitem"
-						className="block w-full px-3 py-1.5 text-left text-sm text-rich-brown hover:bg-grey-white"
-						onClick={openGoogle}
-					>
-						Google
-					</button>
-					<a
-						role="menuitem"
-						href={API_EVENT_CALENDAR(event.id)}
-						className="block px-3 py-1.5 text-sm text-rich-brown hover:bg-grey-white"
-						onClick={() => setOpen(false)}
-					>
-						Apple / Outlook
-					</a>
-				</div>
-			)}
-		</div>
+			<a role="menuitem" href={API_EVENT_CALENDAR(event.id)} className={itemClass} onClick={() => setOpen(false)}>
+				Apple / Outlook
+			</a>
+		</DropdownMenu>
 	);
 }

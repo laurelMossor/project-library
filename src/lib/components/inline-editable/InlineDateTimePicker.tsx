@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { InlineEditable } from "@/lib/components/inline-editable/InlineEditable";
 import { useInlineField } from "@/lib/hooks/useInlineField";
-import { detectBrowserTimezone, EVENT_TIMEZONE_OPTIONS } from "@/lib/utils/datetime";
+import { detectBrowserTimezone, timezoneOptions, toZonedInputValue, zonedInputToInstant } from "@/lib/utils/datetime";
 import { DEFAULT_EVENT_DURATION_MS, formatEventWhen } from "@/lib/utils/event-time";
 import { LocalDate } from "@/lib/components/ui/LocalDate";
 
@@ -18,49 +18,12 @@ function toDate(value: Date | string): Date {
 	return value instanceof Date ? value : new Date(value);
 }
 
-function toLocalDateTimeString(date: Date | string, timezone?: string | null): string {
-	const d = typeof date === "string" ? new Date(date) : date;
-	if (timezone) {
-		const parts = new Intl.DateTimeFormat("en-CA", {
-			timeZone: timezone,
-			year: "numeric", month: "2-digit", day: "2-digit",
-			hour: "2-digit", minute: "2-digit",
-			hour12: false,
-		}).formatToParts(d);
-		const get = (type: string) => parts.find(p => p.type === type)?.value ?? "";
-		return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
-	}
-	return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-function localInputToUtc(localValue: string, timezone: string): Date {
-	const [datePart, timePart] = localValue.split("T");
-	const [year, month, day] = datePart.split("-").map(Number);
-	const [hour, minute] = timePart.split(":").map(Number);
-
-	const asUtcMs = Date.UTC(year, month - 1, day, hour, minute);
-	const formatter = new Intl.DateTimeFormat("en-US", {
-		timeZone: timezone,
-		year: "numeric", month: "numeric", day: "numeric",
-		hour: "numeric", minute: "numeric", second: "numeric",
-		hour12: false,
-	});
-	const parts = formatter.formatToParts(new Date(asUtcMs));
-	const get = (type: string) => {
-		let v = parseInt(parts.find(p => p.type === type)?.value ?? "0", 10);
-		if (type === "hour" && v === 24) v = 0;
-		return v;
-	};
-	const localAsUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
-	const offsetMs = localAsUtc - asUtcMs;
-	return new Date(asUtcMs - offsetMs);
-}
-
 /**
  * Batched date/time picker — changes commit with the shared InlineEditSession
  * Save/Save-and-publish bar, not immediately. eventDateTime, eventEndDateTime, and
  * eventTimezone flow through session.dirtyFields. Adding an end defaults to two
- * hours; moving the start keeps the duration.
+ * hours; moving the start keeps the duration. With no stored zone the time shows in
+ * the browser's zone, and opening the editor stores that zone so Save carries it.
  */
 export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTimezone, canEdit }: InlineDateTimePickerProps) {
 	const { value: currentDateTime, setValue: setDateTime } = useInlineField<Date | string>(
@@ -71,36 +34,23 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 		"eventEndDateTime",
 		eventEndDateTime ?? null
 	);
-	const { value: currentTimezone, setValue: setTimezone } = useInlineField<string>(
+	// No detection during render: the server and the browser must render the same thing.
+	const { value: currentTimezone, setValue: setTimezone } = useInlineField<string | null>(
 		"eventTimezone",
-		eventTimezone || detectBrowserTimezone()
+		eventTimezone ?? null
 	);
-
-	const effectiveTz = (currentTimezone as string) || detectBrowserTimezone();
 
 	const [isEditing, setIsEditing] = useState(false);
-	const [localValue, setLocalValue] = useState(() =>
-		toLocalDateTimeString(currentDateTime, effectiveTz)
-	);
-	const [localEndValue, setLocalEndValue] = useState(() =>
-		currentEnd ? toLocalDateTimeString(currentEnd, effectiveTz) : ""
-	);
-	const [localTz, setLocalTz] = useState(effectiveTz);
-
-	useEffect(() => {
-		if (!isEditing) {
-			setLocalValue(toLocalDateTimeString(currentDateTime, effectiveTz));
-			setLocalEndValue(currentEnd ? toLocalDateTimeString(currentEnd, effectiveTz) : "");
-			setLocalTz(effectiveTz);
-		}
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [currentDateTime, currentEnd, effectiveTz]);
+	// Local input state is (re)loaded from the session in onEditStart.
+	const [localValue, setLocalValue] = useState("");
+	const [localEndValue, setLocalEndValue] = useState("");
+	const [localTz, setLocalTz] = useState("");
 
 	const applyStart = (newLocalValue: string, newTz: string) => {
 		setLocalValue(newLocalValue);
 		setLocalTz(newTz);
 		const prevStart = toDate(currentDateTime);
-		const utcDate = localInputToUtc(newLocalValue, newTz);
+		const utcDate = zonedInputToInstant(newLocalValue, newTz);
 		if (isNaN(utcDate.getTime())) return;
 		setDateTime(utcDate);
 		setTimezone(newTz);
@@ -109,7 +59,7 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 			if (Number.isFinite(duration) && duration > 0) {
 				const nextEnd = new Date(utcDate.getTime() + duration);
 				setEnd(nextEnd);
-				setLocalEndValue(toLocalDateTimeString(nextEnd, newTz));
+				setLocalEndValue(toZonedInputValue(nextEnd, newTz));
 			}
 		}
 	};
@@ -117,7 +67,7 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 	const applyEnd = (newLocalEnd: string) => {
 		setLocalEndValue(newLocalEnd);
 		if (!newLocalEnd) return;
-		const utcEnd = localInputToUtc(newLocalEnd, localTz);
+		const utcEnd = zonedInputToInstant(newLocalEnd, localTz);
 		if (!isNaN(utcEnd.getTime())) setEnd(utcEnd);
 	};
 
@@ -125,7 +75,7 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 		const start = toDate(currentDateTime);
 		const nextEnd = new Date(start.getTime() + DEFAULT_EVENT_DURATION_MS);
 		setEnd(nextEnd);
-		setLocalEndValue(toLocalDateTimeString(nextEnd, localTz));
+		setLocalEndValue(toZonedInputValue(nextEnd, localTz));
 	};
 
 	const removeEnd = () => {
@@ -140,9 +90,11 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 			canEdit={canEdit}
 			isEditing={isEditing}
 			onEditStart={() => {
-				const tz = (currentTimezone as string) || detectBrowserTimezone();
-				setLocalValue(toLocalDateTimeString(currentDateTime, tz));
-				setLocalEndValue(currentEnd ? toLocalDateTimeString(currentEnd, tz) : "");
+				const tz = (currentTimezone as string | null) || detectBrowserTimezone();
+				// No stored zone yet: store the browser's, so Save and Publish carry it.
+				if (!currentTimezone) setTimezone(tz);
+				setLocalValue(toZonedInputValue(currentDateTime, tz));
+				setLocalEndValue(currentEnd ? toZonedInputValue(currentEnd, tz) : "");
 				setLocalTz(tz);
 				setIsEditing(true);
 			}}
@@ -175,7 +127,7 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 							onChange={(e) => applyStart(localValue, e.target.value)}
 							className="border border-gray-300 p-2 rounded text-sm"
 						>
-							{EVENT_TIMEZONE_OPTIONS.map(({ label, value: tz }) => (
+							{timezoneOptions(localTz).map(({ label, value: tz }) => (
 								<option key={tz} value={tz}>{label}</option>
 							))}
 						</select>

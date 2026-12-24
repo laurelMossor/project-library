@@ -1,7 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
+import { rowActionClass } from "@/lib/components/profile/ActionButtons";
+import { AddChip } from "@/lib/components/ui/AddChip";
+import { PUBLIC_PROFILE } from "@/lib/const/routes";
 import { ProfileSearchDropdown } from "@/lib/components/search/ProfileSearchDropdown";
 import { addEventHostAction, removeEventHostAction } from "@/lib/actions/event";
 import { useAction } from "@/lib/hooks/useAction";
@@ -14,7 +18,12 @@ import type { EventHostList } from "@/lib/types/event";
 type Props = {
 	eventId: string;
 	hosts: EventHostList;
+	/** Add and remove controls. The event page passes this only in edit mode. */
 	canEdit: boolean;
+	/** The page the event sits on, shown as "› page" after the posted-as host. */
+	placedIn?: { handle: string; name: string } | null;
+	/** Drafts show the posting identity in the Posting as picker, so the row skips it. */
+	hidePostedAs?: boolean;
 };
 
 function postedAsEntity(postedAs: EventHostList["postedAs"]): CardEntity {
@@ -36,10 +45,11 @@ function postedAsEntity(postedAs: EventHostList["postedAs"]): CardEntity {
 	};
 }
 
-export function EventHosts({ eventId, hosts, canEdit }: Props) {
+/** The event's hosts, in the author's place under the time. */
+export function EventHosts({ eventId, hosts, canEdit, placedIn = null, hidePostedAs = false }: Props) {
 	const { currentUser } = useActiveProfile();
-	const { run: addHost, pending: adding, error: addError } = useAction(addEventHostAction);
-	const { run: removeHost, pending: removing, error: removeError } = useAction(removeEventHostAction);
+	const { run: addHost, pending: adding, error: addError, clearError: clearAddError } = useAction(addEventHostAction);
+	const { run: removeHost, pending: removing, error: removeError, clearError: clearRemoveError } = useAction(removeEventHostAction);
 	const [addingOpen, setAddingOpen] = useState(false);
 
 	const excludeKeys = useMemo(() => {
@@ -48,7 +58,9 @@ export function EventHosts({ eventId, hosts, canEdit }: Props) {
 		return new Set(keys);
 	}, [hosts]);
 
+	// Only the latest action's message shows: an add clears an old remove refusal, and back.
 	async function onAdd(user: CardUser) {
+		clearRemoveError();
 		const result = await addHost({ eventId, userId: user.id });
 		if (result.ok) setAddingOpen(false);
 	}
@@ -61,35 +73,49 @@ export function EventHosts({ eventId, hosts, canEdit }: Props) {
 			<button
 				type="button"
 				disabled={removing}
-				onClick={() => void removeHost({ eventId, userId })}
-				className="relative z-10 shrink-0 text-xs text-dusty-grey hover:text-novel-red transition-colors cursor-pointer"
+				onClick={() => { clearAddError(); void removeHost({ eventId, userId }); }}
+				className={`relative z-10 shrink-0 ${rowActionClass("danger")}`}
 			>
 				{currentUser?.id === userId ? "Remove me as a host" : "Remove"}
 			</button>
 		);
 	}
 
+	if (hidePostedAs && hosts.hosts.length === 0 && !canEdit) return null;
+
 	return (
-		<div className="rounded-xl border border-soft-grey p-4 space-y-3">
-			<p className="text-xs font-semibold uppercase tracking-wider text-misty-forest">Hosts</p>
-			<ul className="space-y-2">
-				<li>
-					<ProfileTag
-						entity={postedAsEntity(hosts.postedAs)}
-						size="sm"
-						badge={hosts.postedAs.type === "PAGE" ? "Page" : undefined}
-						actions={hosts.postedAs.type === "USER" ? removeButton(hosts.postedAs.id) : undefined}
-					/>
-				</li>
+		<div className="space-y-2">
+			<ul className="flex flex-wrap items-center gap-x-4 gap-y-2">
+				<li className="text-xs text-misty-forest">Hosted by</li>
+				{!hidePostedAs && (
+					<li>
+						<ProfileTag
+							entity={postedAsEntity(hosts.postedAs)}
+							size="md"
+							asLink
+							badge={hosts.postedAs.type === "PAGE" ? "Page" : undefined}
+							trailing={placedIn ? (
+								<Link href={PUBLIC_PROFILE(placedIn.handle)} className="text-dusty-grey font-normal">
+									{" › "}{placedIn.name}
+								</Link>
+							) : undefined}
+							actions={hosts.postedAs.type === "USER" ? removeButton(hosts.postedAs.id) : undefined}
+						/>
+					</li>
+				)}
 				{hosts.hosts.map((h) => (
 					<li key={h.userId}>
-						<ProfileTag entity={h.user} size="sm" actions={removeButton(h.userId)} />
+						<ProfileTag entity={h.user} size="md" asLink actions={removeButton(h.userId)} />
 					</li>
 				))}
+				{canEdit && !addingOpen && (
+					<li>
+						<AddChip onClick={() => setAddingOpen(true)}>Add a host</AddChip>
+					</li>
+				)}
 			</ul>
-			{canEdit && (
-				addingOpen ? (
-					<div className="space-y-2">
+			{canEdit && addingOpen && (
+				<div className="space-y-2">
 						<ProfileSearchDropdown
 							type="user"
 							placeholder="Search by name or handle..."
@@ -105,15 +131,6 @@ export function EventHosts({ eventId, hosts, canEdit }: Props) {
 							Cancel
 						</button>
 					</div>
-				) : (
-					<button
-						type="button"
-						onClick={() => setAddingOpen(true)}
-						className="text-xs px-4 py-1.5 rounded border border-soft-grey/60 text-dusty-grey hover:border-misty-forest hover:text-misty-forest transition-colors cursor-pointer"
-					>
-						Add a host
-					</button>
-				)
 			)}
 			{error && <p className="text-xs text-novel-red">{error}</p>}
 		</div>
