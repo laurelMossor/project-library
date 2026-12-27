@@ -48,7 +48,7 @@ import { removeAnonymousRsvpAction, submitRsvpAction } from "@/lib/actions/rsvp"
 import { after } from "next/server";
 import { clearRsvpCookie, getAnonymousRsvp } from "@/lib/utils/server/rsvp-access";
 import { prisma } from "@/lib/utils/server/prisma";
-import { isRateLimited } from "@/lib/utils/server/rate-limit";
+import { checkRateLimit, isRateLimited } from "@/lib/utils/server/rate-limit";
 import { requireViewableEvent } from "@/lib/utils/server/visibility";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { getUserById } from "@/lib/utils/server/user";
@@ -95,6 +95,7 @@ function existingRsvp(row: { userId: string | null; status?: string; email?: str
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(isRateLimited).mockResolvedValue(false);
+	vi.mocked(checkRateLimit).mockReturnValue({ allowed: true } as never);
 	vi.mocked(requireViewableEvent).mockResolvedValue(upcoming as never);
 	vi.mocked(getAnonymousRsvp).mockResolvedValue(null);
 	existingRsvp(null);
@@ -274,6 +275,25 @@ describe("submitRsvpAction", () => {
 
 		expect(res.ok).toBe(true);
 		expect(after).not.toHaveBeenCalled();
+	});
+
+	// §5.8: confirmations are capped per address per day; the RSVP itself is never refused for it.
+	test("confirmations are limited per address, 5 a day", async () => {
+		asViewer(null);
+		await submitRsvpAction({ eventId: "ev1", status: "GOING", name: "Guest", email: "Guest@X.com" });
+		expect(checkRateLimit).toHaveBeenCalledWith("rsvp-confirm:guest@x.com", { maxRequests: 5, windowMs: 24 * 60 * 60 * 1000 });
+	});
+
+	test("past the cap only the email is skipped: the RSVP still saves and hosts are still told", async () => {
+		asViewer(null);
+		vi.mocked(checkRateLimit).mockImplementation((key: string) => ({ allowed: !key.startsWith("rsvp-confirm:") }) as never);
+
+		const res = await submitRsvpAction({ eventId: "ev1", status: "GOING", name: "Guest", email: "guest@x.com" });
+
+		expect(res.ok).toBe(true);
+		expect(tx.rsvp.create).toHaveBeenCalled();
+		expect(after).not.toHaveBeenCalled();
+		expect(emit).toHaveBeenCalledWith("rsvp.going", expect.anything(), expect.anything(), expect.anything());
 	});
 });
 

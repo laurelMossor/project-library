@@ -10,7 +10,7 @@ import type { SessionContext } from "./session";
 import { getViewerContext, requireViewableEvent, viewerFor } from "./visibility";
 import { emitActivity, type ActorRef } from "./activity";
 import { speakerRef } from "./content-placement";
-import { validateRsvpData } from "@/lib/validations";
+import { normalizeEmail, validateRsvpData } from "@/lib/validations";
 import { getUserDisplayName } from "@/lib/types/user";
 import { NotificationObject } from "@prisma/client";
 import type { RsvpItem, RsvpCreateInput, RsvpCountSummary, RsvpStatus } from "@/lib/types/rsvp";
@@ -18,7 +18,8 @@ import { hasEnded } from "@/lib/utils/event-time";
 import { checkRateLimit } from "./rate-limit";
 import { sendEventEmails } from "./email/emails";
 import { logAction } from "./log";
-import { eventEmailFor, eventEmailSelect } from "./event-news";
+import { eventEmailFor } from "./event-news";
+import { eventEmailSelect } from "./fields";
 import {
 	clearRsvpCookie,
 	getAnonymousRsvp,
@@ -34,7 +35,7 @@ const rsvpWithGuestsSelect = {
 	},
 } as const;
 
-const CONFIRM_LIMIT = { maxRequests: 10, windowMs: 24 * 60 * 60 * 1000 };
+const CONFIRM_LIMIT = { maxRequests: 5, windowMs: 24 * 60 * 60 * 1000 };
 
 function normalizeGuests(
 	status: RsvpCreateInput["status"],
@@ -305,24 +306,20 @@ export async function getWaitlistPosition(
 	});
 }
 
+/**
+ * Email the RSVP's confirmation, at most CONFIRM_LIMIT a day per address (§5.8). Keyed by the
+ * address, not the RSVP or the IP: one address can't be flooded by RSVPing across events, and a
+ * crowd on one venue's wifi isn't blocked. Over the limit only the email is skipped; the RSVP saved.
+ */
 function queueRsvpConfirmation(rsvp: RsvpItem, eventId: string): void {
-	if (!checkRateLimit(`rsvp-confirm:${rsvp.id}`, CONFIRM_LIMIT).allowed) return;
+	if (!checkRateLimit(`rsvp-confirm:${normalizeEmail(rsvp.email)}`, CONFIRM_LIMIT).allowed) return;
 	after(async () => {
 		const event = await prisma.event.findUnique({
 			where: { id: eventId },
 			select: eventEmailSelect,
 		});
 		if (!event) return;
-		let waitlistPosition: number | undefined;
-		if (rsvp.status === "WAITLIST") {
-			waitlistPosition = await prisma.rsvp.count({
-				where: {
-					eventId,
-					status: "WAITLIST",
-					statusChangedAt: { lte: rsvp.statusChangedAt ?? rsvp.createdAt },
-				},
-			});
-		}
+		const waitlistPosition = (await getWaitlistPosition(eventId, rsvp)) ?? undefined;
 		const sent = await sendEventEmails([eventEmailFor("confirmation", event, rsvp, { waitlistPosition })]);
 		if (!sent.ok) {
 			logAction("event.rsvp_email_failed", undefined, {

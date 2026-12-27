@@ -2,7 +2,7 @@
 // anonymous RSVPs via after() email, the same split notifyPageActivity uses for pages.
 
 import { after } from "next/server";
-import { NotificationObject, type Prisma } from "@prisma/client";
+import { NotificationObject, type Prisma, type RsvpStatus } from "@prisma/client";
 import { emitActivity, type ActorRef, type ActivityOptions } from "./activity";
 import { prisma } from "./prisma";
 import { sendEventEmails } from "./email/emails";
@@ -11,11 +11,12 @@ import { absoluteUrl } from "./url";
 import { API_EVENT_CALENDAR_WITH_TOKEN, EVENT_DETAIL } from "@/lib/const/routes";
 import { signCalendarToken } from "./signed-token";
 import { rsvpManageLink } from "./rsvp-access";
-import { formatEventWhen, hasEnded } from "@/lib/utils/event-time";
+import { formatEventWhen, hasEnded, REMINDER_WINDOW_MS } from "@/lib/utils/event-time";
+import { eventEmailSelect } from "./fields";
 import { googleCalendarUrl } from "@/lib/utils/event-calendar";
 import { DEFAULT_EVENT_TIMEZONE } from "@/lib/utils/datetime";
 import { AUDIENCE_RSVP_STATUSES, type EventAudience } from "@/lib/const/rsvp";
-import type { EventEmailKind, EventEmailProps, EventEmailStatus } from "./email/templates/EventEmail";
+import type { EventEmailKind, EventEmailProps } from "./email/templates/EventEmail";
 
 const DELETED_EMAIL_SUFFIX = "@deleted.invalid";
 
@@ -28,19 +29,8 @@ const NEWS: Record<string, { kind: EventEmailKind; audience: EventAudience }> = 
 	"event.reminder": { kind: "reminder", audience: "GOING" },
 };
 
-/** What `eventEmailFor` reads off an event. */
-export const eventEmailSelect = {
-	id: true,
-	title: true,
-	eventDateTime: true,
-	eventEndDateTime: true,
-	eventTimezone: true,
-	location: true,
-	cancelledAt: true,
-} as const;
-
 type EmailEvent = Prisma.EventGetPayload<{ select: typeof eventEmailSelect }>;
-type EmailRsvp = { id: string; email: string; userId: string | null; status?: string; name?: string | null };
+type EmailRsvp = { id: string; email: string; userId: string | null; status?: RsvpStatus; name?: string | null };
 
 /**
  * One event email to one RSVP. Owns the rules every event email follows:
@@ -66,7 +56,7 @@ export function eventEmailFor(
 	return {
 		to: rsvp.email,
 		kind,
-		...(rsvp.status ? { status: rsvp.status as EventEmailStatus } : {}),
+		...(rsvp.status ? { status: rsvp.status } : {}),
 		eventTitle: title,
 		when: formatEventWhen(event.eventDateTime, event.eventEndDateTime, tz),
 		location: event.location,
@@ -147,8 +137,6 @@ export async function notifyEventAttendees(
 		logAction("event.news_failed", undefined, { eventId, action, error: String(err) });
 	}
 }
-
-const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Claim published, uncancelled events whose start is within the next 24 hours and

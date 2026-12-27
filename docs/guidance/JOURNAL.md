@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sun 12/27/2026 12:46 PST
+Fixed every failed QA row on the events-release tickets, plus Laurel's list of layout fixes. Anyone who RSVPed now keeps an event even after it narrows, documented as rule 10 in the visibility rules. Fixed the DST bug in event times, and guests can remove their own RSVP from the email link. Retested all 11 tickets live as alice and sam, and every one is now Done. The co-host draft view goes to the child branch.
+
 #### Entry: Wed 12/23/2026 12:39 PST
 Finished the rest of events-release. Events can have a limit and a waitlist, hosts can post an update or cancel, guests get a confirmation email, and everyone Going gets a reminder the day before. A personal event's creator can leave as a host, and the event moves to whoever remains. Hidden events 404 before a host write. The tab title is what you can see, and Open Graph stays what a stranger would see. Calendar files mark a cancelled event, and a member RSVP token cannot set the guest cookie.
 

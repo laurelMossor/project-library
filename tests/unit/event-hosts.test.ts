@@ -1,14 +1,16 @@
 /**
  * Host grant/revoke: viewable first (404), then edit (403). The last personal host cannot leave.
- * Posted-as USER leaving hands the event to a remaining host.
+ * The owner leaving hands the event to the next host who may post where it lives (§5.6); only
+ * the owner changes — the tier and every update's author stay.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import type { ViewerContext } from "@/lib/utils/server/visibility";
 
 const tx = {
 	$executeRaw: vi.fn(),
-	event: { findUnique: vi.fn(), update: vi.fn() },
+	event: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 	post: { updateMany: vi.fn() },
+	page: { findUnique: vi.fn() },
 	permission: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
 };
 
@@ -22,12 +24,12 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
 	canEditContent: vi.fn(),
-	contentAuthority: (row: unknown) => row,
+	eventAuthority: (event: { id: string }) => ({ ...event, eventId: event.id }),
+	getUserPermission: vi.fn(),
 	grantPermission: vi.fn(),
 	revokePermission: vi.fn(),
 	lockAdminChanges: vi.fn(),
 	wouldRemoveLastAdmin: vi.fn(),
-	getSuccessorAdminIds: vi.fn(),
 	getResourcePermissions: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/activity", () => ({ emitActivity: vi.fn() }));
@@ -37,12 +39,14 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 	requireViewableEvent: vi.fn(),
 }));
 
-import { addEventHost, passPersonalEventTo, removeEventHost } from "@/lib/utils/server/event";
+import { addEventHost, eventSuccessor, passPersonalEventTo, removeEventHost } from "@/lib/utils/server/event";
 import { prisma } from "@/lib/utils/server/prisma";
 import {
 	canEditContent,
+	getUserPermission,
 	grantPermission,
-	getSuccessorAdminIds,
+	lockAdminChanges,
+	revokePermission,
 	wouldRemoveLastAdmin,
 } from "@/lib/utils/server/permission";
 import { emitActivity } from "@/lib/utils/server/activity";
@@ -64,11 +68,10 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(requireViewableEvent).mockResolvedValue(ACCESS as never);
 	vi.mocked(canEditContent).mockResolvedValue(true);
-	tx.event.findUnique.mockResolvedValue({
-		userId: "host", asPageId: null, pageId: null, contentVisibility: "LISTED",
-	});
-	tx.event.update.mockResolvedValue({});
-	tx.post.updateMany.mockResolvedValue({ count: 0 });
+	tx.event.findUnique.mockResolvedValue({ id: "ev1", userId: "host", asPageId: null, pageId: null });
+	tx.event.updateMany.mockResolvedValue({ count: 1 });
+	tx.permission.findMany.mockResolvedValue([]);
+	tx.page.findUnique.mockResolvedValue(null);
 });
 
 describe("addEventHost", () => {
@@ -82,16 +85,17 @@ describe("addEventHost", () => {
 	test("refuses a viewer who can open the event but cannot edit", async () => {
 		vi.mocked(canEditContent).mockResolvedValue(false);
 		await expect(addEventHost(asViewer("stranger"), "ev1", "sam")).rejects.toMatchObject({ code: "forbidden" });
+		expect(canEditContent).toHaveBeenCalledWith("stranger", expect.objectContaining({ eventId: "ev1" }));
 		expect(grantPermission).not.toHaveBeenCalled();
 	});
 
-	test("grants ADMIN and notifies the new host", async () => {
+	test("grants HOST and notifies the new host", async () => {
 		vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: "sam" } as never);
 		vi.mocked(prisma.permission.findUnique).mockResolvedValue(null as never);
 
 		await addEventHost(asViewer("host"), "ev1", "sam");
 
-		expect(grantPermission).toHaveBeenCalledWith("sam", "ev1", "EVENT", "ADMIN");
+		expect(grantPermission).toHaveBeenCalledWith("sam", "ev1", "EVENT", "HOST");
 		expect(emitActivity).toHaveBeenCalledWith(
 			"event.host_added",
 			{ type: "USER", id: "host" },
@@ -112,63 +116,81 @@ describe("removeEventHost", () => {
 	test("the last personal host cannot leave", async () => {
 		vi.mocked(wouldRemoveLastAdmin).mockResolvedValue(true);
 		await expect(removeEventHost(asViewer("host"), "ev1", "host")).rejects.toThrow("last host");
+		expect(wouldRemoveLastAdmin).toHaveBeenCalledWith("ev1", "host", tx, "EVENT");
+		expect(revokePermission).not.toHaveBeenCalled();
 	});
 
-	test("the posted-as host leaving hands the event to a remaining host", async () => {
+	test("the owner leaving hands the event to the longest-standing other host; only the owner changes", async () => {
 		vi.mocked(wouldRemoveLastAdmin).mockResolvedValue(false);
-		vi.mocked(getSuccessorAdminIds).mockResolvedValue(new Map([["ev1", "sam"]]));
-		vi.mocked(lockContentSetting).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY" } as never);
+		tx.permission.findMany.mockResolvedValue([{ userId: "sam" }, { userId: "kit" }]);
 
 		await removeEventHost(asViewer("host"), "ev1", "host");
 
-		expect(tx.event.update).toHaveBeenCalledWith({
-			where: { id: "ev1" },
-			data: { userId: "sam", contentVisibility: "LISTED" },
-		});
-		expect(tx.post.updateMany).toHaveBeenCalledWith({
-			where: { eventId: "ev1" },
-			data: { userId: "sam", contentVisibility: "LISTED" },
-		});
+		expect(lockAdminChanges).toHaveBeenCalledWith("ev1", "EVENT", tx);
+		expect(tx.permission.findMany).toHaveBeenCalledWith(expect.objectContaining({
+			where: expect.objectContaining({ resourceId: "ev1", role: "HOST", userId: { not: "host" } }),
+			orderBy: { createdAt: "asc" },
+		}));
+		expect(tx.event.updateMany).toHaveBeenCalledWith({ where: { id: "ev1", asPageId: null }, data: { userId: "sam" } });
+		expect(tx.post.updateMany).not.toHaveBeenCalled();
+		expect(lockContentSetting).not.toHaveBeenCalled();
+		expect(revokePermission).toHaveBeenCalledWith("host", "ev1", "EVENT", tx);
+	});
+
+	test("a member's page event with no other host who may post there is refused, with the page named", async () => {
+		vi.mocked(wouldRemoveLastAdmin).mockResolvedValue(false);
+		tx.event.findUnique.mockResolvedValue({ id: "ev1", userId: "host", asPageId: null, pageId: "page1" });
+		tx.permission.findMany.mockResolvedValue([{ userId: "outsider" }]);
+		tx.page.findUnique.mockImplementation(async (args: { select: { allowMemberPosts?: boolean; name?: boolean } }) =>
+			args.select.allowMemberPosts ? { allowMemberPosts: true } : { name: "Tool Library" });
+		vi.mocked(getUserPermission).mockResolvedValue(null);
+
+		await expect(removeEventHost(asViewer("host"), "ev1", "host")).rejects.toThrow(
+			"No other host can post to Tool Library. Add one who can, or cancel the event.",
+		);
+		expect(tx.event.updateMany).not.toHaveBeenCalled();
+		expect(revokePermission).not.toHaveBeenCalled();
+	});
+
+	test("removing a co-host who doesn't own the event moves nothing", async () => {
+		vi.mocked(wouldRemoveLastAdmin).mockResolvedValue(false);
+		await removeEventHost(asViewer("host"), "ev1", "sam");
+		expect(tx.event.updateMany).not.toHaveBeenCalled();
+		expect(revokePermission).toHaveBeenCalledWith("sam", "ev1", "EVENT", tx);
+	});
+});
+
+describe("eventSuccessor", () => {
+	test("on someone's own profile, any other host qualifies", async () => {
+		tx.permission.findMany.mockResolvedValue([{ userId: "sam" }]);
+		expect(await eventSuccessor({ id: "ev1", pageId: null }, "host", tx as never)).toBe("sam");
+		expect(getUserPermission).not.toHaveBeenCalled();
+	});
+
+	test("on a page, skips a host who can't post there and picks the next who can", async () => {
+		tx.permission.findMany.mockResolvedValue([{ userId: "outsider" }, { userId: "member" }]);
+		tx.page.findUnique.mockResolvedValue({ allowMemberPosts: true });
+		vi.mocked(getUserPermission).mockImplementation(async (userId) => (userId === "member" ? "MEMBER" : null) as never);
+
+		expect(await eventSuccessor({ id: "ev1", pageId: "page1" }, "host", tx as never)).toBe("member");
+		expect(getUserPermission).toHaveBeenCalledWith("outsider", "page1", "PAGE", tx);
+		expect(getUserPermission).toHaveBeenCalledWith("member", "page1", "PAGE", tx);
+	});
+
+	test("a page with member posts off: a plain member doesn't qualify", async () => {
+		tx.permission.findMany.mockResolvedValue([{ userId: "member" }]);
+		tx.page.findUnique.mockResolvedValue({ allowMemberPosts: false });
+		vi.mocked(getUserPermission).mockResolvedValue("MEMBER" as never);
+		expect(await eventSuccessor({ id: "ev1", pageId: "page1" }, "host", tx as never)).toBeNull();
 	});
 });
 
 describe("passPersonalEventTo", () => {
-	test("moves a personal event onto the successor", async () => {
-		vi.mocked(lockContentSetting).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY" } as never);
-
+	test("writes only the event's owner: no tier change, no update rewritten", async () => {
 		await passPersonalEventTo("ev1", "sam", tx as never);
 
-		expect(tx.event.update).toHaveBeenCalledWith({
-			where: { id: "ev1" },
-			data: { userId: "sam", contentVisibility: "LISTED" },
-		});
-		expect(tx.post.updateMany).toHaveBeenCalledWith({
-			where: { eventId: "ev1" },
-			data: { userId: "sam", contentVisibility: "LISTED" },
-		});
-	});
-
-	test("narrows a member-posted event to the successor's setting", async () => {
-		tx.event.findUnique.mockResolvedValue({
-			userId: "host", asPageId: null, pageId: "page1", contentVisibility: "LISTED",
-		});
-		vi.mocked(lockContentSetting).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY" } as never);
-
-		await passPersonalEventTo("ev1", "sam", tx as never);
-
-		expect(tx.event.update).toHaveBeenCalledWith({
-			where: { id: "ev1" },
-			data: { userId: "sam", contentVisibility: "FOLLOWERS_ONLY" },
-		});
-	});
-
-	test("leaves a page-posted event on the page", async () => {
-		tx.event.findUnique.mockResolvedValue({
-			userId: "host", asPageId: "page1", pageId: "page1", contentVisibility: "LISTED",
-		});
-
-		await passPersonalEventTo("ev1", "sam", tx as never);
-
-		expect(tx.event.update).not.toHaveBeenCalled();
+		expect(tx.event.updateMany).toHaveBeenCalledWith({ where: { id: "ev1", asPageId: null }, data: { userId: "sam" } });
+		expect(tx.post.updateMany).not.toHaveBeenCalled();
+		expect(lockContentSetting).not.toHaveBeenCalled();
 	});
 });

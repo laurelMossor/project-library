@@ -11,7 +11,7 @@ import type { Prisma } from "@prisma/client";
 import { NotificationType, NotificationObject, PermissionRole, ResourceType, EmailSourceType } from "@prisma/client";
 import { logAction } from "./log";
 import { getResourcePermissions } from "./permission";
-import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES, isAdminRole } from "@/lib/const/roles";
+import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
 import { NOTIFICATION_TYPE_TO_CATEGORY } from "./notification-category";
@@ -101,7 +101,7 @@ const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience
 	[NotificationType.MEMBER_INVITE]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.ROLE_CHANGED]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.MENTION]: { pageAudience: "MANAGERS", viewGated: "open" },
-	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: "open" },
+	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: "notify" },
 	[NotificationType.EVENT_UPDATE]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
 	[NotificationType.EVENT_CHANGED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
 	[NotificationType.EVENT_CANCELLED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: false },
@@ -149,7 +149,7 @@ async function eventRecipients(
 		if (!event) return [];
 		const eventPerms = await getResourcePermissions(eventId, ResourceType.EVENT);
 		const hosts = eventPerms
-			.filter((p) => isAdminRole(p.role))
+			.filter((p) => p.role === PermissionRole.HOST)
 			.map((p) => ({ recipientUserId: p.userId, contextPageId: null as string | null }));
 		if (!event.asPageId) return hosts;
 		const page = await pageRecipients(event.asPageId, pageAudience);
@@ -165,23 +165,13 @@ async function eventRecipients(
 	return rsvps.map((r) => ({ recipientUserId: r.userId!, contextPageId: null }));
 }
 
-/** Exported for unit tests of EVENT-target fan-out. */
-export async function resolveActivityRecipients(
+/** Who one activity notifies, after the policy's audience and view gate. `emitActivity` writes these. */
+export async function resolveRecipients(
 	type: NotificationType,
 	target: ActivityTarget,
 	actor: ActorRef,
 	object?: ActivityObject,
 	options?: ActivityOptions,
-): Promise<Prisma.NotificationCreateManyInput[]> {
-	return resolveRecipients(type, target, actor, object, options);
-}
-
-async function resolveRecipients(
-	type: NotificationType,
-	target: ActivityTarget,
-	actor: ActorRef,
-	object: ActivityObject | undefined,
-	options: ActivityOptions | undefined,
 ): Promise<Prisma.NotificationCreateManyInput[]> {
 	const base = {
 		type,

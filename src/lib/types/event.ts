@@ -82,7 +82,7 @@ export type EventCreateData = Omit<EventUpdateData, "status" | "pinned" | "conte
 	isDraft?: boolean;
 };
 
-/** Posted-as identity plus extra EVENT ADMIN hosts. */
+/** Posted-as identity plus the event's HOST rows. */
 export type EventHostList = {
 	postedAs: {
 		type: "USER" | "PAGE";

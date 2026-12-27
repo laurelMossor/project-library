@@ -367,12 +367,13 @@ function EventPageContent({
 				)}
 
 				{/* Updates: hosts post from "+ Add update"; the list renders on the server */}
-				{canEdit && isPublished && (
+				{/* No updates on a cancelled event (§5.9). */}
+				{canEdit && isPublished && !event.cancelledAt && (
 					composing
 						? <EventUpdateComposer eventId={event.id} onDone={() => setComposing(false)} />
 						: <div><AddChip onClick={() => setComposing(true)}>Add update</AddChip></div>
 				)}
-				<PostsList posts={updates} />
+				<PostsList posts={updates} canModerate={canModerate} />
 
 				{/* Location */}
 				<InlineEditable
@@ -498,8 +499,9 @@ function EventPageContent({
 					onCancel={() => setEditingField(null)}
 				/>
 
-				{canEdit && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
-					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} />
+				{/* A cancelled event takes no invites (§5.9). */}
+				{canEdit && !event.cancelledAt && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
+					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} isDraft={isDraft} />
 				)}
 
 				{/* Attendee list (owner only) */}

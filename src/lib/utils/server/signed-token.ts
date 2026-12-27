@@ -63,3 +63,16 @@ export function verifyRsvpToken(token: string): { e: string; r: string } | null 
 	if (!payload || typeof payload.e !== "string" || typeof payload.r !== "string") return null;
 	return { e: payload.e, r: payload.r };
 }
+
+/** An event invite's emailed link and cookie: event id + invite id. Its own purpose, so no other token passes. */
+export const INVITE_TOKEN_PURPOSE = "invite";
+
+export function signInviteToken(eventId: string, inviteId: string): string {
+	return signToken(INVITE_TOKEN_PURPOSE, { e: eventId, i: inviteId });
+}
+
+export function verifyInviteToken(token: string): { e: string; i: string } | null {
+	const payload = verifyToken<{ e?: unknown; i?: unknown }>(INVITE_TOKEN_PURPOSE, token);
+	if (!payload || typeof payload.e !== "string" || typeof payload.i !== "string") return null;
+	return { e: payload.e, i: payload.i };
+}

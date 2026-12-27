@@ -14,6 +14,7 @@ import { DomainError } from "./domain-error";
 import { generateUniqueHandle, handleUnavailableReason } from "./handle";
 import { consumeInviteAndCreateUser, type ConsumeInviteResult } from "./signup-invite";
 import { claimPageEmailInvites } from "./requests";
+import { claimEventEmailInvites } from "./event";
 import { isDevSignupBypassToken } from "./dev-signup-bypass";
 import { prisma } from "./prisma";
 import { createUser } from "./user";
@@ -65,6 +66,14 @@ export async function signUp(input: SignupInput): Promise<string> {
 		await claimPageEmailInvites(userId, normalizedEmail, signupInviteId);
 	} catch (err) {
 		logAction("user.signup.claim_page_invites_failed", userId, {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
+	// Event invites sent to this address now open those events for the account on any device (§5.7).
+	try {
+		await claimEventEmailInvites(userId, normalizedEmail);
+	} catch (err) {
+		logAction("user.signup.claim_event_invites_failed", userId, {
 			error: err instanceof Error ? err.message : String(err),
 		});
 	}

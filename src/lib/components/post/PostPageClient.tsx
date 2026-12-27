@@ -40,8 +40,11 @@ import { useInlineField } from "@/lib/hooks/useInlineField";
 import type { ImageItem } from "@/lib/types/image";
 import type { CommentItem } from "@/lib/types/comment";
 
+/** A post with its author. A tombstoned update (no author) has no post page. */
+type AuthoredPost = PostItem & { userId: string };
+
 type PostPageClientProps = {
-	post: PostItem;
+	post: AuthoredPost;
 	images: ImageItem[];
 	comments: CommentItem[];
 	canEdit: boolean;
@@ -69,7 +72,7 @@ function PostPageContent({
 	postedOn,
 	updates,
 }: {
-	post: PostItem;
+	post: AuthoredPost;
 	images: ImageItem[];
 	canEdit: boolean;
 	canModerate: boolean;

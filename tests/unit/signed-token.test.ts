@@ -5,7 +5,7 @@
 import { describe, test, expect } from "vitest";
 
 process.env.UNSUBSCRIBE_SECRET = "test-unsub-secret";
-const { signToken, verifyToken, signCalendarToken, verifyCalendarToken, signRsvpToken, verifyRsvpToken } = await import("@/lib/utils/server/signed-token");
+const { verifyToken, signCalendarToken, verifyCalendarToken, signRsvpToken, verifyRsvpToken, signInviteToken, verifyInviteToken } = await import("@/lib/utils/server/signed-token");
 const { signUnsubscribeToken, verifyUnsubscribeToken } = await import("@/lib/utils/server/unsubscribe-token");
 
 describe("signed tokens", () => {
@@ -35,6 +35,14 @@ describe("signed tokens", () => {
 	test("an RSVP token round-trips event and rsvp ids", () => {
 		const token = signRsvpToken("evt-1", "r1");
 		expect(verifyRsvpToken(token)).toEqual({ e: "evt-1", r: "r1" });
+	});
+
+	test("an invite token round-trips event and invite ids, and is not an RSVP token", () => {
+		const invite = signInviteToken("evt-1", "inv-1");
+		expect(verifyInviteToken(invite)).toEqual({ e: "evt-1", i: "inv-1" });
+		expect(verifyRsvpToken(invite)).toBeNull();
+		expect(verifyInviteToken(signRsvpToken("evt-1", "r1"))).toBeNull();
+		expect(verifyInviteToken(invite.slice(0, -2) + "xx")).toBeNull();
 	});
 
 	test("a tampered calendar payload is rejected", () => {

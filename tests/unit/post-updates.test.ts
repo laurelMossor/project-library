@@ -12,7 +12,8 @@ vi.mock("@/lib/utils/server/prisma", () => ({
   },
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+  eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
   canEditContent: vi.fn(),
   canModerateContent: vi.fn(),
   canPostAsPage: vi.fn(),
@@ -41,11 +42,11 @@ beforeEach(() => {
 });
 
 describe("createPost on an event", () => {
-  // A co-host's permission is found by the event id; the parent select has no `id`.
+  // A co-host's permission is found by the event id (`eventAuthority`).
   test("asks about the event's hosts by its id", async () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "host-1", asPageId: null, pageId: null, showOnAuthorProfile: true,
-      contentVisibility: "LISTED", status: "PUBLISHED",
+      id: "ev1", userId: "host-1", asPageId: null, pageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
     } as never);
     vi.mocked(canEditContent).mockResolvedValue(false);
 

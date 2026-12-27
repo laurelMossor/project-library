@@ -1,12 +1,10 @@
 // ⚠️ SERVER-ONLY: Page utility functions
 import { prisma } from "./prisma";
 import { DomainError } from "./domain-error";
-import { needsCancelBeforeDelete } from "@/lib/utils/event-time";
-import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 import { AttachmentTarget, MembershipPolicy, PermissionRole, ResourceType, type ContentVisibility, type ProfileVisibility, type Prisma } from "@prisma/client";
 
 import { profileElementFields } from "./profile-element";
-import { assertCanManagePage, grantPermission, lockPageAdminChanges, revokeAllForResource } from "./permission";
+import { assertCanManagePage, grantPermission, lockAdminChanges, revokeAllForResource } from "./permission";
 import { removeStoragePaths } from "./storage";
 import { upsertFollow } from "./requests";
 import { collectOrphanedImages, detachAllForTargets, avatarAssignmentError, AvatarNotAllowed } from "./image-attachment";
@@ -198,28 +196,18 @@ export async function deleteConversationsIfEmpty(conversationIds: string[], tx: 
  * comment FK would otherwise null `asPageId` and leave the human author visible.
  */
 export async function deletePage(pageId: string, tx: Prisma.TransactionClient): Promise<string[]> {
-	await lockPageAdminChanges(pageId, tx);
+	await lockAdminChanges(pageId, ResourceType.PAGE, tx);
 	const page = await tx.page.findUnique({ where: { id: pageId }, select: { id: true, avatarImageId: true } });
 	if (!page) return [];
 
 	const [posts, events, participations] = await Promise.all([
 		tx.post.findMany({ where: { pageId }, select: { id: true } }),
-		tx.event.findMany({
-			where: { pageId },
-			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
-		}),
+		tx.event.findMany({ where: { pageId }, select: { id: true } }),
 		tx.conversationParticipant.findMany({ where: { pageId }, select: { conversationId: true } }),
 	]);
-	if (events.length > 0) {
-		const counts = await tx.rsvp.groupBy({
-			by: ["eventId"],
-			where: { eventId: { in: events.map((e) => e.id) }, status: { in: [...ATTENDEE_STATUSES] } },
-			_count: { _all: true },
-		});
-		const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
-		if (events.some((event) => needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 }))) {
-			throw new DomainError("Cancel these events first.");
-		}
+	const { eventsNeedingCancel } = await import("./event");
+	if ((await eventsNeedingCancel(events.map((event) => event.id), tx)).length > 0) {
+		throw new DomainError("Cancel these events first.");
 	}
 
 	const paths = await detachAllForTargets(

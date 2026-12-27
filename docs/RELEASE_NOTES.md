@@ -12,7 +12,7 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ## Unreleased — Invite-only events and sharing
 
-- **Invite only** — an event visibility that opens with the link (or an invite) and stays off Explore and the host's profile. Hosts invite by profile or email.
+- **Invite only** — an event visibility that opens only for the people invited (plus its hosts and the page's admins and editors); anyone else with the link sees a private stub. It stays off Explore. Hosts invite by profile or email, and invites go out when the event is published.
 - **Share** — Share uses the device sheet when it exists, otherwise copies the link. Event pages send Open Graph title, description, and cover image.
 
 ## Unreleased — Event hosts

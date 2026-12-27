@@ -4,7 +4,10 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
-import { createEvent, addEventHost, removeEventHost, cancelEvent } from "@/lib/utils/server/event";
+import {
+	createEvent, addEventHost, removeEventHost, cancelEvent, inviteToEvent, sendPendingEventInvites, updateEvent,
+} from "@/lib/utils/server/event";
+import { emitActivity } from "@/lib/utils/server/activity";
 import { createOrUpdateRsvp } from "@/lib/utils/server/rsvp";
 import { sendDueEventReminders } from "@/lib/utils/server/event-news";
 import { personalViewer } from "@/lib/utils/server/visibility";
@@ -119,8 +122,35 @@ describe("event concurrency", () => {
 			removeEventHost(viewer(b.id), id, a.id),
 		]);
 		const remaining = await prisma.permission.count({
-			where: { resourceId: id, resourceType: "EVENT", role: "ADMIN" },
+			where: { resourceId: id, resourceType: "EVENT", role: "HOST" },
 		});
 		expect(remaining).toBe(1);
 	});
+
+	test("publishing twice at once sends each waiting invite once (§5.7)", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const id = await createEvent(host.id, {
+			title: "Draft party", content: "Come", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles",
+			location: "Hall", isDraft: true,
+		});
+		await inviteToEvent(viewer(host.id), id, { userId: guest.id });
+		expect(invitedBells(guest.id)).toBe(0);
+
+		await Promise.allSettled([
+			updateEvent(viewer(host.id), id, { status: "PUBLISHED" }),
+			updateEvent(viewer(host.id), id, { status: "PUBLISHED" }),
+		]);
+		await sendPendingEventInvites(id);
+
+		expect((await prisma.event.findUniqueOrThrow({ where: { id }, select: { status: true } })).status).toBe("PUBLISHED");
+		expect(invitedBells(guest.id)).toBe(1);
+		expect(await prisma.eventInvite.count({ where: { eventId: id, notifiedAt: { not: null } } })).toBe(1);
+	});
 });
+
+function invitedBells(recipientId: string) {
+	return vi.mocked(emitActivity).mock.calls.filter(
+		([kind, , recipient]) => kind === "event.invited" && (recipient as { id: string }).id === recipientId,
+	).length;
+}

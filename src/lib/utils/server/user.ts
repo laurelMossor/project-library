@@ -4,10 +4,8 @@
 import { AttachmentTarget, ResourceType } from "@prisma/client";
 import { prisma } from "./prisma";
 import { profileElementFields } from "./profile-element";
-import { getSoleAdminPages, getSuccessorAdminIds, lockAdminChanges, lockPageAdminChanges } from "./permission";
+import { getSoleAdminPages, getSuccessorAdminIds, lockAdminChanges } from "./permission";
 import { DomainError } from "./domain-error";
-import { needsCancelBeforeDelete } from "@/lib/utils/event-time";
-import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 import { removeStoragePaths } from "./storage";
 // page.ts and image-attachment.ts reach back here through fields.ts → publicUserEmbedFields.
 // Import them inside deleteAccount so this module can finish loading first.
@@ -266,7 +264,7 @@ export async function deleteAccount(
 ): Promise<string[]> {
 	const { deleteConversationsIfEmpty, deletePage } = await import("./page");
 	const { collectOrphanedImages, detachAllForTargets } = await import("./image-attachment");
-	const { passPersonalEventTo } = await import("./event");
+	const { eventsNeedingCancel, eventSuccessor, passPersonalEventTo } = await import("./event");
 	const goingEventIds: string[] = [];
 	const paths = await prisma.$transaction(async (tx) => {
 		// Blocks a new page or post by this user until the transaction ends. Their
@@ -299,7 +297,7 @@ export async function deleteAccount(
 			...createdIds,
 			...voicedIds,
 		])];
-		for (const pageId of candidateIds) await lockPageAdminChanges(pageId, tx);
+		for (const pageId of candidateIds) await lockAdminChanges(pageId, ResourceType.PAGE, tx);
 
 		const soleIds = (await getSoleAdminPages(userId, tx)).map((page) => page.id);
 		if (!sameIdSet(soleIds, expectedPageIds)) throw new AccountDeleteConflict();
@@ -383,31 +381,31 @@ export async function deleteAccount(
 			where: { authorId: userId, asPageId: null },
 			data: { content: "", deletedAs: "USER", authorId: null },
 		});
+		// Their event updates become tombstones too, so the event's thread keeps its shape and no update
+		// is ever shown under someone else's name (§5.5). A tombstone keeps no photos.
+		const tombstonedUpdates = await tx.post.findMany({ where: { userId, eventId: { not: null } }, select: { id: true } });
+		if (tombstonedUpdates.length > 0) {
+			await tx.post.updateMany({
+				where: { id: { in: tombstonedUpdates.map((post) => post.id) } },
+				data: { content: "", title: null, tags: [], deletedAs: "USER", userId: null },
+			});
+		}
 
+		// Each personal event goes to the next host who may post where it lives (§5.6). One with
+		// nobody to take it is deleted with the account, unless people are still coming.
 		const personalEvents = await tx.event.findMany({
 			where: { userId, asPageId: null },
-			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+			select: { id: true, pageId: true },
 		});
-		if (personalEvents.length > 0) {
-			const eventIds = personalEvents.map((e) => e.id);
-			for (const eventId of eventIds) await lockAdminChanges(eventId, ResourceType.EVENT, tx);
-			const eventSuccessors = await getSuccessorAdminIds(eventIds, userId, tx, ResourceType.EVENT);
-			const counts = await tx.rsvp.groupBy({
-				by: ["eventId"],
-				where: { eventId: { in: eventIds }, status: { in: [...ATTENDEE_STATUSES] } },
-				_count: { _all: true },
-			});
-			const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
-			for (const event of personalEvents) {
-				const successor = eventSuccessors.get(event.id);
-				if (successor) {
-					await passPersonalEventTo(event.id, successor, tx);
-					continue;
-				}
-				if (needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 })) {
-					throw new DomainError("Cancel it or add a host first.");
-				}
-			}
+		const orphaned: string[] = [];
+		for (const event of personalEvents) {
+			await lockAdminChanges(event.id, ResourceType.EVENT, tx);
+			const successor = await eventSuccessor(event, userId, tx);
+			if (successor) await passPersonalEventTo(event.id, successor, tx);
+			else orphaned.push(event.id);
+		}
+		if ((await eventsNeedingCancel(orphaned, tx)).length > 0) {
+			throw new DomainError("Cancel it or add a host first.");
 		}
 
 		const rsvps = await tx.rsvp.findMany({ where: { userId }, select: { id: true, eventId: true, status: true } });
@@ -433,11 +431,14 @@ export async function deleteAccount(
 			tx.conversationParticipant.findMany({ where: { userId }, select: { conversationId: true } }),
 		]);
 		paths.push(...await detachAllForTargets([
-			...doomedPosts.map((post) => ({ type: AttachmentTarget.POST, targetId: post.id })),
+			...[...doomedPosts, ...tombstonedUpdates].map((post) => ({ type: AttachmentTarget.POST, targetId: post.id })),
 			...doomedEvents.map((event) => ({ type: AttachmentTarget.EVENT, targetId: event.id })),
 		], tx));
 
 		await tx.emailOutbox.deleteMany({ where: { recipientUserId: userId } });
+		// Their remaining posts go now: an author-less post that isn't a tombstoned update would break
+		// posts_author_or_tombstone when the user row's SetNull runs.
+		await tx.post.deleteMany({ where: { userId } });
 		await tx.user.delete({ where: { id: userId } });
 		paths.push(...await collectOrphanedImages(images.map((image) => image.id), tx));
 		await deleteConversationsIfEmpty(participations.map((row) => row.conversationId), tx);

@@ -15,8 +15,10 @@ export default async function PostDetailPage({ params }: Props) {
 	const { id } = await params;
 	const [session, viewer] = await Promise.all([auth(), getViewerContext()]);
 
-	const post = await getPostVisibleTo(id, viewer);
-	if (!post) notFound();
+	const found = await getPostVisibleTo(id, viewer);
+	// A tombstoned update has no page of its own: it shows only in its event's updates.
+	if (!found || found.userId === null) notFound();
+	const post = { ...found, userId: found.userId };
 
 	// Once it's visible, the edit controls come from the person's roles.
 	const isLoggedIn = !!session?.user?.id;

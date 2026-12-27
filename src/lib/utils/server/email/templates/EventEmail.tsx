@@ -1,4 +1,5 @@
 import { Heading, Link, Text } from "@react-email/components";
+import type { RsvpStatus } from "@prisma/client";
 import { Layout, brand } from "./Layout";
 
 // One template for every event email sent to an address: confirmation, spot opened,
@@ -12,8 +13,6 @@ export type EventEmailKind =
 	| "changed"
 	| "cancelled"
 	| "reminder";
-
-export type EventEmailStatus = "GOING" | "MAYBE" | "CANT_MAKE_IT" | "WAITLIST";
 
 export interface EventEmailProps {
 	kind: EventEmailKind;
@@ -30,7 +29,7 @@ export interface EventEmailProps {
 	icsUrl?: string | null;
 	/** Extra body (an update's text, or what changed). */
 	body?: string | null;
-	status?: EventEmailStatus;
+	status?: RsvpStatus;
 	waitlistPosition?: number;
 	/** Anonymous manage link. Members get a "change it on the event page" line instead. */
 	manageUrl?: string | null;

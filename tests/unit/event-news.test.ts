@@ -98,7 +98,7 @@ const openEvent = {
 };
 
 describe("eventEmailFor", () => {
-	const guest = { id: "r1", email: "ana@x.com", userId: null, status: "GOING", name: "Ana B." };
+	const guest = { id: "r1", email: "ana@x.com", userId: null, status: "GOING" as const, name: "Ana B." };
 	const member = { ...guest, userId: "u1" };
 
 	test("a guest's event link is their signed link, and an open event offers calendar and Change your RSVP", () => {

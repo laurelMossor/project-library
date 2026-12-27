@@ -2,7 +2,7 @@ import { getEventVisibleTo, listEventHosts, listEventInvites } from "@/lib/utils
 import type { Metadata } from "next";
 import { absoluteUrl } from "@/lib/utils/server/url";
 import { EVENT_DETAIL } from "@/lib/const/routes";
-import { getUserById } from "@/lib/utils/server/user";
+import { getUserByHandle, getUserById } from "@/lib/utils/server/user";
 import { getRsvpByEmail, getRsvpCounts, getRsvpsByEvent, getWaitlistPosition } from "@/lib/utils/server/rsvp";
 import { getAnonymousRsvp } from "@/lib/utils/server/rsvp-access";
 import { getEventComments } from "@/lib/utils/server/comment";
@@ -15,12 +15,49 @@ import { EventPageClient } from "@/lib/components/event/EventPageClient";
 import { getUserDisplayName } from "@/lib/types/user";
 import type { RsvpStatus } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
-import { getViewerContext, isContentOwner, postedOnProfileFor, UNAUTHED_VIEWER, voicesThatCanView } from "@/lib/utils/server/visibility";
-import { canEditContent, canModerateContent, contentAuthority } from "@/lib/utils/server/permission";
+import { getLockedEventStub, getViewerContext, isContentOwner, postedOnProfileFor, UNAUTHED_VIEWER, voicesThatCanView, type ViewerContext } from "@/lib/utils/server/visibility";
+import { canEditContent, canModerateContent, eventAuthority } from "@/lib/utils/server/permission";
+import { getPageByHandle } from "@/lib/utils/server/page";
+import { followStateFor } from "@/lib/utils/server/follow";
+import { getMembershipStatus } from "@/lib/utils/server/requests";
+import { LockedEventPreview } from "@/lib/components/event/LockedEventPreview";
+import type { ProfileEntity } from "@/lib/types/profile";
 
 type Props = {
 	params: Promise<{ id: string }>;
 };
+
+/**
+ * An event the viewer can't open: a locked stub for a published Followers-only or Invite-only
+ * event (§5.3), with who it belongs to and a follow button. Anything else is a 404.
+ */
+async function LockedEventOr404({ id, viewer }: { id: string; viewer: ViewerContext }) {
+	const stub = await getLockedEventStub(id);
+	if (!stub) notFound();
+	const { postedOn, hostedBy } = stub;
+	let profile: ProfileEntity | null = null;
+	if (postedOn.type === "PAGE") {
+		const page = await getPageByHandle(postedOn.handle);
+		profile = page ? { type: "PAGE", data: page } : null;
+	} else {
+		const user = await getUserByHandle(postedOn.handle);
+		profile = user ? { type: "USER", data: user } : null;
+	}
+	if (!profile) notFound();
+	const [followState, membership] = await Promise.all([
+		followStateFor(viewer, profile.type, profile.data.id),
+		profile.type === "PAGE" ? getMembershipStatus(viewer.userId, profile.data.id) : Promise.resolve(undefined),
+	]);
+	return (
+		<LockedEventPreview
+			tier={stub.tier}
+			postedOn={profile}
+			hostedByName={hostedBy.handle !== postedOn.handle ? hostedBy.name : null}
+			membership={membership}
+			followState={followState}
+		/>
+	);
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
 	const { id } = await params;
@@ -32,7 +69,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 		])
 		: await getEventVisibleTo(id, UNAUTHED_VIEWER).then((event) => [event, event] as const);
 
-	if (!forViewer) return { title: "Event" };
+	// Not openable: a 404 or a locked stub. Either way the page says nothing and isn't indexed.
+	if (!forViewer) return { title: "Event", robots: { index: false, follow: false } };
 
 	const title = forViewer.title?.trim() || "Event";
 	const ogTitle = unauthed?.title?.trim() || "Event";
@@ -64,10 +102,10 @@ export default async function EventDetailPage({ params }: Props) {
 	const { id } = await params;
 	const [session, viewer] = await Promise.all([auth(), getViewerContext()]);
 	const event = await getEventVisibleTo(id, viewer);
-	if (!event) notFound();
+	if (!event) return <LockedEventOr404 id={id} viewer={viewer} />;
 
 	// Once it's visible, the edit controls come from the person's roles.
-	const authority = contentAuthority({ ...event, eventId: event.id });
+	const authority = eventAuthority(event);
 	const [canEdit, canModerate, isOrganizer] = session?.user?.id
 		? await Promise.all([
 			canEditContent(session.user.id, authority),

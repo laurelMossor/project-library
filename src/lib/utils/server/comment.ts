@@ -3,7 +3,7 @@
 
 import { prisma } from "./prisma";
 import { commentWithAuthorFields, type CommentFromQuery } from "./fields";
-import { canModerateContent, canPostAsPage } from "./permission";
+import { canModerateContent, canPostAsPage, contentAuthority, eventAuthority, type ContentAuthority } from "./permission";
 import { requireViewableEvent, requireViewablePost, type ViewerContext } from "./visibility";
 import { validateCommentContent } from "@/lib/validations";
 import { emitActivity, type EntityRef, type ObjectRef } from "./activity";
@@ -27,7 +27,7 @@ type CreateCommentData = {
 	content: string;
 };
 
-type ContentOwner = { userId: string; pageId: string | null; asPageId: string | null };
+type ContentOwner = { userId: string | null; pageId: string | null; asPageId: string | null };
 
 /** Fetch the owning identity of the parent post/event (for moderation + the activity target). */
 async function getContentOwner(postId: string | null, eventId: string | null): Promise<ContentOwner | null> {
@@ -82,8 +82,9 @@ export async function createComment(userId: string, data: CreateCommentData): Pr
 
 	// Notify the content owner that someone commented — unless they're commenting on their own content
 	// (actor == target), or the comment tags them (the more specific tag notification already went out).
-	const ownerRef = speakerRef(owner.userId, owner.asPageId);
-	if (!sameEntity(actor, ownerRef) && !tagged.some((t) => sameEntity(t, ownerRef))) {
+	// A tombstoned update has no author to tell.
+	const ownerRef = owner.userId ? speakerRef(owner.userId, owner.asPageId) : null;
+	if (ownerRef && !sameEntity(actor, ownerRef) && !tagged.some((t) => sameEntity(t, ownerRef))) {
 		await emitActivity("comment.created", actor, ownerRef, object, { authorUserId: userId });
 	}
 
@@ -188,7 +189,7 @@ type CommentForEdit = NonNullable<Awaited<ReturnType<typeof getCommentForModerat
  */
 export async function canModerateComment(
 	comment: { authorId: string | null },
-	parent: { userId: string; pageId: string | null; asPageId?: string | null },
+	parent: ContentAuthority,
 	viewer: ViewerContext,
 ): Promise<boolean> {
 	if (!viewer.userId) return false;
@@ -244,12 +245,15 @@ function requireViewableParent(parent: CommentTarget, viewer: ViewerContext) {
 	return parent.kind === "post" ? requireViewablePost(parent.id, viewer) : requireViewableEvent(parent.id, viewer);
 }
 
-/** The comment plus its already-gated parent, or not_found. */
+/**
+ * The comment plus its already-gated parent's authority, or not_found. An event's hosts moderate
+ * its comments (`eventAuthority`).
+ */
 async function viewableCommentWithParent(id: string, viewer: ViewerContext) {
 	const comment = await getCommentForModeration(id);
-	const parent = comment?.postId
-		? await requireViewablePost(comment.postId, viewer)
-		: comment?.eventId ? await requireViewableEvent(comment.eventId, viewer) : null;
+	const post = comment?.postId ? await requireViewablePost(comment.postId, viewer) : null;
+	const event = !post && comment?.eventId ? await requireViewableEvent(comment.eventId, viewer) : null;
+	const parent = post ? contentAuthority(post) : event ? eventAuthority(event) : null;
 	if (!comment || !parent) throw new CommentInputError("Comment not found", "not_found");
 	return { comment, parent };
 }

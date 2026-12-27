@@ -4,15 +4,23 @@
 
 import type { ContentVisibility, ProfileVisibility } from "@prisma/client";
 
-/** Who a tier is for: who can open it, see it in a collection, and be told about it. One answer for all three until invite-only, which splits them in `contentVisibleTo`. */
-export type TierAudience = "EVERYONE" | "FOLLOWERS_AND_MEMBERS";
+/**
+ * Who a tier is for: who can open it, see it in a collection, and be told about it — one answer
+ * for all three (`contentVisibleTo`). Each audience is no larger than the one before it, in `order`
+ * (pinned by a test): everyone, then the followers and members of where it lives, then that page's
+ * admins and editors. Hosts, invitees and people who RSVPed reach an event on any tier, beside this.
+ */
+export type TierAudience = "EVERYONE" | "FOLLOWERS_AND_MEMBERS" | "PAGE_MANAGERS";
+
+/** Smallest last. The tier-order test checks `CONTENT_TIERS` against this. */
+export const AUDIENCE_ORDER = ["EVERYONE", "FOLLOWERS_AND_MEMBERS", "PAGE_MANAGERS"] as const satisfies readonly TierAudience[];
 
 type Tier = {
 	order: number;
 	audience: TierAudience;
 	onExplore: boolean;
-	/** On a profile collection for strangers. Invite-only still lists for hosts and page editors. */
-	inCollection: boolean;
+	/** Someone outside the audience who has the link sees a locked stub, not a 404 (events only, §5.3). */
+	lockedStub: boolean;
 	/** A profile's Content Visibility setting — not an event-only tier. */
 	profileSetting: boolean;
 	group: "PUBLIC" | "PRIVATE";
@@ -20,10 +28,10 @@ type Tier = {
 };
 
 export const CONTENT_TIERS = {
-	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  inCollection: true,  profileSetting: true,  group: "PUBLIC",  label: "Listed" },
-	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, inCollection: true,  profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
-	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, inCollection: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
-	INVITE_ONLY:    { order: 3, audience: "EVERYONE",              onExplore: false, inCollection: false, profileSetting: false, group: "PRIVATE", label: "Invite only" },
+	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Listed" },
+	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
+	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
+	INVITE_ONLY:    { order: 3, audience: "PAGE_MANAGERS",         onExplore: false, lockedStub: true,  profileSetting: false, group: "PRIVATE", label: "Invite only" },
 } as const satisfies Record<ContentVisibility, Tier>;
 
 /** Widest first. `order` is the only definition of wider and narrower. */
@@ -97,7 +105,7 @@ const TIER_DESCRIPTIONS = {
 	LISTED:         { USER: () => "Anyone. Shows on Explore and your profile.",                   PAGE: (page: string) => `Anyone. Shows on Explore and ${page}.` },
 	UNLISTED:       { USER: () => "Anyone with the link. Shows on your profile, not on Explore.", PAGE: (page: string) => `Anyone with the link. Shows on ${page}, not on Explore.` },
 	FOLLOWERS_ONLY: { USER: () => "Only people who follow you.",                                  PAGE: (page: string) => `Only followers and members of ${page}.` },
-	INVITE_ONLY:    { USER: () => "Anyone with the link or an invite. Not on Explore. On your profile only for hosts.", PAGE: (page: string) => `Anyone with the link or an invite. Not on Explore. On ${page} only for hosts and editors.` },
+	INVITE_ONLY:    { USER: () => "Only people you invite. Not on Explore.",                      PAGE: (page: string) => `Only people you invite. Not on Explore. ${page}'s admins and editors can see it too.` },
 } satisfies Record<ContentVisibility, Record<"USER" | "PAGE", (name: string) => string>>;
 
 export const tierDescription = (tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) =>

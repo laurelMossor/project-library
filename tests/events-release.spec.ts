@@ -48,7 +48,7 @@ async function seedEvent(extra: { capacity?: number; end?: boolean } = {}) {
 			userId: alice.id,
 			resourceId: event.id,
 			resourceType: ResourceType.EVENT,
-			role: PermissionRole.ADMIN,
+			role: PermissionRole.HOST,
 		},
 	});
 	return event;
@@ -180,7 +180,7 @@ test("a co-host posts an update", async ({ browser }) => {
 	const event = await seedEvent();
 	const sam = await samUser();
 	await prisma.permission.create({
-		data: { userId: sam.id, resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.ADMIN },
+		data: { userId: sam.id, resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.HOST },
 	});
 
 	const samCtx = await browser.newContext({ storageState: STORAGE_STATE.sam });
@@ -207,7 +207,7 @@ test("Alice can't remove herself as the only host", async ({ page }) => {
 	await page.getByRole("button", { name: "Remove me as a host" }).click();
 	await expect(page.getByText(/last host/i)).toBeVisible({ timeout: 10_000 });
 	const remaining = await prisma.permission.count({
-		where: { resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.ADMIN },
+		where: { resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.HOST },
 	});
 	expect(remaining).toBe(1);
 });
@@ -220,7 +220,7 @@ test("Alice removes herself and the event passes to sam", async ({ page, browser
 			userId: sam.id,
 			resourceId: event.id,
 			resourceType: ResourceType.EVENT,
-			role: PermissionRole.ADMIN,
+			role: PermissionRole.HOST,
 		},
 	});
 

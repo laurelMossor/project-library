@@ -21,7 +21,8 @@ vi.mock("@/lib/utils/server/visibility", () => ({
   whereVisibleTo: vi.fn(),
   isContentOwner: vi.fn(),
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+  eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
   canPostAsPage: vi.fn(),
   getUserPermission: vi.fn(),
   canEditContent: vi.fn().mockResolvedValue(true),
@@ -97,24 +98,26 @@ describe("createPost guards", () => {
   test("rejects an event update when the caller cannot edit the event", async () => {
     vi.mocked(canEditContent).mockResolvedValue(false);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "someone-else", pageId: null, asPageId: null, showOnAuthorProfile: false, status: "PUBLISHED",
+      id: "e1", userId: "someone-else", pageId: null, asPageId: null, status: "PUBLISHED", cancelledAt: null,
     } as never);
     await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(
       /own events/
     );
+    expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "e1", userId: "someone-else" }));
     expect(prisma.post.create).not.toHaveBeenCalled();
   });
 
-  test("an event update copies the event's placement and visibility, ignoring the client page", async () => {
+  test("an event update lives where the event does and copies its visibility, ignoring the client page", async () => {
     vi.mocked(canEditContent).mockResolvedValue(true);
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "host", pageId: "secret-page", asPageId: null, showOnAuthorProfile: false,
-      contentVisibility: "FOLLOWERS_ONLY", status: "PUBLISHED",
+      id: "e1", userId: "host", pageId: "secret-page", asPageId: null,
+      contentVisibility: "FOLLOWERS_ONLY", status: "PUBLISHED", cancelledAt: null,
     } as never);
     await createPost("u1", { content: "x", eventId: "e1", pageId: "public-page", showOnAuthorProfile: true });
     expect(prisma.post.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
+          userId: "u1",
           pageId: "secret-page",
           asPageId: null,
           showOnAuthorProfile: false,
@@ -124,25 +127,56 @@ describe("createPost guards", () => {
     );
   });
 
-  test("a reply or update on a page is refused once the author can no longer post there (R8)", async () => {
+  test("an update on an event spoken as a page still speaks as its author (§5.5)", async () => {
+    vi.mocked(canEditContent).mockResolvedValue(true);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "e1", userId: "creator", pageId: "page-1", asPageId: "page-1",
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
+    } as never);
+    await createPost("cohost", { content: "x", eventId: "e1", asPageId: "page-1" });
+    expect(prisma.post.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ userId: "cohost", pageId: "page-1", asPageId: null }) }),
+    );
+    expect(canPostAsPage).not.toHaveBeenCalled();
+  });
+
+  test("a reply on a page is refused once the author can no longer post there (R8)", async () => {
     vi.mocked(getUserPermission).mockResolvedValue(null as never);
     vi.mocked(prisma.post.findUnique).mockResolvedValue({
       id: "p1", parentPostId: null, userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false,
       contentVisibility: "LISTED",
     } as never);
-    vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "u1", pageId: "page-left", asPageId: null, showOnAuthorProfile: false, contentVisibility: "LISTED", status: "PUBLISHED",
-    } as never);
     await expect(createPost("u1", { content: "x", parentPostId: "p1" })).rejects.toBeInstanceOf(PostForbiddenError);
-    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toBeInstanceOf(PostForbiddenError);
     expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("a host with no role on the event's page may still post an update (§5.5)", async () => {
+    vi.mocked(getUserPermission).mockResolvedValue(null as never);
+    vi.mocked(canEditContent).mockResolvedValue(true);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "e1", userId: "creator", pageId: "page-1", asPageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
+    } as never);
+    await createPost("outside-host", { content: "x", eventId: "e1" });
+    expect(prisma.post.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ userId: "outside-host", pageId: "page-1", asPageId: null }) }),
+    );
+    expect(getUserPermission).not.toHaveBeenCalled();
   });
 
   test("refuses an update on a draft event", async () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "u1", pageId: null, asPageId: null, showOnAuthorProfile: false, status: "DRAFT",
+      id: "e1", userId: "u1", pageId: null, asPageId: null, status: "DRAFT", cancelledAt: null,
     } as never);
     await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(/published event/);
+    expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("refuses an update on a cancelled event (§5.9)", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "e1", userId: "u1", pageId: null, asPageId: null, status: "PUBLISHED", cancelledAt: new Date(),
+    } as never);
+    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(/cancelled/);
     expect(prisma.post.create).not.toHaveBeenCalled();
   });
 
@@ -155,8 +189,8 @@ describe("createPost guards", () => {
 
   test("an event update is born published", async () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
-      userId: "host", pageId: null, asPageId: null, showOnAuthorProfile: false,
-      contentVisibility: "LISTED", status: "PUBLISHED",
+      id: "e1", userId: "host", pageId: null, asPageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
     } as never);
     await createPost("u1", { content: "x", eventId: "e1" });
     expect(prisma.post.create).toHaveBeenCalledWith(

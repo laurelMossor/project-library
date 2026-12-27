@@ -84,6 +84,10 @@ export const EVENT_RSVP = (id: string) => `${EVENT_DETAIL(id)}/rsvp`;
 export const RSVP_TOKEN_QUERY = "t";
 export const EVENT_RSVP_WITH_TOKEN = (id: string, token: string) =>
 	`${EVENT_RSVP(id)}?${RSVP_TOKEN_QUERY}=${encodeURIComponent(token)}`;
+/** Prefetch-safe link in an event invite email (`/events/:id/invite?t=`). Same token query as the RSVP link. */
+export const EVENT_INVITE = (id: string) => `${EVENT_DETAIL(id)}/invite`;
+export const EVENT_INVITE_WITH_TOKEN = (id: string, token: string) =>
+	`${EVENT_INVITE(id)}?${RSVP_TOKEN_QUERY}=${encodeURIComponent(token)}`;
 
 // ============================================================================
 // Post Routes

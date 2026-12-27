@@ -6,7 +6,12 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import { createCuid } from "@/lib/utils/cuid";
 
-const tx = { page: { findUnique: vi.fn() } };
+const tx = {
+	page: { findUnique: vi.fn() },
+	post: { findMany: vi.fn() },
+	event: { findMany: vi.fn() },
+	conversationParticipant: { findMany: vi.fn() },
+};
 
 vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: { $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)) },
@@ -17,7 +22,7 @@ vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("@/lib/utils/server/permission", () => ({
 	assertCanManagePage: vi.fn(),
-	lockPageAdminChanges: vi.fn(),
+	lockAdminChanges: vi.fn(),
 	grantPermission: vi.fn(),
 	revokeAllForResource: vi.fn(),
 }));
@@ -27,6 +32,8 @@ vi.mock("@/lib/utils/server/handle", () => ({
 	isHandleTaken: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
+vi.mock("@/lib/utils/server/event", () => ({ eventsNeedingCancel: vi.fn(async () => []) }));
+vi.mock("@/lib/utils/server/image-attachment", () => ({ detachAllForTargets: vi.fn(async () => []) }));
 vi.mock("@/lib/utils/server/page", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/utils/server/page")>()),
 	createPage: vi.fn(),
@@ -34,10 +41,12 @@ vi.mock("@/lib/utils/server/page", async (importOriginal) => ({
 
 import { createPageAction, deletePageAction } from "@/lib/actions/page";
 import { getSessionContext } from "@/lib/utils/server/session";
-import { assertCanManagePage } from "@/lib/utils/server/permission";
+import { assertCanManagePage, lockAdminChanges } from "@/lib/utils/server/permission";
 import { DomainError } from "@/lib/utils/server/domain-error";
 import { createPage } from "@/lib/utils/server/page";
 import { prisma } from "@/lib/utils/server/prisma";
+import { eventsNeedingCancel } from "@/lib/utils/server/event";
+import { detachAllForTargets } from "@/lib/utils/server/image-attachment";
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -116,10 +125,26 @@ describe("deletePageAction", () => {
 		expect(result.ok).toBe(true);
 		expect(assertCanManagePage).toHaveBeenCalledWith("u1", "p1");
 		expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+		expect(lockAdminChanges).toHaveBeenCalledWith("p1", "PAGE", tx);
 		expect(tx.page.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "p1" } }));
 	});
 
 	test("missing id → invalid", async () => {
 		expect(await deletePageAction({ id: "" })).toMatchObject({ ok: false, error: "invalid" });
+	});
+
+	test("a page with an event people are coming to is refused before anything is detached (§5.9)", async () => {
+		vi.mocked(assertCanManagePage).mockResolvedValue(undefined);
+		tx.page.findUnique.mockResolvedValue({ id: "p1", avatarImageId: null });
+		tx.post.findMany.mockResolvedValue([]);
+		tx.event.findMany.mockResolvedValue([{ id: "ev-busy" }, { id: "ev-quiet" }]);
+		tx.conversationParticipant.findMany.mockResolvedValue([]);
+		vi.mocked(eventsNeedingCancel).mockImplementation(async (ids) => ids.filter((id) => id === "ev-busy"));
+
+		const result = await deletePageAction({ id: "p1" });
+		expect(result).toMatchObject({ ok: false, error: "invalid" });
+		expect(JSON.stringify(result)).toContain("Cancel these events first.");
+		expect(eventsNeedingCancel).toHaveBeenCalledWith(["ev-busy", "ev-quiet"], tx);
+		expect(detachAllForTargets).not.toHaveBeenCalled();
 	});
 });

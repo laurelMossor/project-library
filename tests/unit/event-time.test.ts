@@ -70,16 +70,27 @@ describe("needsCancelBeforeDelete", () => {
 });
 
 describe("eventNoticeWorthyChange", () => {
-	const before = { eventDateTime: START, eventEndDateTime: END, location: "The shop" };
+	const before = { eventDateTime: START, location: "The shop" };
 
-	test("start or end to the minute, or location text, counts", () => {
+	test("a start moved to the minute, a changed place or a cleared place counts", () => {
 		expect(eventNoticeWorthyChange(before, { ...before, eventDateTime: new Date(START.getTime() + 60_000) })).toBe(true);
 		expect(eventNoticeWorthyChange(before, { ...before, location: "The hall" })).toBe(true);
+		expect(eventNoticeWorthyChange(before, { ...before, location: "" })).toBe(true);
 	});
 
-	test("sub-minute start change and coordinates-only do not count", () => {
+	test("a sub-minute start change, whitespace around the place, or nothing changed does not count", () => {
 		expect(eventNoticeWorthyChange(before, { ...before, eventDateTime: new Date(START.getTime() + 15_000) })).toBe(false);
+		expect(eventNoticeWorthyChange(before, { ...before, location: "  The shop " })).toBe(false);
 		expect(eventNoticeWorthyChange(before, before)).toBe(false);
+	});
+
+	test("the end time is not compared at all (finding 12: end-time changes never notify)", () => {
+		// The rule's type takes no end time; a full event row passed in still can't notify on one.
+		const withEnd: { eventDateTime: Date; location: string; eventEndDateTime: Date | null } = { ...before, eventEndDateTime: END };
+		const cleared: typeof withEnd = { ...withEnd, eventEndDateTime: null };
+		const moved: typeof withEnd = { ...withEnd, eventEndDateTime: new Date(END.getTime() + 3_600_000) };
+		expect(eventNoticeWorthyChange(withEnd, cleared)).toBe(false);
+		expect(eventNoticeWorthyChange(withEnd, moved)).toBe(false);
 	});
 });
 

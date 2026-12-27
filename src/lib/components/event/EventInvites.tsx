@@ -14,9 +14,11 @@ type Props = {
 	eventId: string;
 	invites: EventInviteItem[];
 	canEdit: boolean;
+	/** Nothing is sent on a draft: invites wait for publish (§5.7). */
+	isDraft: boolean;
 };
 
-export function EventInvites({ eventId, invites, canEdit }: Props) {
+export function EventInvites({ eventId, invites, canEdit, isDraft }: Props) {
 	const { run: invite, pending: inviting, error: inviteError } = useAction(inviteToEventAction);
 	const { run: remove, pending: removing, error: removeError } = useAction(removeEventInviteAction);
 	const [addingOpen, setAddingOpen] = useState(false);
@@ -42,8 +44,9 @@ export function EventInvites({ eventId, invites, canEdit }: Props) {
 	return (
 		<div className="rounded-xl border border-soft-grey p-4 space-y-3">
 			<p className="text-xs font-semibold uppercase tracking-wider text-misty-forest">Invited</p>
+			{isDraft && <p className="text-sm text-dusty-grey">Invites go out when you publish.</p>}
 			{invites.length === 0 ? (
-				<p className="text-sm text-dusty-grey">The link is the invitation. You can also invite people by profile or email.</p>
+				<p className="text-sm text-dusty-grey">Invite people by profile or email. Each one gets a link that opens the event.</p>
 			) : (
 				<ul className="space-y-2">
 					{invites.map((row) => (

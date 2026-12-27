@@ -39,6 +39,7 @@ vi.mock("@/lib/utils/server/storage", () => ({ removeStoragePaths: vi.fn() }));
 
 import { updateEvent } from "@/lib/utils/server/event";
 import { prisma } from "@/lib/utils/server/prisma";
+import { canEditContent } from "@/lib/utils/server/permission";
 
 const patch = (data: unknown) => updateEvent({
   userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [],
@@ -65,18 +66,21 @@ beforeEach(() => {
 });
 
 describe("updateEvent — placement cascade to updates", () => {
-	test("moving a draft event copies placement and the new visibility onto its updates", async () => {
+	test("moving a draft event copies where it lives and the new visibility onto its updates, never the voice", async () => {
 		await patch({ asPageId: "page-B" });
-		const data = { pageId: "page-B", asPageId: "page-B", contentVisibility: "FOLLOWERS_ONLY" };
+		// Updates speak as their author (§5.5): asPageId and showOnAuthorProfile are never copied.
+		const data = { pageId: "page-B", contentVisibility: "FOLLOWERS_ONLY" };
 		expect(tx.post.updateMany).toHaveBeenCalledWith({ where: updatesWhere, data });
 		expect(tx.post.updateMany).toHaveBeenCalledWith({ where: repliesToUpdatesWhere, data });
+		// The edit gate is asked about this event, before and after, so its hosts pass (§5.4).
+		expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "ev1", pageId: "page-A" }));
+		expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "ev1", pageId: "page-B" }));
 	});
 
-	test("switching the voice on the same page copies placement and leaves visibility", async () => {
+	test("switching only the voice on the same page leaves the updates alone", async () => {
 		await patch({ asPageId: null, pageId: "page-A" });
-		const data = { asPageId: null };
-		expect(tx.post.updateMany).toHaveBeenCalledWith({ where: updatesWhere, data });
-		expect(tx.post.updateMany).toHaveBeenCalledWith({ where: repliesToUpdatesWhere, data });
+		expect(tx.event.updateMany).toHaveBeenCalled();
+		expect(tx.post.updateMany).not.toHaveBeenCalled();
 	});
 
 	test("an edit that doesn't touch placement leaves the updates alone", async () => {

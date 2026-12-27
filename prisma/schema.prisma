@@ -33,6 +33,7 @@ enum PermissionRole {
   ADMIN // full control: edit page, manage permissions, post as page, manage messages
   EDITOR // can post as page, edit content, view/send page messages
   MEMBER // member of a page that has membership turned on
+  HOST // hosts an event. Events only (DB CHECK permissions_host_only_on_events); page roles never apply to events
 }
 
 // Whether a page has members, and how they join. CLOSED is the default (no members).
@@ -265,6 +266,7 @@ model User {
   rsvps Rsvp[]
   eventInvitesReceived EventInvite[] @relation("EventInvitesReceived")
   eventInvitesSent     EventInvite[] @relation("EventInvitesSent")
+  eventInvitesClaimed  EventInvite[] @relation("EventInvitesClaimed")
 
   @@map("users")
 }
@@ -487,10 +489,16 @@ model Permission {
 // App enforces: updates cannot themselves have children (no nesting).
 // DB CHECK `posts_parent_xor_event` (parentPostId IS NULL OR eventId IS NULL) — added in
 // migration 20260706000100_add_invariant_check_constraints.
+//
+// An event update always speaks as its author (asPageId null). When its author deletes their
+// account it becomes a tombstone: content cleared, userId null, deletedAs USER — the same as
+// comments and messages. DB CHECK `posts_author_or_tombstone` allows a null userId only on a
+// tombstoned event update; every other post is deleted with its author.
 
 model Post {
   id                  String  @id @default(cuid())
-  userId              String
+  userId              String?
+  deletedAs           DeletedAs?
   pageId              String? // where the post lives (its audience). Null = the author's profile.
   // Who is speaking. Null = the author. When set it equals pageId (DB CHECK
   // posts_as_page_matches_page) — "posted AS the page", not "posted TO the page".
@@ -509,7 +517,7 @@ model Post {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
   page       Page?  @relation(fields: [pageId], references: [id], onDelete: Cascade)
   event      Event? @relation(fields: [eventId], references: [id], onDelete: Cascade)
   parentPost Post?  @relation("PostUpdates", fields: [parentPostId], references: [id], onDelete: Cascade)
@@ -630,14 +638,27 @@ model EventInvite {
   email           String?
   invitedByUserId String
   createdAt       DateTime @default(now())
+  // Removing an invite cancels it (the row stays, so the daily email cap still counts it).
+  // Inviting the same address or person again restores the row. Live = cancelledAt null
+  // (LIVE_EVENT_INVITE in fields.ts).
+  cancelledAt     DateTime?
+  // When the bell or email went out. Null on a draft: invites are sent when the event publishes.
+  notifiedAt      DateTime?
+  // An email row whose address belongs to an account (at invite time, or claimed at signup).
+  // The account holder gets the invite privately; the host's list still shows only the address,
+  // so it never reveals who has an account (same as PageEmailInvite.claimedUserId). Never send
+  // this to the client.
+  claimedUserId   String?
 
-  event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  user      User? @relation("EventInvitesReceived", fields: [userId], references: [id], onDelete: Cascade)
-  invitedBy User  @relation("EventInvitesSent", fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  event       Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user        User? @relation("EventInvitesReceived", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy   User  @relation("EventInvitesSent", fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  claimedUser User? @relation("EventInvitesClaimed", fields: [claimedUserId], references: [id], onDelete: SetNull)
 
   @@unique([eventId, userId])
   @@unique([eventId, email])
   @@index([eventId])
+  @@index([claimedUserId])
   @@map("event_invites")
 }
 

@@ -230,7 +230,7 @@ export async function seedVisibilityMatrix(): Promise<VisibilityWorld> {
   }
 
   await prisma.permission.create({
-    data: { userId: host.id, resourceId: updateParent.id, resourceType: "EVENT", role: "ADMIN" },
+    data: { userId: host.id, resourceId: updateParent.id, resourceType: "EVENT", role: "HOST" },
   });
 
   return {

@@ -42,6 +42,7 @@ beforeEach(() => {
 		ownUserIds: [],
 		memberPageIds: ["page-a"],
 		canPostAsPageIds: ["page-a"],
+		hostedEventIds: [],
 	});
 	vi.mocked(prisma.post.findUnique).mockResolvedValue({ userId: "laurel" } as never);
 	vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "laurel" } as never);

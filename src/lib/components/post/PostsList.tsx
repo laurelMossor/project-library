@@ -5,14 +5,17 @@ import { resolveCardIdentity } from "@/lib/types/card";
 import { ProfilePicture } from "@/lib/components/profile/ProfilePicture";
 import { contentIdentity } from "@/lib/utils/content-identity";
 import { POST_DETAIL, PUBLIC_PROFILE } from "@/lib/const/routes";
+import { DeletedUpdate } from "./DeletedUpdate";
 
 type PostsListProps = {
 	/** Updates, newest first, already gated by the server page (`getUpdates`). */
 	posts: PostItem[];
+	/** The viewer may remove updates here (an event's hosts): shown on a deleted user's update. */
+	canModerate?: boolean;
 };
 
 /** The updates on an event or post. Each update's date opens its own page. */
-export function PostsList({ posts }: PostsListProps) {
+export function PostsList({ posts, canModerate = false }: PostsListProps) {
 	if (posts.length === 0) return null;
 
 	return (
@@ -20,6 +23,9 @@ export function PostsList({ posts }: PostsListProps) {
 			<h3 className="text-lg font-semibold mb-4">Updates</h3>
 			<div className="space-y-4">
 				{posts.map((post) => {
+					if (post.deletedAs) {
+						return <DeletedUpdate key={post.id} id={post.id} createdAt={post.createdAt} canModerate={canModerate} />;
+					}
 					// Resolve the posting identity — a page takes precedence over the author.
 					const identityItem = post.user ? contentIdentity({ user: post.user, page: post.page ?? null, asPageId: post.asPageId ?? null }) : null;
 					const identity = identityItem ? resolveCardIdentity(identityItem.voice) : null;
