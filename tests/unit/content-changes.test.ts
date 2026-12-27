@@ -14,14 +14,17 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
 	canEditContent: vi.fn(),
+	canPlaceContent: vi.fn(),
 	canPostAsPage: vi.fn(),
 	getUserPermission: vi.fn(),
+	grantPermission: vi.fn(),
+	revokePermission: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { decideContentChange, parseContentChange } from "@/lib/utils/server/content-changes";
 import { prisma } from "@/lib/utils/server/prisma";
-import { canEditContent, getUserPermission } from "@/lib/utils/server/permission";
+import { canEditContent, canPlaceContent, getUserPermission } from "@/lib/utils/server/permission";
 
 function draft(over: Partial<ContentItem<PostText>> = {}): ContentItem<PostText> {
 	return {
@@ -44,6 +47,7 @@ function draft(over: Partial<ContentItem<PostText>> = {}): ContentItem<PostText>
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(canEditContent).mockResolvedValue(true);
+	vi.mocked(canPlaceContent).mockResolvedValue(true);
 	vi.mocked(getUserPermission).mockResolvedValue("MEMBER" as never);
 	vi.mocked(prisma.user.findUnique).mockResolvedValue({ contentVisibility: "LISTED" } as never);
 	vi.mocked(prisma.page.findUnique).mockResolvedValue({ contentVisibility: "FOLLOWERS_ONLY", allowMemberPosts: true } as never);

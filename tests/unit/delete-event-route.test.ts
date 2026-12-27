@@ -14,6 +14,9 @@ vi.mock("@/lib/utils/server/permission", () => ({
 	canEditContent: vi.fn(),
 	canModerateContent: vi.fn(),
 	canPostAsPage: vi.fn(),
+	contentAuthority: (row: unknown) => row,
+	eventAuthority: (event: { id: string }) => ({ ...event, eventId: event.id }),
+	revokeAllForResource: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/storage", () => ({ removeStoragePaths: vi.fn() }));
 
@@ -23,7 +26,7 @@ import { requireViewableEvent } from "@/lib/utils/server/visibility";
 import { canModerateContent } from "@/lib/utils/server/permission";
 import { removeStoragePaths } from "@/lib/utils/server/storage";
 
-const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [] };
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -36,6 +39,8 @@ describe("removeEvent", () => {
 
 		await removeEvent(viewer, "event-1");
 
+		// The event's hosts are found by its id.
+		expect(canModerateContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "event-1" }));
 		expect(prisma.$transaction).toHaveBeenCalledOnce();
 		expect(removeStoragePaths).toHaveBeenCalledWith(["uploads/cover.jpg"]);
 	});

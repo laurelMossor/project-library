@@ -54,6 +54,30 @@ describe("notificationText PAGE_ACTIVITY", () => {
 	});
 });
 
+describe("notificationText event news", () => {
+	test("RSVP names who is going", () => {
+		expect(notificationText({ type: "RSVP", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Ana is going to your event Zine night");
+	});
+
+	test("update, change, and cancel name the event", () => {
+		expect(notificationText({ type: "EVENT_UPDATE", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Ana posted an update to Zine night");
+		expect(notificationText({ type: "EVENT_CHANGED", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Zine night changed its time or place");
+		expect(notificationText({ type: "EVENT_CANCELLED", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Zine night was cancelled");
+		expect(notificationText({ type: "SPOT_OPENED", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("A spot opened — you're going to Zine night");
+		expect(notificationText({ type: "EVENT_REMINDER", actorName: "Reminder", objectTitle: "Zine night" }))
+			.toBe("Reminder: Zine night is coming up");
+		expect(notificationText({ type: "EVENT_HOST_ADDED", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Ana added you as a host of Zine night");
+		expect(notificationText({ type: "EVENT_INVITED", actorName: "Ana", objectTitle: "Zine night" }))
+			.toBe("Ana invited you to Zine night");
+	});
+});
+
 describe("notificationText MENTION", () => {
 	test("names the post or event, without its title", () => {
 		expect(notificationText({ type: "MENTION", actorName: "alice", objectType: "POST", objectTitle: "Loom" }))

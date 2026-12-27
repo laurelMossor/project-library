@@ -11,8 +11,23 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Sun 12/27/2026 12:46 PST
+Fixed every failed QA row on the events-release tickets, plus Laurel's list of layout fixes. Anyone who RSVPed now keeps an event even after it narrows, documented as rule 10 in the visibility rules. Fixed the DST bug in event times, and guests can remove their own RSVP from the email link. Retested all 11 tickets live as alice and sam, and every one is now Done. The co-host draft view goes to the child branch.
+
 #### Entry: Wed 12/23/2026 13:09 PST
 Poster Catcher can now be tried without deploying (PR #73). `poster:try` runs the extraction on a link, a photo, or a past submission and saves nothing. `telegram:takeover` points the real bot at the laptop and hands it back on exit, crash, or a closed terminal. Building it turned up why every forwarded photo was failing on prod. Telegram doesn't label its photos as images, so the model refused them. That's fixed, and a poster that had failed now reads correctly.
+
+#### Entry: Wed 12/23/2026 12:39 PST
+Finished the rest of events-release. Events can have a limit and a waitlist, hosts can post an update or cancel, guests get a confirmation email, and everyone Going gets a reminder the day before. A personal event's creator can leave as a host, and the event moves to whoever remains. Hidden events 404 before a host write. The tab title is what you can see, and Open Graph stays what a stranger would see. Calendar files mark a cancelled event, and a member RSVP token cannot set the guest cookie.
+
+#### Entry: Wed 12/23/2026 11:16 PST
+Events can have co-hosts, and a personal event survives when its creator leaves if someone else hosts. Drafts can be invite only: the link still opens them, and they stay off Explore and the profile. Share copies the link or uses the device sheet, and event pages send a title and cover for previews.
+
+#### Entry: Wed 12/23/2026 10:49 PST
+Events now have an optional end time, and guests can add them to Google or a calendar file. New drafts save the browser's time zone, and publishing requires one. Existing events without a zone are Pacific. Checked the date range and the calendar download on a live event page.
+
+#### Entry: Wed 12/23/2026 10:47 PST
+Added `npm run announce` on `announce-email` for one-off emails to all members. It takes a subject, title and body, shows a browser preview and the recipient list, and sends only after you type `send`. A test landed in Gmail's Promotions tab, so I swapped the button for a plain link. It sends as app email with no unsubscribe link, so Resend's free limit of 100 a day applies.
 
 #### Entry: Sun 12/06/2026 14:10 PST
 Reviewed `meatup-14` and landed the fixes. Saves now wait for a visibility setting change, so overlapping saves can't leave a private profile with Unlisted content or a member post wider than its page. A member who left a page can no longer publish a reply or event update there. A reply or update now publishes only after its parent. The page settings notice names the member posts a change will move, checked live in the app.

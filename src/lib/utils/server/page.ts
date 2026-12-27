@@ -1,9 +1,10 @@
 // ⚠️ SERVER-ONLY: Page utility functions
 import { prisma } from "./prisma";
+import { DomainError } from "./domain-error";
 import { AttachmentTarget, MembershipPolicy, PermissionRole, ResourceType, type ContentVisibility, type ProfileVisibility, type Prisma } from "@prisma/client";
 
 import { profileElementFields } from "./profile-element";
-import { assertCanManagePage, grantPermission, lockPageAdminChanges, revokeAllForResource } from "./permission";
+import { assertCanManagePage, grantPermission, lockAdminChanges, revokeAllForResource } from "./permission";
 import { removeStoragePaths } from "./storage";
 import { upsertFollow } from "./requests";
 import { collectOrphanedImages, detachAllForTargets, avatarAssignmentError, AvatarNotAllowed } from "./image-attachment";
@@ -195,7 +196,7 @@ export async function deleteConversationsIfEmpty(conversationIds: string[], tx: 
  * comment FK would otherwise null `asPageId` and leave the human author visible.
  */
 export async function deletePage(pageId: string, tx: Prisma.TransactionClient): Promise<string[]> {
-	await lockPageAdminChanges(pageId, tx);
+	await lockAdminChanges(pageId, ResourceType.PAGE, tx);
 	const page = await tx.page.findUnique({ where: { id: pageId }, select: { id: true, avatarImageId: true } });
 	if (!page) return [];
 
@@ -204,6 +205,10 @@ export async function deletePage(pageId: string, tx: Prisma.TransactionClient): 
 		tx.event.findMany({ where: { pageId }, select: { id: true } }),
 		tx.conversationParticipant.findMany({ where: { pageId }, select: { conversationId: true } }),
 	]);
+	const { eventsNeedingCancel } = await import("./event");
+	if ((await eventsNeedingCancel(events.map((event) => event.id), tx)).length > 0) {
+		throw new DomainError("Cancel these events first.");
+	}
 
 	const paths = await detachAllForTargets(
 		[
@@ -224,6 +229,9 @@ export async function deletePage(pageId: string, tx: Prisma.TransactionClient): 
 		data: { content: "", deletedAs: "PAGE", authorId: null },
 	});
 
+	for (const event of events) {
+		await revokeAllForResource(event.id, tx, ResourceType.EVENT);
+	}
 	await revokeAllForResource(pageId, tx);
 	await tx.page.delete({ where: { id: pageId } });
 

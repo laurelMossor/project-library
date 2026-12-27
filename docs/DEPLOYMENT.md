@@ -252,6 +252,16 @@ NODE_ENV=production npx prisma db pull   # what's actually in the DB
 
 For destructive changes, the expand/contract pattern is the rollback safety net: because the old column/shape still exists, you can revert the code deploy without losing data.
 
+### Events release migrations
+
+- `20261222120000_add_event_end_and_timezone_backfill` — additive. Nullable `eventEndDateTime`; null `eventTimezone` values backfilled to `America/Los_Angeles`. Safe to roll the code forward or back independently of the column.
+- `20261223120000_event_cancel_and_event_notices` — additive. `Event.cancelledAt`; `EVENT_UPDATE` / `EVENT_CHANGED` / `EVENT_CANCELLED`; `EVENTS` notification category.
+- `20261223130000_event_capacity_and_waitlist` — additive. `Event.capacity`; `RsvpStatus.WAITLIST`; `Rsvp.statusChangedAt` (backfilled from `createdAt`); `SPOT_OPENED`. **Rollback past this migration:** map existing `WAITLIST` rows to `MAYBE` first, or Postgres will refuse to drop the enum value.
+- `20261223140000_event_reminders` — additive. `Event.reminderSentAt`; index on `eventDateTime`; `EVENT_REMINDER`.
+- `20261223150000_event_hosts` — additive. `EVENT_HOST_ADDED`; backfills an EVENT ADMIN row for every personal event's creator.
+- `20261223160000_event_invite_only` — additive. `ContentVisibility.INVITE_ONLY`; `EVENT_INVITED`; `event_invites`.
+- `20261223170000_event_invite_only_checks` — CHECKs: profiles and pages are never invite only; posts are invite only only with `eventId`; an event invite has exactly one of `userId`/`email`.
+
 ---
 
 ## Environment variables

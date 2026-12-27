@@ -24,8 +24,11 @@ limiting (`rate-limit`), filtering (`useFilter`), permissions (`permission` —
 `canPostAsPage`/`canManagePage`/`canActAsEntity`), visibility helpers
 (`visibility`), handles (`handle-server`, `reserved-handles`), auth tokens and
 the auth route handlers (`auth-tokens`, `verify-email-route`,
-`password-reset-route`, `email-send`), profile update (`profile-update`), and
-identity context (`ActiveProfileContext`, `active-page-route`).
+`password-reset-route`, `email-send`), profile update (`profile-update`),
+identity context (`ActiveProfileContext`, `active-page-route`), event time and
+calendar (`event-time`, `event-calendar`), signed tokens (`signed-token`,
+`unsubscribe-token`), waitlist assignment (`waitlist`, `rsvp`), and event news
+(`event-news`), event hosts (`event-hosts`), and event invites (`event-invite`).
 
 ---
 
@@ -35,7 +38,7 @@ identity context (`ActiveProfileContext`, `active-page-route`).
 npm run test:db
 ```
 
-Vitest against the local dev database only (`tests/db/`, `fileParallelism: false`). The run resets that database and the global setup seeds it again afterward. `visibility-matrix.test.ts` checks who can open a post or event. `setting-change.test.ts` checks a Content Visibility change moves only the matching posts and events. `draft-tier.test.ts` checks a draft's chosen visibility, a move, and the refusals.
+Vitest against the local dev database only (`tests/db/`, `fileParallelism: false`). The run resets that database and the global setup seeds it again afterward. `visibility-matrix.test.ts` checks who can open a post or event, including a host who doesn't follow. `event-concurrency.test.ts` races the last waitlist spot, RSVP against cancel, reminder claims, two hosts removing each other, and a double publish sending invites once. `event-handoff.test.ts` checks handing an event on: only the owner moves, updates keep their authors, a page event goes only to a host who may post there, and a deleted account's update becomes a tombstone. `setting-change.test.ts` checks a Content Visibility change moves only the matching posts and events. `draft-tier.test.ts` checks a draft's chosen visibility, a move, and the refusals.
 
 ## E2E Tests (Playwright)
 
@@ -50,7 +53,9 @@ npm run dev           # dev server (Playwright will also start one if absent)
 ```
 
 `tests/global-setup.ts` seeds the DB if it has no users. `tests/global-teardown.ts`
-removes test artifacts after the run (see Cleanup).
+removes test artifacts after the run (see Cleanup). `tests/events-release.spec.ts`
+covers end time, the anonymous manage link, update notices, last-host leave,
+co-host cancel/delete, and waitlist promotion.
 
 ### Run
 

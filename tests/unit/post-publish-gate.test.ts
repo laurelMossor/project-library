@@ -20,6 +20,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", () => ({
 	canPostAsPage: vi.fn(),
 	canEditContent: vi.fn().mockResolvedValue(true),
+	canPlaceContent: vi.fn().mockResolvedValue(true),
 	canModerateContent: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/user", () => ({ publicUserEmbedFields: {} }));
@@ -28,7 +29,7 @@ vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 import { updatePost } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
 
-const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [] };
+const viewer = { userId: "u1", actingPageId: null, ownUserIds: ["u1"], memberPageIds: [], canPostAsPageIds: [], hostedEventIds: [] };
 const publish = (data: unknown) => updatePost(viewer, "post-1", data);
 
 function draft(over: Record<string, unknown> = {}) {

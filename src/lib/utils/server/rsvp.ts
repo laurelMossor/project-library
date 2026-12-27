@@ -1,16 +1,32 @@
 // ⚠️ SERVER-ONLY: This file uses prisma (database client)
 // Do not import this in client components! Only use in API routes, server components, or "use server" functions.
 
+import { after } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { getUserById, publicUserEmbedFields } from "./user";
 import { DomainError } from "./domain-error";
 import type { SessionContext } from "./session";
-import { requireViewableEvent, viewerFor } from "./visibility";
-import { emitActivity, type EntityRef, type ActorRef } from "./activity";
-import { validateRsvpData } from "@/lib/validations";
+import { getViewerContext, requireViewableEvent, viewerFor } from "./visibility";
+import { emitActivity, type ActorRef } from "./activity";
+import { speakerRef } from "./content-placement";
+import { normalizeEmail, validateRsvpData } from "@/lib/validations";
 import { getUserDisplayName } from "@/lib/types/user";
 import { NotificationObject } from "@prisma/client";
 import type { RsvpItem, RsvpCreateInput, RsvpCountSummary, RsvpStatus } from "@/lib/types/rsvp";
+import { hasEnded } from "@/lib/utils/event-time";
+import { checkRateLimit } from "./rate-limit";
+import { sendEventEmails } from "./email/emails";
+import { logAction } from "./log";
+import { eventEmailFor } from "./event-news";
+import { eventEmailSelect } from "./fields";
+import {
+	clearRsvpCookie,
+	getAnonymousRsvp,
+	rsvpCookieExpires,
+	setRsvpCookie,
+} from "./rsvp-access";
+import { assignGoingStatus, choosePromotions, partySize } from "@/lib/utils/waitlist";
 
 const rsvpWithGuestsSelect = {
 	include: {
@@ -18,6 +34,8 @@ const rsvpWithGuestsSelect = {
 		user: { select: publicUserEmbedFields },
 	},
 } as const;
+
+const CONFIRM_LIMIT = { maxRequests: 5, windowMs: 24 * 60 * 60 * 1000 };
 
 function normalizeGuests(
 	status: RsvpCreateInput["status"],
@@ -31,61 +49,164 @@ function normalizeGuests(
 }
 
 /**
+ * Serialize RSVP writes (and later: promotion, capacity, cancel, delete) for one event.
+ * Reentrant inside the transaction that already holds it.
+ */
+export async function lockEventRsvps(eventId: string, tx: Prisma.TransactionClient) {
+	await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-rsvps'), hashtext(${eventId}))`;
+}
+
+export type PromotedRsvp = { id: string; userId: string | null; name: string; email: string };
+
+async function goingHeadcount(tx: Prisma.TransactionClient, eventId: string, exceptId?: string): Promise<number> {
+	const going = await tx.rsvp.findMany({
+		where: { eventId, status: "GOING", ...(exceptId ? { id: { not: exceptId } } : {}) },
+		select: { _count: { select: { guests: true } } },
+	});
+	return going.reduce((n, row) => n + partySize(row._count.guests), 0);
+}
+
+/** First waitlisted parties that fit, in statusChangedAt order. Skip ones that don't fit. */
+export async function promoteWaitlist(tx: Prisma.TransactionClient, eventId: string): Promise<PromotedRsvp[]> {
+	const event = await tx.event.findUnique({
+		where: { id: eventId },
+		select: { capacity: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+	});
+	if (!event || event.cancelledAt || hasEnded(event.eventDateTime, event.eventEndDateTime)) return [];
+	const waiting = await tx.rsvp.findMany({
+		where: { eventId, status: "WAITLIST" },
+		orderBy: { statusChangedAt: "asc" },
+		select: { id: true, userId: true, name: true, email: true, _count: { select: { guests: true } } },
+	});
+	const head = await goingHeadcount(tx, eventId);
+	const picked = choosePromotions(
+		waiting.map((row) => ({ ...row, party: partySize(row._count.guests) })),
+		event.capacity,
+		head,
+	);
+	const promoted: PromotedRsvp[] = [];
+	for (const row of picked) {
+		await tx.rsvp.update({
+			where: { id: row.id },
+			data: { status: "GOING", statusChangedAt: new Date() },
+		});
+		promoted.push({ id: row.id, userId: row.userId, name: row.name, email: row.email });
+	}
+	return promoted;
+}
+
+type RsvpGateRow = {
+	status: string;
+	cancelledAt: Date | null;
+	eventDateTime: Date;
+	eventEndDateTime: Date | null;
+};
+
+/** Refuse RSVP changes on an event that is unpublished, cancelled, or over. */
+function assertAcceptingRsvps<T extends RsvpGateRow>(event: T | null): asserts event is T {
+	if (!event || event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
+	if (event.cancelledAt) throw new DomainError("This event was cancelled");
+	if (hasEnded(event.eventDateTime, event.eventEndDateTime)) throw new DomainError("This event has ended");
+}
+
+/**
  * Create or update an RSVP for an event (one RSVP per email per event).
  *
- * Branches explicitly on existence — rather than an upsert + timestamp compare — so `created` is
- * reliable. The activity dispatcher notifies the host only on `created`, so editing an RSVP must
- * not re-notify.
+ * Runs under `lockEventRsvps` and re-reads the existing row inside the transaction. A recognized
+ * anonymous visitor updates their own row; otherwise the newest answer for that email replaces
+ * the earlier one. Returns `statusChanged` so confirmations fire on create or a status change,
+ * not on a plus-one-only edit.
  */
 export async function createOrUpdateRsvp(
 	eventId: string,
 	data: RsvpCreateInput,
-	options?: { userId?: string | null },
-): Promise<{ rsvp: RsvpItem; created: boolean }> {
+	options?: { userId?: string | null; recognizedRsvpId?: string | null },
+): Promise<{ rsvp: RsvpItem; created: boolean; statusChanged: boolean; promoted: PromotedRsvp[] }> {
 	const email = data.email.trim().toLowerCase();
-	const existing = await prisma.rsvp.findUnique({
-		where: { eventId_email: { eventId, email } },
-	});
+	const requestedUserId = options?.userId;
+	// Clients never send WAITLIST; treat it as a Going request.
+	const requested = data.status === "WAITLIST" ? "GOING" : data.status;
 
-	const userId = options?.userId ?? existing?.userId ?? null;
+	return prisma.$transaction(async (tx) => {
+		await lockEventRsvps(eventId, tx);
 
-	const { rsvp, created } = await prisma.$transaction(async (tx) => {
+		let existing = options?.recognizedRsvpId
+			? await tx.rsvp.findFirst({ where: { id: options.recognizedRsvpId, eventId, userId: null } })
+			: null;
+		if (!existing) {
+			existing = await tx.rsvp.findUnique({ where: { eventId_email: { eventId, email } } });
+		}
+
+		if (!requestedUserId && existing?.userId) {
+			throw new DomainError("This RSVP belongs to a member account. Sign in to change it.", "forbidden");
+		}
+
+		const eventRow = await tx.event.findUnique({
+			where: { id: eventId },
+			select: { capacity: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true, status: true },
+		});
+		assertAcceptingRsvps(eventRow);
+		const capacity = eventRow.capacity ?? null;
+
+		let resolved: RsvpStatus = requested;
+		if (requested === "GOING") {
+			const assigned = assignGoingStatus({
+				existingStatus: existing?.status,
+				capacity,
+				headExcludingSelf: await goingHeadcount(tx, eventId, existing?.id),
+				party: partySize(normalizeGuests("GOING", data.guests).length),
+			});
+			if ("error" in assigned) throw new DomainError(assigned.error);
+			resolved = assigned.status;
+		}
+
+		const userId = requestedUserId ?? existing?.userId ?? null;
+		const rowEmail = existing?.email ?? email;
+		const statusChanged = !existing || existing.status !== resolved;
+
 		const row = existing
 			? await tx.rsvp.update({
-				where: { eventId_email: { eventId, email } },
+				where: { id: existing.id },
 				data: {
 					name: data.name.trim(),
-					status: data.status,
+					status: resolved,
 					userId,
+					...(statusChanged ? { statusChangedAt: new Date() } : {}),
 				},
 			})
 			: await tx.rsvp.create({
 				data: {
 					eventId,
 					name: data.name.trim(),
-					email,
-					status: data.status,
+					email: rowEmail,
+					status: resolved,
 					userId,
 				},
 			});
 
 		await tx.rsvpGuest.deleteMany({ where: { rsvpId: row.id } });
-		const normalized = normalizeGuests(data.status, data.guests);
+		const keepGuests = resolved === "GOING" || resolved === "WAITLIST";
+		const normalized = keepGuests ? normalizeGuests("GOING", data.guests) : [];
 		if (normalized.length > 0) {
 			await tx.rsvpGuest.createMany({
 				data: normalized.map((g) => ({ rsvpId: row.id, name: g.name })),
 			});
 		}
 
+		const promoted = await promoteWaitlist(tx, eventId);
+
 		const withGuests = await tx.rsvp.findUniqueOrThrow({
 			where: { id: row.id },
 			include: { guests: true, user: { select: publicUserEmbedFields } },
 		});
 
-		return { rsvp: withGuests as RsvpItem, created: !existing };
+		return {
+			rsvp: withGuests as RsvpItem,
+			created: !existing,
+			statusChanged,
+			promoted,
+		};
 	});
-
-	return { rsvp, created };
 }
 
 /**
@@ -119,7 +240,7 @@ export async function getRsvpsByEvent(eventId: string): Promise<RsvpItem[]> {
  * goingTotal = GOING host RSVPs + their plus-ones; MAYBE is shown but never counted toward capacity.
  */
 export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> {
-	const [counts, guestCount] = await Promise.all([
+	const [counts, guestCount, event] = await Promise.all([
 		prisma.rsvp.groupBy({
 			by: ["status"],
 			where: { eventId },
@@ -128,15 +249,19 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
 		prisma.rsvpGuest.count({
 			where: { rsvp: { eventId, status: "GOING" } },
 		}),
+		prisma.event.findUnique({ where: { id: eventId }, select: { capacity: true } }),
 	]);
 
 	const summary: RsvpCountSummary = {
 		going: 0,
 		maybe: 0,
 		cantMakeIt: 0,
+		waitlist: 0,
 		total: 0,
 		guests: guestCount,
 		goingTotal: 0,
+		capacity: event?.capacity ?? null,
+		spotsLeft: null,
 	};
 
 	for (const row of counts) {
@@ -151,20 +276,67 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
 			case "CANT_MAKE_IT":
 				summary.cantMakeIt = count;
 				break;
+			case "WAITLIST":
+				summary.waitlist = count;
+				break;
 		}
 		summary.total += count;
 	}
 
 	summary.goingTotal = summary.going + summary.guests;
+	if (summary.capacity != null) {
+		summary.spotsLeft = Math.max(0, summary.capacity - summary.goingTotal);
+	}
 
 	return summary;
+}
+
+/** Place in line for a waitlisted RSVP (1-based), or null when they aren't waiting. */
+export async function getWaitlistPosition(
+	eventId: string,
+	rsvp: { status: RsvpStatus; statusChangedAt?: Date | null; createdAt: Date } | null | undefined,
+): Promise<number | null> {
+	if (!rsvp || rsvp.status !== "WAITLIST") return null;
+	return prisma.rsvp.count({
+		where: {
+			eventId,
+			status: "WAITLIST",
+			statusChangedAt: { lte: rsvp.statusChangedAt ?? rsvp.createdAt },
+		},
+	});
+}
+
+/**
+ * Email the RSVP's confirmation, at most CONFIRM_LIMIT a day per address (§5.8). Keyed by the
+ * address, not the RSVP or the IP: one address can't be flooded by RSVPing across events, and a
+ * crowd on one venue's wifi isn't blocked. Over the limit only the email is skipped; the RSVP saved.
+ */
+function queueRsvpConfirmation(rsvp: RsvpItem, eventId: string): void {
+	if (!checkRateLimit(`rsvp-confirm:${normalizeEmail(rsvp.email)}`, CONFIRM_LIMIT).allowed) return;
+	after(async () => {
+		const event = await prisma.event.findUnique({
+			where: { id: eventId },
+			select: eventEmailSelect,
+		});
+		if (!event) return;
+		const waitlistPosition = (await getWaitlistPosition(eventId, rsvp)) ?? undefined;
+		const sent = await sendEventEmails([eventEmailFor("confirmation", event, rsvp, { waitlistPosition })]);
+		if (!sent.ok) {
+			logAction("event.rsvp_email_failed", undefined, {
+				eventId,
+				rsvpId: rsvp.id,
+				error: sent.error,
+			});
+		}
+	});
 }
 
 /**
  * Submit an RSVP for a published event the viewer can see (members and anonymous guests alike).
  * A member's name/email come from their account, never the client, and record `userId`; an
- * anonymous submission can't touch an RSVP that belongs to a member account. Refusals throw
- * DomainError. Notifies the host only on a NEW RSVP — editing must not re-notify.
+ * anonymous submission can't touch an RSVP that belongs to a member account. A recognized
+ * anonymous visitor changes their own RSVP. Refusals throw DomainError. Hosts are told when
+ * the RSVP becomes Going. Confirmations go to the RSVP's address on create or status change.
  */
 export async function submitRsvp(
 	ctx: SessionContext | null,
@@ -174,10 +346,11 @@ export async function submitRsvp(
 	const userId = ctx?.userId ?? null;
 	// A viewer who can't see the event (missing / PRIVATE / another owner's draft) gets not_found BEFORE
 	// the published-state check, so a non-owner can't tell an unpublished draft from a missing event.
-	const viewer = await viewerFor(userId, ctx?.activePageId ?? null);
+	// A signed-out guest is the request's viewer, so their RSVP cookie keeps a narrowed event (rule 10).
+	const viewer = userId ? await viewerFor(userId, ctx?.activePageId ?? null) : await getViewerContext();
 	const event = await requireViewableEvent(eventId, viewer);
 	if (!event) throw new DomainError("Event not found", "not_found");
-	if (event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
+	assertAcceptingRsvps(event);
 
 	let data: RsvpCreateInput;
 	if (userId) {
@@ -191,24 +364,105 @@ export async function submitRsvp(
 	const validation = validateRsvpData(data);
 	if (!validation.valid) throw new DomainError(validation.error || "Invalid RSVP data");
 
+	const recognized = userId ? null : await getAnonymousRsvp(eventId);
+
+	const { rsvp, created, statusChanged, promoted } = await createOrUpdateRsvp(eventId, data, {
+		userId,
+		recognizedRsvpId: recognized?.id,
+	});
+
 	if (!userId) {
-		const existing = await getRsvpByEmail(eventId, data.email);
-		if (existing?.userId) {
-			throw new DomainError("This RSVP belongs to a member account. Sign in to change it.", "forbidden");
-		}
+		await setRsvpCookie(eventId, rsvp.id, rsvpCookieExpires(event.eventDateTime, event.eventEndDateTime));
 	}
 
-	const { rsvp, created } = await createOrUpdateRsvp(eventId, data, { userId });
+	// A guest this browser didn't know (a fresh browser, or after "Not you?") gets a confirmation
+	// even for the same answer: it's how they get their manage link back.
+	if (created || statusChanged || (!userId && !recognized)) {
+		queueRsvpConfirmation(rsvp, eventId);
+	}
 
-	if (created) {
-		const target: EntityRef = event.asPageId
-			? { type: "PAGE", id: event.asPageId }
-			: { type: "USER", id: event.userId };
+	if (rsvp.status === "GOING" && (created || statusChanged)) {
 		const actor: ActorRef = rsvp.userId
 			? { type: "USER", id: rsvp.userId }
 			: { type: "ANON", label: data.name.trim() };
-		await emitActivity("rsvp.created", actor, target, { type: NotificationObject.EVENT, id: eventId });
+		await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
 	}
 
+	await notifyPromoted(eventId, event.userId, event.asPageId, promoted.filter((p) => p.id !== rsvp.id));
+
 	return rsvp;
+}
+
+async function notifyPromoted(
+	eventId: string,
+	hostUserId: string,
+	asPageId: string | null,
+	promoted: PromotedRsvp[],
+): Promise<void> {
+	for (const row of promoted) {
+		const actor: ActorRef = row.userId
+			? { type: "USER", id: row.userId }
+			: { type: "ANON", label: row.name };
+		if (row.userId) {
+			await emitActivity(
+				"rsvp.spot_opened",
+				speakerRef(hostUserId, asPageId),
+				{ type: "USER", id: row.userId },
+				{ type: NotificationObject.EVENT, id: eventId },
+			);
+		} else {
+			after(async () => {
+				const event = await prisma.event.findUnique({ where: { id: eventId }, select: eventEmailSelect });
+				if (!event) return;
+				const sent = await sendEventEmails([eventEmailFor("spot_opened", event, { ...row, status: "GOING" })]);
+				if (!sent.ok) logAction("event.spot_opened_email_failed", undefined, { eventId, rsvpId: row.id, error: sent.error });
+			});
+		}
+		await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
+	}
+}
+
+/**
+ * A recognized guest takes their RSVP back: the row (and its +1) goes, the waitlist moves up,
+ * and the cookie is cleared. Members say Can't make it instead (`submitRsvp`).
+ */
+export async function removeAnonymousRsvp(eventId: string): Promise<void> {
+	const viewer = await getViewerContext();
+	const event = await requireViewableEvent(eventId, viewer);
+	if (!event) throw new DomainError("Event not found", "not_found");
+	const recognized = await getAnonymousRsvp(eventId);
+	if (!recognized) throw new DomainError("We couldn't find your RSVP", "not_found");
+
+	const promoted = await prisma.$transaction(async (tx) => {
+		await lockEventRsvps(eventId, tx);
+		const row = await tx.event.findUnique({
+			where: { id: eventId },
+			select: { status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		});
+		assertAcceptingRsvps(row);
+		await tx.rsvp.deleteMany({ where: { id: recognized.id, eventId, userId: null } });
+		return promoteWaitlist(tx, eventId);
+	});
+
+	await clearRsvpCookie(eventId);
+	await notifyPromoted(eventId, event.userId, event.asPageId, promoted);
+}
+
+/** Drop the anonymous recognition cookie so this browser can RSVP as someone else. */
+export async function forgetAnonymousRsvp(eventId: string): Promise<void> {
+	await clearRsvpCookie(eventId);
+}
+
+/** After capacity goes up or away: promote whoever now fits, then notify. */
+export async function promoteAfterCapacityChange(eventId: string): Promise<void> {
+	const event = await prisma.event.findUnique({
+		where: { id: eventId },
+		select: { userId: true, asPageId: true },
+	});
+	if (!event) return;
+	const promoted = await prisma.$transaction(async (tx) => {
+		await lockEventRsvps(eventId, tx);
+		return promoteWaitlist(tx, eventId);
+	});
+	await notifyPromoted(eventId, event.userId, event.asPageId, promoted);
 }

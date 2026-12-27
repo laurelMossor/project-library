@@ -41,6 +41,33 @@ describe("ContentVisibilityPicker", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	test("an event draft offers invite only", () => {
+		render(
+			<ContentVisibilityPicker
+				value="LISTED"
+				onChange={() => {}}
+				postedOn={{ type: "USER", name: "Ana", contentSetting: "LISTED" }}
+				speaker="PROFILE_ITSELF"
+				kind="event"
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Listed" }));
+		expect(screen.getByRole("radio", { name: /Invite only/ })).toBeTruthy();
+	});
+
+	test("a post draft does not offer invite only", () => {
+		render(
+			<ContentVisibilityPicker
+				value="LISTED"
+				onChange={() => {}}
+				postedOn={{ type: "USER", name: "Ana", contentSetting: "LISTED" }}
+				speaker="PROFILE_ITSELF"
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Listed" }));
+		expect(screen.queryByRole("radio", { name: /Invite only/ })).toBeNull();
+	});
+
 	test("a listed choice on a followers-only page shows as followers only", () => {
 		render(
 			<ContentVisibilityPicker

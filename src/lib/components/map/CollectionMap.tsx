@@ -10,6 +10,7 @@ type MapEvent = {
 	latitude: number;
 	longitude: number;
 	eventDateTime: Date | string;
+	eventEndDateTime?: Date | string | null;
 	eventTimezone: string | null;
 };
 

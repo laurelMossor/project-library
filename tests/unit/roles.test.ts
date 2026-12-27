@@ -22,8 +22,9 @@ describe("role vocabulary", () => {
     }
   });
 
-  test("ALL_ROLES is exhaustive over the enum", () => {
-    expect([...ALL_ROLES].sort()).toEqual([...Object.values(PermissionRole)].sort());
+  test("ALL_ROLES is every page role: the enum minus HOST, which only events hold", () => {
+    const pageRoles = Object.values(PermissionRole).filter((role) => role !== PermissionRole.HOST);
+    expect([...ALL_ROLES].sort()).toEqual(pageRoles.sort());
   });
 
   test("isActingRole → ADMIN/EDITOR only", () => {

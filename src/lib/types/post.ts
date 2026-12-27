@@ -1,4 +1,4 @@
-import { PostStatus, ContentVisibility } from "@prisma/client";
+import { PostStatus, ContentVisibility, type DeletedAs } from "@prisma/client";
 import { BaseCollectionItem } from "./collection-item";
 import { ImageItem } from "./image";
 
@@ -9,7 +9,10 @@ import { ImageItem } from "./image";
  */
 export interface PostItem {
 	id: string;
-	userId: string; // User that created this post
+	/** Who wrote it. Null only on a tombstoned event update (`deletedAs` set). */
+	userId: string | null;
+	/** Set when the author deleted their account: the update shows as "Deleted user", with no text. */
+	deletedAs: DeletedAs | null;
 	pageId: string | null; // Where it lives. Null = the author's profile.
 	asPageId: string | null; // Who is speaking. Null = the author; when set, equals pageId.
 	showOnAuthorProfile: boolean;

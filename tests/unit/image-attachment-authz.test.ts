@@ -8,7 +8,9 @@ import { AttachmentTarget } from "@prisma/client";
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: { event: { findUnique: vi.fn() }, post: { findUnique: vi.fn() } },
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+  // The real authority builders: the test checks what reaches canEditContent.
+  eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
   canActAsEntity: vi.fn(),
   canEditContent: vi.fn(),
 }));
@@ -31,10 +33,10 @@ describe("canManageAttachmentTarget", () => {
   });
 
   test("EVENT target → the author or the page it is spoken as, not a to-page manager", async () => {
-    vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "owner-1", pageId: "page-1", asPageId: null } as never);
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({ id: "e1", userId: "owner-1", pageId: "page-1", asPageId: null } as never);
     vi.mocked(canEditContent).mockResolvedValue(false);
     expect(await canManageAttachmentTarget("u1", AttachmentTarget.EVENT, "e1")).toBe(false);
-    expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ asPageId: null, pageId: "page-1" }));
+    expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ asPageId: null, pageId: "page-1", eventId: "e1" }));
   });
 
   test("POST target → defers to canEditContent", async () => {

@@ -1,5 +1,6 @@
 import { EventItem } from "./event";
 import { PostCollectionItem } from "./post";
+import { hasEnded } from "../utils/event-time";
 
 // Re-export BaseCollectionItem for convenience
 export type { BaseCollectionItem } from "./collection-item";
@@ -82,6 +83,5 @@ export function getCollectionItemCreatedAt(item: CollectionItem): Date {
 
 export function isPastEvent(item: CollectionItem): boolean {
 	if (!isEvent(item)) return false;
-	const eventDate = getCollectionItemDate(item);
-	return eventDate.getTime() < Date.now();
+	return hasEnded(getCollectionItemDate(item), item.eventEndDateTime);
 }

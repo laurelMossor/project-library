@@ -33,7 +33,7 @@ export async function otherPinnedCount(
  */
 export async function canPinContent(
 	viewerId: string | null,
-	content: { userId: string; pageId: string | null },
+	content: { userId: string | null; pageId: string | null },
 ): Promise<boolean> {
 	if (!viewerId) return false;
 	if (content.pageId) return canPostAsPage(viewerId, content.pageId);
@@ -47,7 +47,7 @@ export async function canPinContent(
  */
 export async function assertPinChange(
 	viewerId: string,
-	item: { kind: "post" | "event"; id: string; userId: string; pageId: string | null },
+	item: { kind: "post" | "event"; id: string; userId: string | null; pageId: string | null },
 	pinnedAt: string | null,
 ): Promise<void> {
 	if (!(await canPinContent(viewerId, item))) {
@@ -57,7 +57,8 @@ export async function assertPinChange(
 		);
 	}
 	if (pinnedAt === null) return;
-	const scope: PinScope = item.pageId ? { pageId: item.pageId } : { userId: item.userId };
+	// An author-less item (a tombstoned update) has no personal slot; canPinContent refused it above.
+	const scope: PinScope = item.pageId ? { pageId: item.pageId } : { userId: item.userId ?? "" };
 	const exclude = item.kind === "post" ? { postId: item.id } : { eventId: item.id };
 	if ((await otherPinnedCount(scope, exclude)) >= MAX_PINNED_PER_PROFILE) {
 		throw new DomainError(PIN_CAP_MESSAGE);
@@ -69,7 +70,7 @@ export async function assertPinChange(
  * An item on a different profile stays false, even when the viewer could pin it there.
  * Each page in scope is checked once, through `canPinContent`.
  */
-export async function withCanPin<T extends { userId: string; pageId: string | null; asPageId?: string | null }>(
+export async function withCanPin<T extends { userId: string | null; pageId: string | null; asPageId?: string | null }>(
 	items: T[],
 	viewerId: string | null,
 	scope: PinScope,

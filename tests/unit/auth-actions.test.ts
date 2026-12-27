@@ -48,6 +48,7 @@ vi.mock("@/lib/utils/server/handle", () => ({
 }));
 vi.mock("@/lib/utils/server/user", () => ({ createUser: vi.fn() }));
 vi.mock("@/lib/utils/server/requests", () => ({ claimPageEmailInvites: vi.fn() }));
+vi.mock("@/lib/utils/server/event", () => ({ claimEventEmailInvites: vi.fn() }));
 
 import {
 	requestPasswordResetAction,
@@ -71,6 +72,7 @@ import { isDevSignupBypassToken } from "@/lib/utils/server/dev-signup-bypass";
 import { handleUnavailableReason } from "@/lib/utils/server/handle";
 import { createUser } from "@/lib/utils/server/user";
 import { claimPageEmailInvites } from "@/lib/utils/server/requests";
+import { claimEventEmailInvites } from "@/lib/utils/server/event";
 
 const p = prisma as any;
 const TOKEN = "a".repeat(32);
@@ -203,13 +205,14 @@ describe("signup", () => {
 		vi.mocked(consumeInviteAndCreateUser).mockResolvedValue({ ok: true, userId: "u-new", signupInviteId: "si-1" } as never);
 	});
 
-	test("valid invite → creates the account, emails verification, claims page invites with the link used", async () => {
+	test("valid invite → creates the account, emails verification, claims page and event invites to the address", async () => {
 		expect(await signupAction(form)).toEqual({ ok: true, data: undefined });
 		expect(consumeInviteAndCreateUser).toHaveBeenCalledWith(
 			expect.objectContaining({ normalizedEmail: "new@example.com", handle: "newbie", rawInviteToken: INVITE }),
 		);
 		await vi.waitFor(() => expect(createEmailVerificationToken).toHaveBeenCalledWith("u-new"));
 		expect(claimPageEmailInvites).toHaveBeenCalledWith("u-new", "new@example.com", "si-1");
+		expect(claimEventEmailInvites).toHaveBeenCalledWith("u-new", "new@example.com");
 	});
 
 	test("missing or malformed invite → refused, nothing created", async () => {

@@ -2,19 +2,25 @@
 //
 // Profile Visibility (who can see a profile) and a post's or event's visibility (who can open
 // it) are different questions. The content question is one query clause, `contentVisibleTo`,
-// used to open one item, list a collection, and decide who's notified. Callers use
-// `whereVisibleTo` or `collectionOf` so that clause sits beside their own filter.
+// used to open one item, list a collection, and decide who's notified. Each tier answers all
+// three the same way; hosts, invitees and people who RSVPed reach an event beside that, and are
+// never what lists it. Callers pass the question, and use `whereVisibleTo` or `collectionOf`
+// so that clause sits beside their own filter. An event update reaches exactly its event's
+// audience (VISIBILITY_RULES §5.5).
 
 import { cache } from "react";
 import { ContentVisibility, ProfileVisibility, ResourceType, type Prisma } from "@prisma/client";
-import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type Speaker } from "@/lib/const/content-visibility";
+import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type Speaker, type TierAudience } from "@/lib/const/content-visibility";
 import { isActingRole } from "@/lib/const/roles";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
-import { canManagePage, getActingRole, getManagedPageIds, getPageRoles, getUserPermission } from "./permission";
+import { canManagePage, getActingRole, getHostedEventIds, getManagedPageIds, getPageRoles, getUserPermission } from "./permission";
 import { followerColumns } from "./follow-edge";
-import { eventAccessFields, postAccessFields } from "./fields";
+import { eventAccessFields, LIVE_EVENT_INVITE, postAccessFields, publicPageEmbedFields } from "./fields";
+import { publicUserEmbedFields } from "./user";
+import { getUserDisplayName } from "@/lib/types/user";
 import { DomainError } from "./domain-error";
+import { recognizedGuestRsvpId, recognizedInviteId } from "./rsvp-access";
 import type { EntityRef } from "./activity";
 
 type ProfileKind = "USER" | "PAGE";
@@ -34,6 +40,18 @@ export type ViewerContext = {
   memberPageIds: string[];
   /** Pages whose drafts this profile may edit. */
   canPostAsPageIds: string[];
+  /** Events this person hosts (HOST rows). Empty while acting as a page. */
+  hostedEventIds: string[];
+  /**
+   * Guest RSVPs this browser holds the signed RSVP cookie for. Only `getViewerContext` sets it,
+   * on a signed-out request. Read as `?? []`.
+   */
+  guestRsvpIds?: string[];
+  /**
+   * Event invites this browser holds the signed invite cookie for (the emailed link), signed in or
+   * out. Only `withLinkedInvites` sets it. Opens the event while the invite is live. Read as `?? []`.
+   */
+  linkedInviteIds?: string[];
 };
 
 export const UNAUTHED_VIEWER: ViewerContext = {
@@ -42,18 +60,24 @@ export const UNAUTHED_VIEWER: ViewerContext = {
   ownUserIds: [],
   memberPageIds: [],
   canPostAsPageIds: [],
+  hostedEventIds: [],
 };
 
 type PageRole = { pageId: string; role: string };
 
 /** The person, with every role they hold. The only personal constructor. */
-export function personalViewer(userId: string, pageRoles: readonly PageRole[]): ViewerContext {
+export function personalViewer(
+  userId: string,
+  pageRoles: readonly PageRole[],
+  hostedEventIds: readonly string[] = [],
+): ViewerContext {
   return {
     userId,
     actingPageId: null,
     ownUserIds: [userId],
     memberPageIds: pageRoles.map((role) => role.pageId),
     canPostAsPageIds: pageRoles.filter((role) => isActingRole(role.role)).map((role) => role.pageId),
+    hostedEventIds: [...hostedEventIds],
   };
 }
 
@@ -65,6 +89,7 @@ export function pageViewer(userId: string, pageId: string): ViewerContext {
     ownUserIds: [],
     memberPageIds: [pageId],
     canPostAsPageIds: [pageId],
+    hostedEventIds: [],
   };
 }
 
@@ -83,7 +108,7 @@ export const actingViewer = cache(async (userId: string, pageId: string): Promis
 export const viewerFor = cache(async (userId: string | null, pageId: string | null): Promise<ViewerContext> => {
   if (!userId) return UNAUTHED_VIEWER;
   return (pageId && (await actingViewer(userId, pageId)))
-    || personalViewer(userId, await getPageRoles(userId));
+    || personalViewer(userId, await getPageRoles(userId), await getHostedEventIds(userId));
 });
 
 /** The profile this viewer is: the page they're acting as, or the person. */
@@ -108,16 +133,32 @@ export async function canManageFromProfile(viewer: ViewerContext, pageId: string
   return canManagePage(viewer.userId, pageId);
 }
 
-/** Build the viewer context for the current request. Call once at the top of a route handler. */
+/**
+ * Add the event invite this request's signed invite cookie names (`linkedInviteIds`), signed in or
+ * out. The one place the invite cookie feeds visibility. `viewerFor` stays cookie-free and cached.
+ */
+async function withLinkedInvites<V extends ViewerContext>(viewer: V): Promise<V> {
+  const inviteId = await recognizedInviteId();
+  return inviteId ? { ...viewer, linkedInviteIds: [inviteId] } : viewer;
+}
+
+/**
+ * Build the viewer context for the current request. Call once at the top of a route handler.
+ * Signed out, a browser holding an event's signed RSVP cookie is that guest (`guestRsvpIds`).
+ * This is the only place the RSVP cookie feeds visibility. The invite cookie is added either way.
+ */
 export const getViewerContext = cache(async (): Promise<ViewerContext> => {
   const session = await getSessionContext();
-  if (!session) return UNAUTHED_VIEWER;
-  return viewerFor(session.userId, session.activePageId);
+  if (!session) {
+    const guestRsvpId = await recognizedGuestRsvpId();
+    return withLinkedInvites(guestRsvpId ? { ...UNAUTHED_VIEWER, guestRsvpIds: [guestRsvpId] } : UNAUTHED_VIEWER);
+  }
+  return withLinkedInvites(await viewerFor(session.userId, session.activePageId));
 });
 
-/** Viewer for a Server Action, which already holds the session. */
+/** Viewer for a Server Action, which already holds the session. Carries the invite cookie too. */
 export async function viewerContextFor(ctx: SessionContext): Promise<ViewerContext & { userId: string }> {
-  const viewer = await viewerFor(ctx.userId, ctx.activePageId);
+  const viewer = await withLinkedInvites(await viewerFor(ctx.userId, ctx.activePageId));
   return viewer as ViewerContext & { userId: string };
 }
 
@@ -204,11 +245,11 @@ export function canViewMemberList(viewer: ViewerContext, pageId: string): boolea
  */
 export function isContentOwner(
   viewer: ViewerContext,
-  content: { userId: string; asPageId?: string | null },
+  content: { userId: string | null; asPageId?: string | null; eventId?: string | null },
 ): boolean {
-  return content.asPageId
-    ? viewer.canPostAsPageIds.includes(content.asPageId)
-    : viewer.ownUserIds.includes(content.userId);
+  if (content.eventId && viewer.hostedEventIds.includes(content.eventId)) return true;
+  if (content.asPageId) return viewer.canPostAsPageIds.includes(content.asPageId);
+  return content.userId !== null && viewer.ownUserIds.includes(content.userId);
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +266,10 @@ type ContentWhere = {
   showOnAuthorProfile?: boolean;
   id?: string | { in: string[] };
   parentPostId?: string | null;
-  eventId?: string | null;
+  eventId?: string | null | { in: string[] };
+  rsvps?: { some: { userId?: string | null | { in: string[] }; id?: { in: string[] } } };
+  invites?: { some: Prisma.EventInviteWhereInput };
+  event?: ContentWhere;
   user?: { followers: { some: Prisma.FollowWhereInput } };
   page?: { followers?: { some: Prisma.FollowWhereInput }; profileVisibility?: ProfileVisibility };
   AND?: ContentWhere[];
@@ -250,10 +294,18 @@ function followsOrBelongsToProfilePostedOn(viewer: ViewerContext): ContentWhere 
   ] };
 }
 
+/** Content that lives on, or speaks as, a page this viewer may act as (its admins and editors). */
+function managedByViewer(viewer: ViewerContext): ContentWhere {
+  const pages = { in: viewer.canPostAsPageIds };
+  return { OR: [{ asPageId: pages }, { pageId: pages }] };
+}
+
+/** Each tier's audience, matched on the row that decides it (an update's event: `reachOf`). */
 const CONTENT_FOR_AUDIENCE = {
   EVERYONE: () => ({}),
   FOLLOWERS_AND_MEMBERS: followsOrBelongsToProfilePostedOn,
-} satisfies Record<"EVERYONE" | "FOLLOWERS_AND_MEMBERS", (viewer: ViewerContext) => ContentWhere>;
+  PAGE_MANAGERS: managedByViewer,
+} satisfies Record<TierAudience, (viewer: ViewerContext) => ContentWhere>;
 
 function draftsEditableBy(viewer: ViewerContext): ContentWhere {
   return {
@@ -265,21 +317,98 @@ function draftsEditableBy(viewer: ViewerContext): ContentWhere {
   };
 }
 
+type ContentTable = "post" | "event";
+
+/** Hosts open the event (by id) and its updates (by eventId). Event has no eventId column. */
+function hostedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  if ((viewer.hostedEventIds ?? []).length === 0) return null;
+  return table === "event"
+    ? { id: { in: viewer.hostedEventIds } }
+    : { eventId: { in: viewer.hostedEventIds } };
+}
+
+/**
+ * Every tier answers opening, listing and notifying the same way. An RSVP or an invite opens an
+ * event and tells its person about it, but never lists it.
+ */
+export type ContentQuestion = "open" | "list" | "notify";
+
+/**
+ * An invite opens the event (and its updates) and puts its person among those told, on every
+ * tier, while it is live. Matched by account on the personal profile (`ownUserIds`: invited by
+ * profile, or an address claimed for the account), or by the emailed link's cookie
+ * (`linkedInviteIds`). Never listed.
+ */
+function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  const linked = viewer.linkedInviteIds ?? [];
+  const who: Prisma.EventInviteWhereInput[] = [
+    ...(viewer.ownUserIds.length > 0
+      ? [{ userId: { in: viewer.ownUserIds } }, { claimedUserId: { in: viewer.ownUserIds } }]
+      : []),
+    ...(linked.length > 0 ? [{ id: { in: linked } }] : []),
+  ];
+  if (who.length === 0) return null;
+  const eventWhere: ContentWhere = { invites: { some: { ...LIVE_EVENT_INVITE, OR: who } } };
+  return { status: "PUBLISHED", ...(table === "event" ? eventWhere : { event: eventWhere }) };
+}
+
+/**
+ * A tier's audience clause, on the row that decides it. An event update reaches exactly its
+ * event's audience (§5.5), whoever wrote it, so its audience is matched on the event: a co-host's
+ * update, an update after a handoff, and a tombstone all reach the event's followers.
+ */
+function reachOf(audience: ContentWhere, table: ContentTable): ContentWhere {
+  if (table === "event" || Object.keys(audience).length === 0) return audience;
+  return { OR: [{ eventId: null, ...audience }, { event: audience }] };
+}
+
+/**
+ * An RSVP keeps the event (rule 10): a published event this viewer RSVPed to, with any answer,
+ * and its updates, open and notify on every tier. Never listed. Members match on their personal
+ * profile only (`ownUserIds`); guests by the signed RSVP cookie (`guestRsvpIds`).
+ */
+function rsvpedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  const guestIds = viewer.guestRsvpIds ?? [];
+  const rsvp = viewer.ownUserIds.length > 0
+    ? { userId: { in: viewer.ownUserIds } }
+    : guestIds.length > 0
+      ? { id: { in: guestIds }, userId: null }
+      : null;
+  if (!rsvp) return null;
+  const eventWhere: ContentWhere = { rsvps: { some: rsvp } };
+  return { status: "PUBLISHED", ...(table === "event" ? eventWhere : { event: eventWhere }) };
+}
+
 /** THE rule: the posts or events this viewer may open, see in a collection, or be told about. */
-function contentVisibleTo(viewer: ViewerContext): ContentWhere {
+function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", question: ContentQuestion = "open"): ContentWhere {
+  const extra: ContentWhere[] = [];
+  const hosted = hostedContent(viewer, table);
+  if (hosted) extra.push(hosted);
+  if (question !== "list") {
+    const rsvped = rsvpedContent(viewer, table);
+    if (rsvped) extra.push(rsvped);
+    const invited = invitedContent(viewer, table);
+    if (invited) extra.push(invited);
+  }
   return { OR: [
     ...TIERS.map((tier): ContentWhere => ({
       status: "PUBLISHED",
       contentVisibility: tier,
-      ...CONTENT_FOR_AUDIENCE[CONTENT_TIERS[tier].audience](viewer),
+      ...reachOf(CONTENT_FOR_AUDIENCE[CONTENT_TIERS[tier].audience](viewer), table),
     })),
     draftsEditableBy(viewer),
+    ...extra,
   ] };
 }
 
 /** How callers use the rule: beside their own filter, never spread into it, so its OR can't collide with another. */
-export function whereVisibleTo<Where extends object>(viewer: ViewerContext, where: Where) {
-  return { AND: [where, contentVisibleTo(viewer)] };
+export function whereVisibleTo<Where extends object>(
+  viewer: ViewerContext,
+  where: Where,
+  table: ContentTable = "post",
+  question: ContentQuestion = "open",
+) {
+  return { AND: [where, contentVisibleTo(viewer, table, question)] };
 }
 
 /** What belongs to a profile's collection, before asking who may see it.
@@ -302,8 +431,13 @@ const CONTENT_IN_COLLECTION = {
   }),
 } satisfies Record<EntityRef["type"], (id: string, viewer: ViewerContext) => ContentWhere>;
 
-export function collectionOf<Where extends object>(profile: EntityRef, viewer: ViewerContext, where: Where) {
-  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer)] };
+export function collectionOf<Where extends object>(
+  profile: EntityRef,
+  viewer: ViewerContext,
+  where: Where,
+  table: ContentTable = "post",
+) {
+  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer, table, "list")] };
 }
 
 export const postsOnExplore = () => ({
@@ -315,6 +449,7 @@ export const postsOnExplore = () => ({
 
 export const eventsOnExplore = () => ({
   status: "PUBLISHED" as const,
+  cancelledAt: null,
   contentVisibility: { in: TIERS_ON_EXPLORE },
 });
 
@@ -326,10 +461,47 @@ export async function requireViewablePost(id: string, viewer: ViewerContext) {
   });
 }
 
+/** What a locked event stub may show: its tier, who it's hosted by, and where it lives. Nothing else. */
+export type LockedEventStub = {
+  tier: ContentVisibility;
+  /** Who is speaking: the page it's posted as, or the person. */
+  hostedBy: { type: "USER" | "PAGE"; id: string; handle: string; name: string };
+  /** Where it lives (whose followers a Followers-only event is for), for the follow button. */
+  postedOn: { type: "USER" | "PAGE"; handle: string };
+};
+
+const LOCKED_STUB_TIERS = TIERS.filter((tier) => CONTENT_TIERS[tier].lockedStub);
+
+/**
+ * The locked stub for an event this viewer can't open (§5.3): a published Followers-only or
+ * Invite-only event. Call it only after the gate (`getEventVisibleTo`) said no. Null otherwise
+ * (a draft, a missing event, an open tier), which stays a 404. Selects attribution only, never
+ * the title, time, place, description or photos.
+ */
+export async function getLockedEventStub(id: string): Promise<LockedEventStub | null> {
+  const event = await prisma.event.findFirst({
+    where: { id, status: "PUBLISHED", contentVisibility: { in: LOCKED_STUB_TIERS } },
+    select: {
+      contentVisibility: true,
+      pageId: true,
+      asPageId: true,
+      user: { select: publicUserEmbedFields },
+      page: { select: publicPageEmbedFields },
+    },
+  });
+  if (!event) return null;
+  const { user, page } = event;
+  const asUser = { type: "USER" as const, id: user.id, handle: user.handle, name: getUserDisplayName(user) };
+  const asPage = page ? { type: "PAGE" as const, id: page.id, handle: page.handle, name: page.name } : null;
+  const hostedBy = event.asPageId && asPage ? asPage : asUser;
+  const postedOn = event.pageId && asPage ? asPage : asUser;
+  return { tier: event.contentVisibility, hostedBy, postedOn: { type: postedOn.type, handle: postedOn.handle } };
+}
+
 /** Fetch an event by id and gate it. Missing and not viewable are both null (404). */
 export async function requireViewableEvent(id: string, viewer: ViewerContext) {
   return prisma.event.findFirst({
-    where: whereVisibleTo(viewer, { id }),
+    where: whereVisibleTo(viewer, { id }, "event"),
     select: eventAccessFields,
   });
 }
@@ -339,24 +511,23 @@ export function viewerKey(userId: string, contextPageId: string | null): string 
   return `${userId}:${contextPageId ?? ""}`;
 }
 
-const CONTENT_BY_TYPE = {
-  POST: (viewer: ViewerContext, id: string) => prisma.post.findFirst({ where: whereVisibleTo(viewer, { id }), select: { id: true } }),
-  EVENT: (viewer: ViewerContext, id: string) => prisma.event.findFirst({ where: whereVisibleTo(viewer, { id }), select: { id: true } }),
-};
-
 /**
  * Which recipients may open this post or event, each checked as the profile the notice was sent to.
- * One query per recipient, the same rule as opening the item. Returns `viewerKey`s.
+ * Pass the question (`open` / `list` / `notify`). Returns `viewerKey`s.
  */
 export async function recipientsWhoCanOpen(
   object: { type: "POST" | "EVENT"; id: string },
   recipients: { userId: string; contextPageId: string | null }[],
+  question: ContentQuestion = "open",
 ): Promise<Set<string>> {
   const unique = [...new Map(recipients.map((r) => [viewerKey(r.userId, r.contextPageId), r])).values()];
   if (unique.length === 0) return new Set();
+  const table = object.type === "EVENT" ? "event" : "post";
   const checks = await Promise.all(unique.map(async (recipient) => {
     const viewer = await viewerFor(recipient.userId, recipient.contextPageId);
-    const row = await CONTENT_BY_TYPE[object.type](viewer, object.id);
+    const row = object.type === "EVENT"
+      ? await prisma.event.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } })
+      : await prisma.post.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } });
     return row ? viewerKey(recipient.userId, recipient.contextPageId) : null;
   }));
   return new Set(checks.filter((id): id is string => id !== null));

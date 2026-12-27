@@ -78,6 +78,12 @@ describe("createDraftEventAction", () => {
 		expect(createEvent).toHaveBeenCalledWith("laurel", { asPageId: "page-a", pageId: null, isDraft: true });
 
 		vi.mocked(createEvent).mockClear();
+		expect(await createDraftEventAction({ to: null, as: "page-a", eventTimezone: "America/New_York" })).toEqual({ ok: true, data: "e1" });
+		expect(createEvent).toHaveBeenCalledWith("laurel", {
+			asPageId: "page-a", pageId: null, isDraft: true, eventTimezone: "America/New_York",
+		});
+
+		vi.mocked(createEvent).mockClear();
 		expect(await createDraftEventAction({ to: "page-c", as: "page-a" })).toMatchObject({ ok: false, error: "forbidden" });
 		expect(createEvent).not.toHaveBeenCalled();
 	});

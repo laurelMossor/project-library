@@ -18,7 +18,7 @@ export function getEventsWithCoords(
 export function getMappableEvents(
 	items: CollectionItem[]
 ): (EventItem & { latitude: number; longitude: number })[] {
-	return getEventsWithCoords(items).filter((e) => !isPastEvent(e));
+	return getEventsWithCoords(items).filter((e) => !isPastEvent(e) && !e.cancelledAt);
 }
 
 export const itemHasCollectionType = (item: CollectionItem) => isEvent(item) || isPost(item);

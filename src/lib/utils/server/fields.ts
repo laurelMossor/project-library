@@ -49,6 +49,7 @@ export const eventBaseFields = {
   title: true,
   content: true,
   eventDateTime: true,
+  eventEndDateTime: true,
   eventTimezone: true,
   location: true,
   latitude: true,
@@ -56,6 +57,8 @@ export const eventBaseFields = {
   status: true,
   contentVisibility: true,
   pinnedAt: true,
+  cancelledAt: true,
+  capacity: true,
   tags: true,
   topics: true,
   createdAt: true,
@@ -119,7 +122,24 @@ export const eventAccessFields = {
   showOnAuthorProfile: true,
   status: true,
   contentVisibility: true,
+  eventDateTime: true,
+  eventEndDateTime: true,
+  cancelledAt: true,
 } as const;
+
+/** What event emails (`eventEmailFor` in event-news.ts) read off an event. */
+export const eventEmailSelect = {
+  id: true,
+  title: true,
+  eventDateTime: true,
+  eventEndDateTime: true,
+  eventTimezone: true,
+  location: true,
+  cancelledAt: true,
+} as const;
+
+/** An invite that still counts: not removed by a host. The one copy of "live" for event invites. */
+export const LIVE_EVENT_INVITE = { cancelledAt: null } as const satisfies Prisma.EventInviteWhereInput;
 
 export const postBaseFields = {
   id: true,
@@ -138,6 +158,8 @@ export const postBaseFields = {
   topics: true,
   createdAt: true,
   updatedAt: true,
+  /** Set on a tombstoned event update: its author deleted their account (userId is null). */
+  deletedAs: true,
 } as const;
 
 export const postWithUserFields = {

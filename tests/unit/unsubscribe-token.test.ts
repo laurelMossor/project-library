@@ -36,4 +36,10 @@ describe("unsubscribe token", () => {
 		const token = signUnsubscribeToken({ recipientUserId: "alice", contextPageId: "pageX" });
 		expect(verifyUnsubscribeToken(token)).toEqual(verifyUnsubscribeToken(token));
 	});
+
+	test("tokens stay byte-identical after the signed-token extraction", () => {
+		const pinned = "eyJ1IjoiYWxpY2UiLCJwIjpudWxsfQ.oo5NC-JjYV8YmGhv4c_Om-GMTlH6AuU2K-k_rkj1oa4";
+		expect(signUnsubscribeToken({ recipientUserId: "alice", contextPageId: null })).toBe(pinned);
+		expect(verifyUnsubscribeToken(pinned)).toEqual({ recipientUserId: "alice", contextPageId: null });
+	});
 });

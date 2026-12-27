@@ -21,7 +21,8 @@ export function useFollowState(
 	const key = `${entityType}:${entityId}:${activePageId ?? ""}:${initial ?? ""}`;
 	const [clicked, setClicked] = useState<{ key: string; state: FollowState } | null>(null);
 	const state = clicked?.key === key ? clicked.state : initial;
-	const unknown = switching || state === undefined;
+	// Only a signed-in viewer's state can be unknown. Signed out, the button reads Follow and sends them to log in.
+	const unknown = enabled && (switching || state === undefined);
 
 	const toggle = async () => {
 		if (!enabled || pending || unknown || state === undefined) return;

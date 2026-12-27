@@ -42,6 +42,8 @@ export default async function globalTeardown() {
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
   try {
+    // Posts no longer cascade with their author, so clear test users' posts before deleting the users.
+    await prisma.post.deleteMany({ where: { user: { handle: { startsWith: "tst" } } } });
     const [pages, messages, groups, users, prefs] = await Promise.all([
       prisma.page.deleteMany({ where: { handle: { startsWith: "playwright-test-" } } }),
       prisma.message.deleteMany({ where: { content: { startsWith: "Hello from Playwright" } } }),

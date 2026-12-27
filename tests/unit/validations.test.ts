@@ -11,11 +11,13 @@ import {
   validatePostData,
   validateEventData,
   validateEventPublishable,
+  validateEventTimes,
   validateEventUpdateData,
   validatePageData,
   isValidCoordinate,
   validateGroupName,
   validateGroupMemberRefs,
+  isValidTimezone,
 } from "@/lib/validations";
 import { generateHandle, handleFromName, nameFromHandle, sanitizeHandleTyping } from "@/lib/utils/handle";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS } from "@/lib/const/messaging";
@@ -415,6 +417,39 @@ describe("validateEventData", () => {
       })).toMatchObject({ valid: false });
     }
   });
+
+  test("accepts an end after the start", () => {
+    expect(validateEventData({
+      title: "Event",
+      content: "Details",
+      eventDateTime: futureDate,
+      eventEndDateTime: new Date(futureDate.getTime() + 2 * 60 * 60_000),
+      location: "Portland, OR",
+    })).toEqual({ valid: true });
+  });
+
+  test("rejects an end at or before the start", () => {
+    expect(validateEventData({
+      title: "Event",
+      content: "Details",
+      eventDateTime: futureDate,
+      eventEndDateTime: futureDate,
+      location: "Portland, OR",
+    })).toMatchObject({ valid: false, error: "Event end must be after the start" });
+  });
+});
+
+describe("validateEventTimes", () => {
+  const start = new Date("2026-12-13T03:00:00.000Z");
+
+  test("allows a missing end", () => {
+    expect(validateEventTimes(start, null)).toEqual({ valid: true });
+  });
+
+  test("rejects an end that is not after the start", () => {
+    expect(validateEventTimes(start, start)).toMatchObject({ valid: false });
+    expect(validateEventTimes(start, new Date(start.getTime() - 1))).toMatchObject({ valid: false });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -444,16 +479,22 @@ describe("isValidCoordinate", () => {
 describe("validateEventPublishable", () => {
   const futureDate = new Date(Date.now() + 86_400_000);
 
-  test("accepts a complete event (same bar as create)", () => {
+  test("accepts a complete event with a timezone", () => {
     expect(validateEventPublishable({
-      title: "Ready", content: "Details", eventDateTime: futureDate, location: "Portland, OR",
+      title: "Ready", content: "Details", eventDateTime: futureDate, eventTimezone: "America/Los_Angeles", location: "Portland, OR",
     })).toEqual({ valid: true });
   });
 
-  test("accepts a location-less event (title + content + future date is enough)", () => {
+  test("accepts a location-less event (title + content + future date + timezone is enough)", () => {
     expect(validateEventPublishable({
-      title: "Ready", content: "Details", eventDateTime: futureDate, location: "",
+      title: "Ready", content: "Details", eventDateTime: futureDate, eventTimezone: "America/Los_Angeles", location: "",
     })).toEqual({ valid: true });
+  });
+
+  test("rejects publishing without a timezone", () => {
+    expect(validateEventPublishable({
+      title: "Ready", content: "Details", eventDateTime: futureDate, location: "Portland, OR",
+    })).toMatchObject({ valid: false, error: "A timezone is required" });
   });
 
   test("rejects an empty draft being published (blank title + content)", () => {
@@ -578,5 +619,28 @@ describe("validateGroupMemberRefs", () => {
 	test("rejects more refs than the participant cap", () => {
 		const refs = Array.from({ length: MAX_GROUP_PARTICIPANTS + 1 }, (_, i) => ({ type: "user", id: `u${i}` }));
 		expect(validateGroupMemberRefs(refs).valid).toBe(false);
+	});
+});
+
+describe("isValidTimezone", () => {
+	test("accepts canonical zones and aliases a browser may report", () => {
+		expect(isValidTimezone("America/Los_Angeles")).toBe(true);
+		expect(isValidTimezone("Asia/Kolkata")).toBe(true);
+		expect(isValidTimezone("Asia/Calcutta")).toBe(true);
+	});
+	test("refuses junk", () => {
+		expect(isValidTimezone("Mars/Olympus_Mons")).toBe(false);
+		expect(isValidTimezone("")).toBe(false);
+	});
+});
+
+describe("attendance limit", () => {
+	test("a fraction is refused with a readable message", () => {
+		expect(validateEventUpdateData({ capacity: 2.5 })).toEqual({
+			valid: false,
+			error: "Attendance limit must be a whole number from 1 to 10,000",
+		});
+		expect(validateEventUpdateData({ capacity: 0 }).valid).toBe(false);
+		expect(validateEventUpdateData({ capacity: 12 }).valid).toBe(true);
 	});
 });

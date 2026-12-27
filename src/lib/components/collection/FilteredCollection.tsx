@@ -106,6 +106,7 @@ export function FilteredCollection({ items, prependItems = [], view, pinConfig }
 			latitude: e.latitude,
 			longitude: e.longitude,
 			eventDateTime: e.eventDateTime,
+			eventEndDateTime: e.eventEndDateTime,
 			eventTimezone: e.eventTimezone,
 		}));
 

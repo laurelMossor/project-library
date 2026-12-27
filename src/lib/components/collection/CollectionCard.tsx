@@ -7,7 +7,7 @@ import type { EventItem } from "@/lib/types/event";
 import { ProfilePicture } from "../profile/ProfilePicture";
 import { Tags } from "../tag/Tag";
 import { truncateText } from "@/lib/utils/text";
-import { formatDateTime } from "@/lib/utils/datetime";
+import { formatEventWhen } from "@/lib/utils/event-time";
 import { LocalDate } from "@/lib/components/ui/LocalDate";
 import ImageCarousel from "../images/ImageCarousel";
 import { EVENT_DETAIL, POST_DETAIL, PROFILE_ABOUT, PUBLIC_PROFILE } from "@/lib/const/routes";
@@ -129,11 +129,12 @@ export function CollectionCard({ item, truncate = true, showCaptions = false, pi
 					<p className="font-medium flex items-center gap-2">
 						📅{" "}
 						{ev.eventTimezone ? (
-							formatDateTime(ev.eventDateTime, ev.eventTimezone)
+							formatEventWhen(ev.eventDateTime, ev.eventEndDateTime, ev.eventTimezone)
 						) : (
 							<LocalDate value={ev.eventDateTime} mode="absolute" />
 						)}
-						{isPast && <span className="text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">Past</span>}
+						{ev?.cancelledAt && <span className="text-xs font-medium uppercase tracking-wide text-novel-red border border-novel-red rounded px-1.5 py-0.5">Cancelled</span>}
+						{isPast && !ev?.cancelledAt && <span className="text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">Past</span>}
 					</p>
 					<p className="text-xs">📍 {ev.location}</p>
 				</div>

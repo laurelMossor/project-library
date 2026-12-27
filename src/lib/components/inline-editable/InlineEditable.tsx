@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import { useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
 
 /**
  * InlineEditable — Generic shell for inline editing.
@@ -63,8 +64,11 @@ export function InlineEditable({
 		}
 	}, [isEditing, handleKeyDown]);
 
-	// In session mode, the global Escape handler on the session itself handles
-	// cancelAll. Per-field Escape (above) still closes the individual edit UI.
+	// Every field closes when editing ends — Cancel, or a successful Save / Publish —
+	// so no page has to remember to close its own fields.
+	useOnEditingClosed(() => {
+		if (isEditing) onCancel();
+	});
 
 	if (isEditing) {
 		return (

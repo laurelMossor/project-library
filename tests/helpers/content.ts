@@ -48,6 +48,19 @@ export const CONTENT: Record<ContentKind, ContentConfig> = {
  * Returns the draft's detail URL. Asserts the draft-only banner so callers
  * know editing surface is live.
  */
+/** A published post or event offers Share (there's no Live pill). */
+export async function expectPublished(page: Page, timeout = 15_000) {
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeVisible({ timeout });
+}
+
+/** On a draft, page placement and visibility sit under Advanced options. */
+export async function openAdvancedOptions(page: Page) {
+  const details = page.locator("details", { has: page.getByText("Advanced options", { exact: true }) });
+  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await page.getByText("Advanced options", { exact: true }).click();
+  }
+}
+
 export async function startDraft(page: Page, kind: ContentKind): Promise<string> {
   const cfg = CONTENT[kind];
   await page.goto(cfg.newRoute);
@@ -86,7 +99,7 @@ export async function createPublishDelete(page: Page, kind: ContentKind) {
 
   // Publish — enabled only once there are no dirty fields.
   await page.getByRole("button", { name: "Publish" }).click();
-  await expect(page.getByText("Live")).toBeVisible({ timeout: 10_000 });
+  await expectPublished(page, 10_000);
   await expect(page.getByText("Draft — only you can see this")).not.toBeVisible();
 
   // Delete — two-step confirm, redirects to /explore.

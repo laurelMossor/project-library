@@ -10,7 +10,7 @@ import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
 import { collectionOf, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
 import type { EntityRef } from "./activity";
-import { canEditContent, canModerateContent } from "./permission";
+import { canEditContent, canModerateContent, eventAuthority } from "./permission";
 import { withCanPin } from "./pin";
 import { PlacementError, PlacementForbiddenError, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { decideContentChange, getContentSetting, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type PostText } from "./content-changes";
@@ -54,12 +54,15 @@ export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promi
 	const postIds = posts.map((p) => p.id);
 	const imagesMap = await getImagesForTargetsBatch("POST", postIds);
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(posts.map(({ _count, updates, ...p }) => ({
+	// Collections hold top-level posts only, which always have an author (tombstones are event updates).
+	return withCanPin(posts.flatMap(({ _count, updates, userId, user, ...p }) => userId === null || user === null ? [] : [{
 		...p,
+		userId,
+		user,
 		type: COLLECTION_TYPES.POST as "post",
 		images: imagesMap.get(p.id) || [],
 		...toCollectionMeta({ _count, updates }),
-	})), viewer.userId, scope, viewer);
+	}]), viewer.userId, scope, viewer);
 }
 
 /**
@@ -83,23 +86,34 @@ type CreatePostData = PostCreateInput & {
 
 const parentFields = { userId: true, pageId: true, asPageId: true, showOnAuthorProfile: true, contentVisibility: true } as const;
 
-/** The post or event a reply or update hangs off, once this person may add to it. Null for a top-level post. */
-async function parentOf(userId: string, data: CreatePostData): Promise<(ContentPlacement & { contentVisibility: ContentVisibility }) | null> {
+/**
+ * The post or event a reply or update hangs off, once this person may add to it, and the
+ * placement it takes. Null for a top-level post. `fromEvent`: an event update, whose placement is
+ * final — it always speaks as its author, on the event's page, and any host may post one (§5.5).
+ */
+async function parentOf(userId: string, data: CreatePostData): Promise<(ContentPlacement & { contentVisibility: ContentVisibility; fromEvent: boolean }) | null> {
 	if (data.parentPostId) {
 		const parentPost = await prisma.post.findUnique({
 			where: { id: data.parentPostId },
-			select: { ...parentFields, parentPostId: true },
+			select: { ...parentFields, parentPostId: true, eventId: true },
 		});
 		if (!parentPost) throw new PostInputError("Parent post not found");
 		if (parentPost.parentPostId) throw new PostInputError("Cannot nest posts more than one level deep");
+		if (parentPost.eventId) throw new PostInputError("Can't reply to an event update");
 		if (!(await canEditContent(userId, parentPost))) throw new PostInputError("You can only add updates to your own posts");
-		return parentPost;
+		const { eventId: _eventId, parentPostId: _parentPostId, userId: _userId, ...placement } = parentPost;
+		return { ...placement, fromEvent: false };
 	}
 	if (data.eventId) {
-		const event = await prisma.event.findUnique({ where: { id: data.eventId }, select: parentFields });
+		const event = await prisma.event.findUnique({
+			where: { id: data.eventId },
+			select: { id: true, userId: true, pageId: true, asPageId: true, contentVisibility: true, status: true, cancelledAt: true },
+		});
 		if (!event) throw new PostInputError("Event not found");
-		if (!(await canEditContent(userId, event))) throw new PostInputError("You can only add updates to your own events");
-		return event;
+		if (event.status !== "PUBLISHED") throw new PostInputError("Updates can only be posted on a published event");
+		if (event.cancelledAt) throw new PostInputError("This event was cancelled");
+		if (!(await canEditContent(userId, eventAuthority(event)))) throw new PostInputError("You can only add updates to your own events");
+		return { pageId: event.pageId, asPageId: null, showOnAuthorProfile: false, contentVisibility: event.contentVisibility, fromEvent: true };
 	}
 	return null;
 }
@@ -131,9 +145,11 @@ export async function createPost(
 	const parent = await parentOf(userId, data);
 	let placement: ContentPlacement;
 	try {
-		placement = await resolveContentPlacement(userId, parent
-			? { parent }
-			: { asPageId: data.asPageId, pageId: data.pageId, showOnAuthorProfile: data.showOnAuthorProfile });
+		placement = parent?.fromEvent
+			? { pageId: parent.pageId, asPageId: null, showOnAuthorProfile: false }
+			: await resolveContentPlacement(userId, parent
+				? { parent }
+				: { asPageId: data.asPageId, pageId: data.pageId, showOnAuthorProfile: data.showOnAuthorProfile });
 	} catch (err) {
 		if (err instanceof PlacementForbiddenError) throw new PostForbiddenError(err.message);
 		if (err instanceof PlacementError) throw new PostInputError(err.message);
@@ -155,9 +171,9 @@ export async function createPost(
 			tags: data.tags || [],
 			topics: data.topics || [],
 			contentVisibility,
-			// Posts are born DRAFT (schema default) and published via updatePost.
-			// isDraft is explicit only for clarity at the draft-then-edit entry point.
-			...(data.isDraft ? { status: "DRAFT" as const } : {}),
+			// Event updates are born published. Everything else starts as a draft
+			// (schema default) and is published via updatePost.
+			...(data.eventId ? { status: "PUBLISHED" as const } : data.isDraft ? { status: "DRAFT" as const } : {}),
 		},
 		select: postWithUserFields,
 	});
@@ -175,7 +191,8 @@ const editablePostSelect = {
 /** The post a save may change, or null when this viewer can't open it. */
 export async function getEditablePost(id: string, viewer: ViewerContext): Promise<ContentItem<PostText> | null> {
 	const row = await prisma.post.findFirst({ where: whereVisibleTo(viewer, { id }), select: editablePostSelect });
-	if (!row) return null;
+	// A tombstone is never edited, only deleted (`removePost`, by the event's hosts).
+	if (!row || row.userId === null) return null;
 	return {
 		id: row.id,
 		kind: "post",

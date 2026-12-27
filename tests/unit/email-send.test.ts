@@ -95,6 +95,28 @@ describe("sendEmailBatch", () => {
 		]);
 	});
 
+	test("more than 100 emails go in chunks of 100", async () => {
+		const send = vi.fn().mockResolvedValue({ error: null });
+		getResendClient.mockReturnValue({ batch: { send } });
+		const many = Array.from({ length: 101 }, (_, i) => ({ to: `p${i}@x.com`, subject: "S", react: dummyReact }));
+
+		expect(await sendEmailBatch(many)).toEqual({ ok: true });
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send.mock.calls[0][0]).toHaveLength(100);
+		expect(send.mock.calls[1][0]).toHaveLength(1);
+	});
+
+	test("a failed chunk doesn't stop the next, and the first error comes back", async () => {
+		const send = vi.fn()
+			.mockResolvedValueOnce({ error: { message: "rate limited" } })
+			.mockResolvedValueOnce({ error: null });
+		getResendClient.mockReturnValue({ batch: { send } });
+		const many = Array.from({ length: 150 }, (_, i) => ({ to: `p${i}@x.com`, subject: "S", react: dummyReact }));
+
+		expect(await sendEmailBatch(many)).toEqual({ ok: false, error: "rate limited" });
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
 	test("dev fallback logs each email instead of sending", async () => {
 		getResendClient.mockReturnValue(null);
 		expect(await sendEmailBatch(two)).toEqual({ ok: true });

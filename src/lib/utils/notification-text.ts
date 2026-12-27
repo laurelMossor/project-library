@@ -50,7 +50,21 @@ export function notificationText(n: NotificationTextInput): string {
 		case "NEW_MEMBER":
 			return `${who} joined your page`;
 		case "RSVP":
-			return `${who} RSVP’d to your event${titled(n.objectTitle)}`;
+			return n.objectTitle ? `${who} is going to your event ${n.objectTitle}` : `${who} is going to your event`;
+		case "EVENT_UPDATE":
+			return n.objectTitle ? `${who} posted an update to ${n.objectTitle}` : `${who} posted an event update`;
+		case "EVENT_CHANGED":
+			return n.objectTitle ? `${n.objectTitle} changed its time or place` : "The event changed its time or place";
+		case "EVENT_CANCELLED":
+			return n.objectTitle ? `${n.objectTitle} was cancelled` : "The event was cancelled";
+		case "SPOT_OPENED":
+			return n.objectTitle ? `A spot opened — you're going to ${n.objectTitle}` : "A spot opened — you're going";
+		case "EVENT_REMINDER":
+			return n.objectTitle ? `Reminder: ${n.objectTitle} is coming up` : "Reminder: an event you're going to is coming up";
+		case "EVENT_HOST_ADDED":
+			return n.objectTitle ? `${who} added you as a host of ${n.objectTitle}` : `${who} added you as a host of an event`;
+		case "EVENT_INVITED":
+			return n.objectTitle ? `${who} invited you to ${n.objectTitle}` : `${who} invited you to an event`;
 		case "REQUEST_APPROVED":
 			return `${who} accepted your request`;
 		case "MEMBER_INVITE": {

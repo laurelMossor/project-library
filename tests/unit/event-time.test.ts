@@ -1,0 +1,104 @@
+import { describe, test, expect } from "vitest";
+import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, formatEventWhen, hasEnded, needsCancelBeforeDelete, shouldClearEventReminder } from "@/lib/utils/event-time";
+
+const START = new Date("2026-12-13T03:00:00.000Z"); // Sat, Dec 12 · 7 PM PST
+const END = new Date("2026-12-13T05:00:00.000Z"); // 9 PM PST
+const TZ = "America/Los_Angeles";
+
+describe("eventEndsAt", () => {
+	test("uses the explicit end", () => {
+		expect(eventEndsAt(START, END).getTime()).toBe(END.getTime());
+	});
+
+	test("defaults to two hours after the start", () => {
+		expect(eventEndsAt(START, null).getTime()).toBe(START.getTime() + DEFAULT_EVENT_DURATION_MS);
+	});
+});
+
+describe("hasEnded", () => {
+	test("is true two hours after a start with no end", () => {
+		const now = new Date(START.getTime() + DEFAULT_EVENT_DURATION_MS + 1);
+		expect(hasEnded(START, null, now)).toBe(true);
+	});
+
+	test("is false an hour after a start with no end", () => {
+		const now = new Date(START.getTime() + 60 * 60_000);
+		expect(hasEnded(START, null, now)).toBe(false);
+	});
+
+	test("uses the explicit end", () => {
+		expect(hasEnded(START, END, new Date("2026-12-13T04:00:00.000Z"))).toBe(false);
+		expect(hasEnded(START, END, new Date("2026-12-13T05:00:01.000Z"))).toBe(true);
+	});
+});
+
+describe("formatEventWhen", () => {
+	test("formats a same-day range", () => {
+		expect(formatEventWhen(START, END, TZ)).toBe("Sat, Dec 12 · 7–9 PM PST");
+	});
+
+	test("drops the range when there is no end", () => {
+		expect(formatEventWhen(START, null, TZ)).toBe("Sat, Dec 12 · 7 PM PST");
+	});
+
+	test("keeps both meridiems when they differ", () => {
+		const morning = new Date("2026-12-13T18:00:00.000Z"); // 10 AM PST
+		const afternoon = new Date("2026-12-13T21:00:00.000Z"); // 1 PM PST
+		expect(formatEventWhen(morning, afternoon, TZ)).toBe("Sun, Dec 13 · 10 AM–1 PM PST");
+	});
+});
+
+describe("needsCancelBeforeDelete", () => {
+	const live = {
+		status: "PUBLISHED",
+		cancelledAt: null,
+		eventDateTime: new Date("2099-01-01T18:00:00Z"),
+		eventEndDateTime: null,
+		attendeeCount: 3,
+	};
+
+	test("is true for a live published event with attendees", () => {
+		expect(needsCancelBeforeDelete(live)).toBe(true);
+	});
+
+	test("is false when nobody RSVPed, it is cancelled, it is a draft, or it has ended", () => {
+		expect(needsCancelBeforeDelete({ ...live, attendeeCount: 0 })).toBe(false);
+		expect(needsCancelBeforeDelete({ ...live, cancelledAt: new Date() })).toBe(false);
+		expect(needsCancelBeforeDelete({ ...live, status: "DRAFT" })).toBe(false);
+		expect(needsCancelBeforeDelete({ ...live, eventDateTime: new Date("2000-01-01T18:00:00Z") })).toBe(false);
+	});
+});
+
+describe("eventNoticeWorthyChange", () => {
+	const before = { eventDateTime: START, location: "The shop" };
+
+	test("a start moved to the minute, a changed place or a cleared place counts", () => {
+		expect(eventNoticeWorthyChange(before, { ...before, eventDateTime: new Date(START.getTime() + 60_000) })).toBe(true);
+		expect(eventNoticeWorthyChange(before, { ...before, location: "The hall" })).toBe(true);
+		expect(eventNoticeWorthyChange(before, { ...before, location: "" })).toBe(true);
+	});
+
+	test("a sub-minute start change, whitespace around the place, or nothing changed does not count", () => {
+		expect(eventNoticeWorthyChange(before, { ...before, eventDateTime: new Date(START.getTime() + 15_000) })).toBe(false);
+		expect(eventNoticeWorthyChange(before, { ...before, location: "  The shop " })).toBe(false);
+		expect(eventNoticeWorthyChange(before, before)).toBe(false);
+	});
+
+	test("the end time is not compared at all (finding 12: end-time changes never notify)", () => {
+		// The rule's type takes no end time; a full event row passed in still can't notify on one.
+		const withEnd: { eventDateTime: Date; location: string; eventEndDateTime: Date | null } = { ...before, eventEndDateTime: END };
+		const cleared: typeof withEnd = { ...withEnd, eventEndDateTime: null };
+		const moved: typeof withEnd = { ...withEnd, eventEndDateTime: new Date(END.getTime() + 3_600_000) };
+		expect(eventNoticeWorthyChange(withEnd, cleared)).toBe(false);
+		expect(eventNoticeWorthyChange(withEnd, moved)).toBe(false);
+	});
+});
+
+describe("shouldClearEventReminder", () => {
+	test("is true only when the new start is more than 24 hours away", () => {
+		const now = new Date("2026-12-22T12:00:00Z");
+		expect(shouldClearEventReminder(new Date("2026-12-24T12:00:01Z"), now)).toBe(true);
+		expect(shouldClearEventReminder(new Date("2026-12-23T12:00:00Z"), now)).toBe(false);
+		expect(shouldClearEventReminder(new Date("2026-12-22T18:00:00Z"), now)).toBe(false);
+	});
+});

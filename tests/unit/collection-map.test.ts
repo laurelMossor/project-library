@@ -1,7 +1,9 @@
 import { describe, test, expect } from "vitest";
 import { getEventsWithCoords, getMappableEvents } from "@/lib/utils/collection";
 import { eventPopupHtml } from "@/lib/components/map/eventPopupHtml";
-import { formatDateTime, formatInstantAbsolute } from "@/lib/utils/datetime";
+import { formatInstantAbsolute } from "@/lib/utils/datetime";
+import { formatEventWhen } from "@/lib/utils/event-time";
+import { isPastEvent } from "@/lib/types/collection";
 import { EVENT_DETAIL } from "@/lib/const/routes";
 import type { EventItem } from "@/lib/types/event";
 import type { PostCollectionItem } from "@/lib/types/post";
@@ -24,6 +26,7 @@ function makeEvent(overrides: Partial<EventItem> & Pick<EventItem, "id" | "event
 		pinnedAt: null,
 		createdAt: new Date("2026-01-01"),
 		updatedAt: new Date("2026-01-01"),
+		eventEndDateTime: null,
 		eventTimezone: "America/Los_Angeles",
 		location: "Somewhere",
 		latitude: 45.5,
@@ -55,6 +58,16 @@ describe("getEventsWithCoords", () => {
 });
 
 describe("getMappableEvents", () => {
+	test("an event that started an hour ago with no end is still upcoming", () => {
+		const ongoing = makeEvent({
+			id: "hour-ago",
+			eventDateTime: new Date(Date.now() - 60 * 60_000),
+			eventEndDateTime: null,
+		});
+		expect(isPastEvent(ongoing)).toBe(false);
+		expect(getMappableEvents([ongoing])).toHaveLength(1);
+	});
+
 	test("excludes past events", () => {
 		const past = makeEvent({
 			id: "past",
@@ -99,7 +112,7 @@ describe("eventPopupHtml", () => {
 		expect(html).toContain("&quot;bar&quot;");
 		expect(html).not.toContain("<img");
 		expect(html).toContain(`href="${EVENT_DETAIL("evt-1")}"`);
-		expect(html).toContain(formatDateTime(eventDateTime, "America/Los_Angeles"));
+		expect(html).toContain(formatEventWhen(eventDateTime, null, "America/Los_Angeles"));
 	});
 
 	test("falls back to formatInstantAbsolute when there is no timezone", () => {

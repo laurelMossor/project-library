@@ -1,7 +1,7 @@
 "use server";
 
 import { publicAction, requireId } from "@/lib/utils/server/action";
-import { submitRsvp } from "@/lib/utils/server/rsvp";
+import { forgetAnonymousRsvp, removeAnonymousRsvp, submitRsvp } from "@/lib/utils/server/rsvp";
 import type { RsvpCreateInput, RsvpStatus } from "@/lib/types/rsvp";
 
 // The counts and the organizer's attendee list are server-rendered on the event page, so the
@@ -17,4 +17,19 @@ export const submitRsvpAction = publicAction(
 		return { status: rsvp.status };
 	},
 	{ rateLimit: { key: "rsvp-create", maxRequests: 10, windowMs: 60 * 1000 } },
+);
+
+/** A recognized guest removes their RSVP (Remove my RSVP, from their email link). */
+export const removeAnonymousRsvpAction = publicAction(
+	async (_ctx, input: { eventId: string }) => {
+		await removeAnonymousRsvp(requireId(input?.eventId, "event"));
+	},
+	{ rateLimit: { key: "rsvp-create", maxRequests: 10, windowMs: 60 * 1000 } },
+);
+
+/** Clear the anonymous RSVP cookie for this event ("Not you?"). */
+export const clearAnonymousRsvpAction = publicAction(
+	async (_ctx, input: { eventId: string }) => {
+		await forgetAnonymousRsvp(requireId(input?.eventId, "event"));
+	},
 );

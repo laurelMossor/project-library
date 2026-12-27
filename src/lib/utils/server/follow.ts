@@ -9,6 +9,7 @@ import { cancelFollowRequest, followEdgeData, hasPendingFollowRequest, listPendi
 import { followerColumns, followingColumns } from "./follow-edge";
 import { assertCanManagePage } from "./permission";
 import { DomainError } from "./domain-error";
+import { isViewerProfile, profileRef, type ViewerContext } from "./visibility";
 
 const followerUserSelect = {
 	id: true,
@@ -144,6 +145,21 @@ export async function getFollowState(follower: EntityRef, target: EntityRef): Pr
 	const edge = await findFollowEdge(follower, target);
 	const requested = edge ? false : await hasPendingFollowRequest(follower, target);
 	return followStateOf(!!edge, requested);
+}
+
+/**
+ * The Follow label the viewer sees on a profile, as the profile they speak as. Undefined when
+ * signed out or on their own profile, so the button has nothing to show. Profile pages and the
+ * locked event stub read this.
+ */
+export async function followStateFor(
+	viewer: ViewerContext,
+	type: "USER" | "PAGE",
+	id: string,
+): Promise<"none" | "following" | "requested" | undefined> {
+	const follower = profileRef(viewer);
+	if (!follower || isViewerProfile(viewer, { type, id })) return undefined;
+	return getFollowState(follower, { type, id });
 }
 
 /**

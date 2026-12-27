@@ -1,7 +1,8 @@
 "use client";
 
 import { ConnectionsPageView } from "./ConnectionsPageView";
-import { CardEntity, isCardPage, getCardUserDisplayName } from "@/lib/types/card";
+import { ProfileSectionHeader } from "@/lib/components/layout/ProfileSectionHeader";
+import type { CardEntity } from "@/lib/types/card";
 import type { ConnectionsData } from "@/lib/types/connections";
 
 type ConnectionsPageClientProps = {
@@ -13,16 +14,9 @@ type ConnectionsPageClientProps = {
 };
 
 export function ConnectionsPageClient({ entity, currentUserId, data, initialTab }: ConnectionsPageClientProps) {
-	const isPage = isCardPage(entity);
-	const displayName = isPage ? entity.name : getCardUserDisplayName(entity);
-
 	return (
 		<>
-			<div className="mb-6">
-				<h1 className="text-2xl font-bold">
-					{displayName}&apos;s Connections
-				</h1>
-			</div>
+			<ProfileSectionHeader title="Connections" entity={entity} />
 			<ConnectionsPageView
 				key={entity.id}
 				entity={entity}

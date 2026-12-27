@@ -1,5 +1,7 @@
 "use client";
 
+import { NOTICE_TONES } from "@/lib/components/ui/Notice";
+
 type InlineEditSessionBarProps = {
 	changeCount: number;
 	pendingDeleteCount: number;
@@ -54,7 +56,8 @@ export function InlineEditSessionBar({
 		<div className="fixed bottom-0 left-0 right-0 z-50 pointer-events-none">
 			<div className="pointer-events-auto">
 				{error && (
-					<div className="bg-alert-red/10 border-t border-alert-red/30 px-6 py-2 text-center text-sm text-alert-red">
+					// Opaque, like the error Notice, so it reads over the page behind it.
+					<div role="alert" className={`${NOTICE_TONES.error.bar} border-t px-6 py-2 text-center text-sm ${NOTICE_TONES.error.text}`}>
 						{error}
 					</div>
 				)}

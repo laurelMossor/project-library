@@ -153,7 +153,7 @@ export async function hydrateNotificationRows(
 			: [],
 		eventIds.length
 			? prisma.event.findMany({
-				where: whereVisibleTo(viewer, { id: { in: eventIds } }),
+				where: whereVisibleTo(viewer, { id: { in: eventIds } }, "event"),
 				select: { id: true, pageId: true, title: true },
 			})
 			: [],

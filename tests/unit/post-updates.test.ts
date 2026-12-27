@@ -7,12 +7,13 @@ import { makeViewer } from "../helpers/viewer";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: {
-    event: { findFirst: vi.fn() },
+    event: { findFirst: vi.fn(), findUnique: vi.fn() },
     post: { findFirst: vi.fn(), findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+  eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
   canEditContent: vi.fn(),
   canModerateContent: vi.fn(),
   canPostAsPage: vi.fn(),
@@ -27,8 +28,9 @@ vi.mock("@/lib/utils/server/image-attachment", () => ({
   deleteAllAttachmentsForTarget: vi.fn(),
 }));
 
-import { getUpdates } from "@/lib/utils/server/post";
+import { createPost, getUpdates } from "@/lib/utils/server/post";
 import { prisma } from "@/lib/utils/server/prisma";
+import { canEditContent } from "@/lib/utils/server/permission";
 import { whereVisibleTo } from "@/lib/utils/server/visibility";
 
 const owner = makeViewer({ userId: "owner-1" });
@@ -37,6 +39,20 @@ const stranger = makeViewer({ userId: "viewer-9" });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(prisma.post.findMany).mockResolvedValue([] as never);
+});
+
+describe("createPost on an event", () => {
+  // A co-host's permission is found by the event id (`eventAuthority`).
+  test("asks about the event's hosts by its id", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "ev1", userId: "host-1", asPageId: null, pageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
+    } as never);
+    vi.mocked(canEditContent).mockResolvedValue(false);
+
+    await expect(createPost("cohost-1", { eventId: "ev1", content: "Doors at 7" } as never)).rejects.toThrow();
+    expect(canEditContent).toHaveBeenCalledWith("cohost-1", expect.objectContaining({ eventId: "ev1", userId: "host-1" }));
+  });
 });
 
 describe("getUpdates for a post", () => {

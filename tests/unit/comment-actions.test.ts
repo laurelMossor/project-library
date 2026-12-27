@@ -27,7 +27,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/rate-limit", () => ({ isRateLimited: vi.fn().mockResolvedValue(false) }));
 vi.mock("@/lib/utils/server/activity", () => ({ emitActivity: vi.fn() }));
-vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
+vi.mock("next/headers", () => ({
+	headers: vi.fn(async () => new Headers()),
+	// No invite cookie: the viewer carries no linkedInviteIds.
+	cookies: vi.fn(async () => ({ get: () => undefined })),
+}));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 
 import { addCommentAction, deleteCommentAction, editCommentAction } from "@/lib/actions/comment";
@@ -223,6 +227,33 @@ describe("deleteCommentAction — 404-before-403, then moderation authz", () => 
 		mockPost(PUBLIC_POST); // author1 is not the post owner
 		expect(await deleteCommentAction({ id: "c1" })).toMatchObject({ ok: true });
 		expect(prisma.comment.delete).toHaveBeenCalled();
+	});
+
+	// Finding 6 / §5.4: a co-host moderates their event's comments, through `eventAuthority`.
+	test("a co-host may delete a comment on their event → ok (HOST row for this event only)", async () => {
+		asViewer("cohost");
+		mockComment({ authorId: "someone", eventId: "e1" });
+		mockEvent({ userId: "creator", pageId: null, status: "PUBLISHED", contentVisibility: "LISTED" });
+		vi.mocked(prisma.permission.findFirst).mockImplementation((async (args: { where: Record<string, unknown> }) => {
+			const w = args.where;
+			const isHostRow = w.userId === "cohost" && w.resourceId === "e1" && w.resourceType === "EVENT"
+				&& JSON.stringify(w.role) === JSON.stringify({ in: ["HOST"] });
+			return isHostRow ? { id: "perm-host" } : null;
+		}) as never);
+
+		expect(await deleteCommentAction({ id: "c1" })).toMatchObject({ ok: true });
+		expect(prisma.comment.delete).toHaveBeenCalledWith({ where: { id: "c1" } });
+	});
+
+	test("someone who hosts a different event may not delete → forbidden", async () => {
+		asViewer("cohost");
+		mockComment({ authorId: "someone", eventId: "e1" });
+		mockEvent({ userId: "creator", pageId: null, status: "PUBLISHED", contentVisibility: "LISTED" });
+		vi.mocked(prisma.permission.findFirst).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+			args.where.resourceId === "other-event" ? { id: "perm-host" } : null) as never);
+
+		expect(await deleteCommentAction({ id: "c1" })).toMatchObject({ ok: false, error: "forbidden" });
+		expect(prisma.comment.delete).not.toHaveBeenCalled();
 	});
 });
 

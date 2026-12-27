@@ -241,7 +241,7 @@ describe("a draft's visibility", () => {
 		const reply = await createPost(author.id, { content: "reply", parentPostId: parent.id });
 		await expect(updatePost(me, reply.id, { contentVisibility: "UNLISTED" })).rejects.toThrow(/follows what it updates/);
 
-		const eventId = await createEvent(author.id, { title: "E", content: "body", eventDateTime: WHEN, location: "Hall" });
+		const eventId = await createEvent(author.id, { title: "E", content: "body", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles", location: "Hall" });
 		const update = await createPost(author.id, { content: "update", eventId });
 		await expect(updatePost(me, update.id, { contentVisibility: "UNLISTED" })).rejects.toThrow(/follows what it updates/);
 
@@ -260,15 +260,14 @@ describe("a draft's visibility", () => {
 		const parent = await createPost(author.id, { content: "parent", title: "Parent" });
 		const reply = await createPost(author.id, { content: "reply", parentPostId: parent.id });
 		const eventId = await createEvent(author.id, { title: "Night", content: "Come", eventDateTime: WHEN, location: "Hall", isDraft: true });
-		const update = await createPost(author.id, { content: "update", eventId });
+		await expect(createPost(author.id, { content: "update", eventId })).rejects.toThrow(/published event/i);
 
-		for (const id of [reply.id, update.id]) {
-			await expect(updatePost(me, id, { status: "PUBLISHED" })).rejects.toThrow(/Publish what this updates first/);
-			expect((await postVis(id)).status).toBe("DRAFT");
-		}
+		await expect(updatePost(me, reply.id, { status: "PUBLISHED" })).rejects.toThrow(/Publish what this updates first/);
+		expect((await postVis(reply.id)).status).toBe("DRAFT");
 
 		await updatePost(me, parent.id, { status: "PUBLISHED" });
-		await updateEvent(me, eventId, { status: "PUBLISHED" });
+		await updateEvent(me, eventId, { status: "PUBLISHED", eventTimezone: "America/Los_Angeles" });
+		const update = await createPost(author.id, { content: "update", eventId });
 		for (const id of [reply.id, update.id]) {
 			await updatePost(me, id, { status: "PUBLISHED" });
 			expect((await postVis(id)).status).toBe("PUBLISHED");

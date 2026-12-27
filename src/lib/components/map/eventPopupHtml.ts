@@ -1,10 +1,12 @@
 import { EVENT_DETAIL } from "@/lib/const/routes";
-import { formatDateTime, formatInstantAbsolute } from "@/lib/utils/datetime";
+import { formatInstantAbsolute } from "@/lib/utils/datetime";
+import { formatEventWhen } from "@/lib/utils/event-time";
 
 type PopupEvent = {
 	id: string;
 	title: string | null;
 	eventDateTime: Date | string;
+	eventEndDateTime?: Date | string | null;
 	eventTimezone: string | null;
 };
 
@@ -22,7 +24,7 @@ export function eventPopupHtml(event: PopupEvent): string {
 	const href = escapeHtml(EVENT_DETAIL(event.id));
 	const when = escapeHtml(
 		event.eventTimezone
-			? formatDateTime(event.eventDateTime, event.eventTimezone)
+			? formatEventWhen(event.eventDateTime, event.eventEndDateTime, event.eventTimezone)
 			: formatInstantAbsolute(event.eventDateTime)
 	);
 	return (

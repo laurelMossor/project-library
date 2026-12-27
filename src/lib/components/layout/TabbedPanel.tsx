@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, ReactNode } from "react";
-import { useIsMobile } from "@/lib/hooks/useIsMobile";
+import { useEffect, useRef, useState, ReactNode } from "react";
 
 export type TabDef<TId extends string = string> = {
   id: TId;
@@ -28,13 +27,18 @@ type TabbedPanelProps<TTop extends string, TLeft extends string> = {
   onTopTabClose?: (id: TTop) => void;
   /**
    * Hide the left tab rail below the sm breakpoint. For panels whose single left tab only labels the
-   * context (e.g. Messages' acting identity), where the rail would otherwise eat ~¼ of a phone's width.
+   * context (e.g. the acting identity, which the page header already names), where the rail would
+   * otherwise eat ~¼ of a phone's width.
    */
   collapseLeftOnMobile?: boolean;
+  /** The panel hugs its content instead of the min-h-96 default. For short lists above other content. */
+  fitContent?: boolean;
 };
 
+// The tab strip overlaps the panel's top border by 1px; the active tab has no bottom border, so its
+// fill covers that line and the tab reads as part of the panel. The extra 1px keeps it level with the rest.
 const ACTIVE_TOP =
-  "border-b-0 border-soft-grey bg-grey-white text-rich-brown -mb-px pb-[calc(0.625rem+1px)]";
+  "border-b-0 border-soft-grey bg-grey-white text-rich-brown pb-[calc(0.625rem+1px)]";
 const INACTIVE_TOP =
   "border-soft-grey bg-ash-green/60 text-misty-forest hover:bg-ash-green hover:text-warm-grey";
 
@@ -55,6 +59,7 @@ export function TabbedPanel<TTop extends string, TLeft extends string>({
   onActiveTopChange,
   onTopTabClose,
   collapseLeftOnMobile = false,
+  fitContent = false,
 }: TabbedPanelProps<TTop, TLeft>) {
   const [internalActiveTop, setInternalActiveTop] = useState<TTop>(
     defaultTop ?? topTabs[0].id
@@ -71,45 +76,45 @@ export function TabbedPanel<TTop extends string, TLeft extends string>({
     onActiveTopChange?.(id);
   };
 
-  const isMobile = useIsMobile();
-
-  // Mobile overlaps tabs to fit many in a narrow strip — but two tabs fit side by side, and overlapping
-  // them would bury the first tab's label under the second.
-  const overlapOnMobile = topTabs.length > 2;
-  const activeIndex = topTabs.findIndex((t) => t.id === activeTop);
-  // When the rightmost tab is active, compress inactive tabs more so it fits fully in view.
-  const isRightmostActive = activeIndex === topTabs.length - 1;
+  // On a phone the tabs scroll sideways instead of squeezing. Keep the active one in view — by
+  // scrolling the strip only, so a panel below the fold never pulls the page down to it.
+  const stripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = stripRef.current;
+    const tab = strip?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeTop)}"]`);
+    if (!strip || !tab) return;
+    const left = tab.offsetLeft; // the strip is `relative`, so this is already within it
+    const right = left + tab.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollTo({ left, behavior: "smooth" });
+    else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollTo({ left: right - strip.clientWidth, behavior: "smooth" });
+  }, [activeTop, topTabs.length]);
 
   return (
     <div className="w-full">
       {/* Top row: spacer aligns with left column + top tabs */}
-      {/* overflow-hidden clips the right edge on mobile so tabs don't bleed past viewport */}
-      {/* isolation: isolate ensures z-index stacking works correctly in Safari */}
-      <div className="flex items-end overflow-hidden sm:overflow-visible">
+      <div className="flex items-end">
         <div className={`w-14 shrink-0 ${collapseLeftOnMobile ? "hidden sm:block" : ""}`} />
-        <div className="flex items-end pl-1 sm:gap-1.5 sm:px-1" style={{ isolation: "isolate" }}>
-          {topTabs.map((tab, i) => {
+        {/* -mb-px + z-10: the strip sits over the panel's top border (see ACTIVE_TOP).
+            isolation: isolate keeps that stacking reliable in Safari. */}
+        <div
+          ref={stripRef}
+          className="relative z-10 -mb-px flex flex-1 min-w-0 items-end gap-1 px-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-none sm:gap-1.5 sm:overflow-visible"
+          style={{ isolation: "isolate" }}
+        >
+          {topTabs.map((tab) => {
             const isActive = tab.id === activeTop;
             const count = getCount?.(activeLeft, tab.id);
-            // Overlap amount: increase when rightmost tab is active so it fits fully on screen.
-            // CSS class (-ml-9) is the baseline and renders before JS hydrates.
-            // Inline style overrides when JS confirms mobile + rightmost active.
-            const mobileMargin = overlapOnMobile && isMobile && isRightmostActive ? "-44px" : undefined;
             return (
               <button
                 key={tab.id}
+                data-tab-id={tab.id}
                 onClick={() => handleTopClick(tab.id)}
-                // z-index via inline style works reliably across all browsers including Safari.
-                // Active tab always floats above all others; earlier inactive tabs above later ones.
-                style={{
-                  zIndex: isActive ? topTabs.length + 1 : topTabs.length - i,
-                  ...(i > 0 && mobileMargin ? { marginLeft: mobileMargin } : {}),
-                }}
-                className={`relative ${i > 0 ? (overlapOnMobile ? "-ml-9 sm:ml-0" : "ml-1 sm:ml-0") : ""} px-3 py-2 text-xs sm:px-5 sm:py-2.5 sm:text-sm font-medium rounded-t-lg border transition-[margin] duration-150 cursor-pointer select-none ${
+                // Tabs keep their size; when they don't fit, the strip scrolls instead of squeezing them.
+                className={`relative shrink-0 whitespace-nowrap px-3 py-2 text-xs sm:px-5 sm:py-2.5 sm:text-sm font-medium rounded-t-lg border cursor-pointer select-none ${
                   isActive ? ACTIVE_TOP : INACTIVE_TOP
                 }`}
               >
-                <span className="inline-block max-w-[7rem] sm:max-w-[12rem] truncate align-bottom">{tab.label}</span>
+                <span className="inline-block max-w-[10rem] sm:max-w-[12rem] truncate align-bottom">{tab.label}</span>
                 {count !== undefined && (
                   <span className="ml-1.5 text-xs opacity-60">({count})</span>
                 )}
@@ -162,7 +167,7 @@ export function TabbedPanel<TTop extends string, TLeft extends string>({
         </div>
 
         {/* Panel */}
-        <div className="border border-soft-grey rounded-b-xl rounded-tr-xl bg-grey-white shadow-glow min-h-96 flex-1 min-w-0">
+        <div className={`border border-soft-grey rounded-b-xl rounded-tr-xl bg-grey-white shadow-glow flex-1 min-w-0 ${fitContent ? "" : "min-h-96"}`}>
           {renderContent(activeLeft, activeTop)}
         </div>
       </div>

@@ -6,8 +6,9 @@ export function makeViewer(partial: {
   userId?: string | null;
   actingPageId?: string | null;
   roles?: { pageId: string; role: PermissionRole | string }[];
+  hostedEventIds?: string[];
 } = {}): ViewerContext {
   if (!partial.userId) return UNAUTHED_VIEWER;
   if (partial.actingPageId) return pageViewer(partial.userId, partial.actingPageId);
-  return personalViewer(partial.userId, partial.roles ?? []);
+  return personalViewer(partial.userId, partial.roles ?? [], partial.hostedEventIds ?? []);
 }
