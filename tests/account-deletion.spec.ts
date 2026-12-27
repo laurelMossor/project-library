@@ -93,6 +93,10 @@ test("deleting a co-admin keeps the page, its post, and tombstones their DM", as
     expect(tombstone?.senderId).toBeNull();
     expect(await prisma.user.findUnique({ where: { id: owner.userId } })).toBeNull();
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [owner.userId, coadmin.userId] } } });
+    // The page post passes to the co-admin. Posts no longer cascade with their author (an event
+    // update tombstones instead), so a raw user delete must clear their posts first, as deleteAccount does.
+    const userIds = [owner.userId, coadmin.userId];
+    await prisma.post.deleteMany({ where: { userId: { in: userIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   }
 });

@@ -1,5 +1,5 @@
 import { Button, Heading, Link, Text } from "@react-email/components";
-import { Layout, brand } from "./Layout";
+import { Layout, brand, headingStyle } from "./Layout";
 
 // Shared shape for "click this button to do a thing" transactional emails
 // (verify email, reset password). The two flows differ only in copy + expiry,
@@ -33,7 +33,7 @@ export function ActionEmail({
 }: ActionEmailProps) {
 	return (
 		<Layout preview={preview}>
-			<Heading style={heading}>{title}</Heading>
+			<Heading style={headingStyle}>{title}</Heading>
 			<Text style={text}>{intro}</Text>
 			<Button style={button} href={url}>
 				{buttonLabel}
@@ -49,13 +49,6 @@ export function ActionEmail({
 		</Layout>
 	);
 }
-
-const heading: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "20px",
-	fontWeight: 700,
-	margin: "0 0 12px",
-};
 
 const text: React.CSSProperties = {
 	color: brand.richBrown,
