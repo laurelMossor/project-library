@@ -6,17 +6,9 @@
  * Requires DATABASE_URL (see .env / .env.development / .env.local).
  * Set NEXT_PUBLIC_APP_URL or APP_BASE_URL for production links (defaults to http://localhost:3000).
  */
-import { config } from "dotenv";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { loadEnv } from "./lib/env";
 
-const root = process.cwd();
-for (const name of [".env", ".env.development", ".env.local"] as const) {
-	const p = resolve(root, name);
-	if (existsSync(p)) {
-		config({ path: p, override: name === ".env.local" });
-	}
-}
+loadEnv("development");
 
 async function main() {
 	const email = process.argv[2]?.trim();

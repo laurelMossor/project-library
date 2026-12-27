@@ -55,6 +55,11 @@ export async function getSubmissionById(id: string): Promise<SubmissionWithImage
 	});
 }
 
+/** How many submissions captured since `since` are still waiting on extraction (PENDING). */
+export async function countPendingSubmissionsSince(since: Date): Promise<number> {
+	return prisma.eventSubmission.count({ where: { status: "PENDING", submittedAt: { gte: since } } });
+}
+
 /**
  * Apply operator edits and recompute status from the date gate: a valid future date →
  * READY, otherwise NEEDS_FIX. Never touches terminal rows (PUBLISHED/REJECTED). This is

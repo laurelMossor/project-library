@@ -68,6 +68,21 @@ export async function resolveEmailPrefs(
 	return decision;
 }
 
+/**
+ * Who gets an all-members announcement: every verified account that hasn't switched off all email
+ * for its personal profile.
+ */
+export function getAnnouncementRecipients() {
+	return prisma.user.findMany({
+		where: {
+			emailVerified: { not: null },
+			notificationPreferences: { none: { contextPageId: null, category: null, enabled: false } },
+		},
+		select: { email: true, firstName: true, lastName: true },
+		orderBy: { email: "asc" },
+	});
+}
+
 /** The full effective preference set for one identity — master + every category (row ?? default). */
 export async function getEffectivePrefs(
 	id: EmailIdentity,

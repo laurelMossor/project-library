@@ -14,6 +14,9 @@
 #### Entry: Sun 12/27/2026 12:46 PST
 Fixed every failed QA row on the events-release tickets, plus Laurel's list of layout fixes. Anyone who RSVPed now keeps an event even after it narrows, documented as rule 10 in the visibility rules. Fixed the DST bug in event times, and guests can remove their own RSVP from the email link. Retested all 11 tickets live as alice and sam, and every one is now Done. The co-host draft view goes to the child branch.
 
+#### Entry: Wed 12/23/2026 13:09 PST
+Poster Catcher can now be tried without deploying (PR #73). `poster:try` runs the extraction on a link, a photo, or a past submission and saves nothing. `telegram:takeover` points the real bot at the laptop and hands it back on exit, crash, or a closed terminal. Building it turned up why every forwarded photo was failing on prod. Telegram doesn't label its photos as images, so the model refused them. That's fixed, and a poster that had failed now reads correctly.
+
 #### Entry: Wed 12/23/2026 12:39 PST
 Finished the rest of events-release. Events can have a limit and a waitlist, hosts can post an update or cancel, guests get a confirmation email, and everyone Going gets a reminder the day before. A personal event's creator can leave as a host, and the event moves to whoever remains. Hidden events 404 before a host write. The tab title is what you can see, and Open Graph stays what a stranger would see. Calendar files mark a cancelled event, and a member RSVP token cannot set the guest cookie.
 

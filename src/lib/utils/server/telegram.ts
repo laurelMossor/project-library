@@ -8,6 +8,7 @@
 // Telegram Bot API reference: https://core.telegram.org/bots/api
 
 import { timingSafeEqual } from "node:crypto";
+import { extensionOf, resolveImageType } from "../image-type";
 
 const API_BASE = "https://api.telegram.org";
 
@@ -55,11 +56,15 @@ export type TelegramMessage = {
 	document?: TelegramDocument;
 };
 
-/** Pull the caption/text, first URL, and largest-photo file_id out of a Telegram message. */
+/**
+ * Pull the caption/text, first URL, and largest-photo file_id out of a Telegram message.
+ * `photoMimeType` is the type an image sent as a file declares (null for a compressed photo).
+ */
 export function parseTelegramMessage(msg: TelegramMessage): {
 	caption: string | null;
 	sourceUrl: string | null;
 	photoFileId: string | null;
+	photoMimeType: string | null;
 } {
 	const text = msg.caption ?? msg.text ?? null;
 	const entities = msg.caption_entities ?? msg.entities ?? [];
@@ -84,14 +89,12 @@ export function parseTelegramMessage(msg: TelegramMessage): {
 
 	// Telegram sends photo sizes ascending; the last is the largest. Fall back to an
 	// image sent as an uncompressed file (document with an image mime type).
-	const photoFileId =
-		msg.photo && msg.photo.length > 0
-			? msg.photo[msg.photo.length - 1].file_id
-			: msg.document?.mime_type?.startsWith("image/")
-				? msg.document.file_id
-				: null;
+	const imageDocument = msg.document?.mime_type?.startsWith("image/") ? msg.document : null;
+	const hasPhoto = !!msg.photo && msg.photo.length > 0;
+	const photoFileId = hasPhoto ? msg.photo![msg.photo!.length - 1].file_id : (imageDocument?.file_id ?? null);
+	const photoMimeType = hasPhoto ? null : (imageDocument?.mime_type ?? null);
 
-	return { caption: text, sourceUrl, photoFileId };
+	return { caption: text, sourceUrl, photoFileId, photoMimeType };
 }
 
 type TelegramFile = { file_id: string; file_path?: string; file_size?: number };
@@ -115,6 +118,7 @@ export async function getFile(fileId: string): Promise<TelegramFile | null> {
 /** Download the bytes for a resolved `file_path`. Returns the buffer + content type, or null. */
 export async function downloadFile(
 	filePath: string,
+	mimeHint?: string | null,
 ): Promise<{ buffer: Buffer; contentType: string; extension: string } | null> {
 	const token = botToken();
 	if (!token) return null;
@@ -122,8 +126,11 @@ export async function downloadFile(
 		const res = await fetch(`${API_BASE}/file/bot${token}/${filePath}`);
 		if (!res.ok) return null;
 		const buffer = Buffer.from(await res.arrayBuffer());
-		const contentType = res.headers.get("content-type") || "image/jpeg";
-		const extension = filePath.split(".").pop()?.toLowerCase() || "jpg";
+		const extension = extensionOf(filePath) || "jpg";
+		// Telegram serves files as application/octet-stream. Stored with that type, the model
+		// refuses the poster, so the type comes from the sender's hint or the file's extension.
+		const contentType =
+			resolveImageType(res.headers.get("content-type"), null) ?? resolveImageType(mimeHint, extension) ?? "image/jpeg";
 		return { buffer, contentType, extension };
 	} catch (err) {
 		// Log message only — the request URL embeds the bot token and must never reach logs.
@@ -132,13 +139,17 @@ export async function downloadFile(
 	}
 }
 
-/** Convenience: resolve a photo `file_id` and download its bytes in one call. */
+/**
+ * Convenience: resolve a photo `file_id` and download its bytes in one call. `mimeHint` is
+ * the type the sender's app declared (a document's mime_type), used when the header isn't one.
+ */
 export async function fetchPhotoBytes(
 	fileId: string,
+	mimeHint?: string | null,
 ): Promise<{ buffer: Buffer; contentType: string; extension: string } | null> {
 	const file = await getFile(fileId);
 	if (!file?.file_path) return null;
-	return downloadFile(file.file_path);
+	return downloadFile(file.file_path, mimeHint);
 }
 
 /** Send a text reply to a chat. Best-effort — logs and swallows errors (never blocks intake). */
