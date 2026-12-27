@@ -645,6 +645,10 @@ async function main() {
         select: { id: true },
       });
       userEvents.push(event);
+      // A personal event's creator is its first host (createEvent does the same).
+      await prisma.permission.create({
+        data: { userId: user.id, resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.HOST },
+      });
 
       for (let i = 0; i < (eventData.imageFilenames ?? []).length; i++) {
         const img = await createImage(eventData.imageFilenames![i], user.id);

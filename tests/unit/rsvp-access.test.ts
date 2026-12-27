@@ -1,7 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
-	prisma: { rsvp: { findFirst: vi.fn() } },
+	prisma: { rsvp: { findFirst: vi.fn() }, eventInvite: { findFirst: vi.fn() } },
 }));
 vi.mock("next/headers", () => ({
 	cookies: vi.fn(),
@@ -9,8 +9,11 @@ vi.mock("next/headers", () => ({
 
 process.env.UNSUBSCRIBE_SECRET = "test-unsub-secret";
 
-const { signRsvpToken } = await import("@/lib/utils/server/signed-token");
-const { rsvpCookieExpires, rsvpManageLink, getAnonymousRsvp, recognizeRsvpFromToken } = await import("@/lib/utils/server/rsvp-access");
+const { signRsvpToken, signInviteToken } = await import("@/lib/utils/server/signed-token");
+const {
+	rsvpCookieExpires, rsvpManageLink, getAnonymousRsvp, recognizeRsvpFromToken,
+	inviteLink, recognizeInviteFromToken, recognizedInviteId,
+} = await import("@/lib/utils/server/rsvp-access");
 const { cookies } = await import("next/headers");
 const { prisma } = await import("@/lib/utils/server/prisma");
 
@@ -72,6 +75,38 @@ describe("rsvp-access", () => {
 		} as never);
 		expect(await getAnonymousRsvp("evt-1")).toBeNull();
 		expect(prisma.rsvp.findFirst).not.toHaveBeenCalled();
+	});
+});
+
+describe("invite links (§5.2)", () => {
+	test("the emailed link carries a signed invite token", () => {
+		const href = inviteLink("evt-1", "inv-1");
+		expect(href).toContain("/events/evt-1/invite?t=");
+		expect(href).toContain(encodeURIComponent(signInviteToken("evt-1", "inv-1")));
+	});
+
+	test("a token is recognized only for a live invite to this event", async () => {
+		vi.mocked(prisma.eventInvite.findFirst).mockResolvedValue(null);
+		expect(await recognizeInviteFromToken("evt-1", signInviteToken("evt-1", "inv-removed"))).toBeNull();
+		expect(prisma.eventInvite.findFirst).toHaveBeenCalledWith(
+			expect.objectContaining({ where: { id: "inv-removed", eventId: "evt-1", cancelledAt: null } }),
+		);
+	});
+
+	test("a token for another event, an RSVP token, or no token is not looked up", async () => {
+		expect(await recognizeInviteFromToken("evt-1", signInviteToken("other", "inv-1"))).toBeNull();
+		expect(await recognizeInviteFromToken("evt-1", signRsvpToken("evt-1", "inv-1"))).toBeNull();
+		expect(await recognizeInviteFromToken("evt-1", null)).toBeNull();
+		expect(prisma.eventInvite.findFirst).not.toHaveBeenCalled();
+	});
+
+	test("the invite cookie names its invite; a forged one names nothing", async () => {
+		vi.mocked(cookies).mockResolvedValue({
+			get: (name: string) => (name === "invite" ? { value: signInviteToken("evt-1", "inv-1") } : undefined),
+		} as never);
+		expect(await recognizedInviteId()).toBe("inv-1");
+		vi.mocked(cookies).mockResolvedValue({ get: () => ({ value: "forged.token" }) } as never);
+		expect(await recognizedInviteId()).toBeNull();
 	});
 });
 

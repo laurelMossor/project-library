@@ -3,7 +3,7 @@ import { describe, test, expect, vi, beforeEach } from "vitest";
 const tx = {
 	$queryRaw: vi.fn(),
 	page: { findMany: vi.fn(), updateMany: vi.fn() },
-	post: { findMany: vi.fn(), updateMany: vi.fn() },
+	post: { findMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
 	event: { findMany: vi.fn(), updateMany: vi.fn() },
 	message: { updateMany: vi.fn() },
 	comment: { updateMany: vi.fn() },
@@ -23,10 +23,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", () => ({
 	getSoleAdminPages: vi.fn(),
 	getSuccessorAdminIds: vi.fn(),
-	lockPageAdminChanges: vi.fn(),
 	lockAdminChanges: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/event", () => ({
+	eventSuccessor: vi.fn(async () => null),
+	eventsNeedingCancel: vi.fn(async () => []),
 	passPersonalEventTo: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/page", () => ({
@@ -39,9 +40,10 @@ vi.mock("@/lib/utils/server/image-attachment", () => ({
 }));
 
 import { AccountDeleteConflict, deleteAccount, SetupAlreadyFinished } from "@/lib/utils/server/user";
-import { getSoleAdminPages, getSuccessorAdminIds } from "@/lib/utils/server/permission";
+import { getSoleAdminPages, getSuccessorAdminIds, lockAdminChanges } from "@/lib/utils/server/permission";
 import { deletePage } from "@/lib/utils/server/page";
-import { passPersonalEventTo } from "@/lib/utils/server/event";
+import { eventSuccessor, eventsNeedingCancel, passPersonalEventTo } from "@/lib/utils/server/event";
+import { detachAllForTargets } from "@/lib/utils/server/image-attachment";
 
 function emptyReads() {
 	tx.page.findMany.mockResolvedValue([]);
@@ -51,6 +53,8 @@ function emptyReads() {
 	tx.image.findMany.mockResolvedValue([]);
 	tx.conversationParticipant.findMany.mockResolvedValue([]);
 	vi.mocked(getSuccessorAdminIds).mockResolvedValue(new Map());
+	vi.mocked(eventSuccessor).mockResolvedValue(null);
+	vi.mocked(eventsNeedingCancel).mockResolvedValue([]);
 }
 
 beforeEach(() => {
@@ -116,25 +120,56 @@ describe("deleteAccount decisions", () => {
 		expect(tx.user.delete).toHaveBeenCalledWith({ where: { id: "u1" } });
 	});
 
-	test("a personal event with another host is passed on instead of blocked", async () => {
+	test("a personal event with a host who may take it is passed on, under its lock", async () => {
 		vi.mocked(getSoleAdminPages).mockResolvedValue([]);
-		tx.event.findMany
-			.mockResolvedValueOnce([])
-			.mockResolvedValueOnce([{
-				id: "ev1",
-				status: "PUBLISHED",
-				cancelledAt: null,
-				eventDateTime: new Date("2027-01-01T18:00:00Z"),
-				eventEndDateTime: null,
-			}])
-			.mockResolvedValueOnce([]);
-		tx.rsvp.groupBy.mockResolvedValue([{ eventId: "ev1", _count: { _all: 3 } }]);
-		vi.mocked(getSuccessorAdminIds)
-			.mockResolvedValueOnce(new Map())
-			.mockResolvedValueOnce(new Map([["ev1", "u2"]]));
+		personalEvents([{ id: "ev1", pageId: "p1" }]);
+		vi.mocked(eventSuccessor).mockImplementation(async (event, leaving) =>
+			event.id === "ev1" && event.pageId === "p1" && leaving === "u1" ? "u2" : null);
 
 		await expect(deleteAccount("u1", [])).resolves.toEqual([]);
+		expect(lockAdminChanges).toHaveBeenCalledWith("ev1", "EVENT", tx);
 		expect(passPersonalEventTo).toHaveBeenCalledWith("ev1", "u2", tx);
+		expect(eventsNeedingCancel).toHaveBeenCalledWith([], tx);
 		expect(tx.user.delete).toHaveBeenCalled();
 	});
+
+	test("a personal event nobody can take, with people coming, refuses the delete", async () => {
+		vi.mocked(getSoleAdminPages).mockResolvedValue([]);
+		personalEvents([{ id: "ev1", pageId: null }]);
+		vi.mocked(eventsNeedingCancel).mockImplementation(async (ids) => ids.filter((id) => id === "ev1"));
+
+		await expect(deleteAccount("u1", [])).rejects.toThrow("Cancel it or add a host first.");
+		expect(passPersonalEventTo).not.toHaveBeenCalled();
+		expect(tx.user.delete).not.toHaveBeenCalled();
+	});
+
+	test("their event updates become tombstones without photos; their other posts are deleted before the user row", async () => {
+		vi.mocked(getSoleAdminPages).mockResolvedValue([]);
+		tx.post.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) => {
+			if ("eventId" in args.where) return [{ id: "update-1" }];
+			if ("asPageId" in args.where) return [];
+			return [{ id: "post-1" }];
+		});
+
+		await expect(deleteAccount("u1", [])).resolves.toEqual([]);
+		expect(tx.post.updateMany).toHaveBeenCalledWith({
+			where: { id: { in: ["update-1"] } },
+			data: { content: "", title: null, tags: [], deletedAs: "USER", userId: null },
+		});
+		expect(detachAllForTargets).toHaveBeenCalledWith(
+			expect.arrayContaining([
+				{ type: "POST", targetId: "post-1" },
+				{ type: "POST", targetId: "update-1" },
+			]),
+			tx,
+		);
+		expect(tx.post.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
+		expect(tx.post.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(tx.user.delete.mock.invocationCallOrder[0]);
+	});
 });
+
+/** The user's personal events (the `asPageId: null` read); every other event read is empty. */
+function personalEvents(rows: { id: string; pageId: string | null }[]) {
+	tx.event.findMany.mockImplementation(async (args: { where: { asPageId?: unknown } }) =>
+		args.where.asPageId === null ? rows : []);
+}

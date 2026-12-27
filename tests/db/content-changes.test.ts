@@ -63,7 +63,7 @@ describe("content changes", () => {
 		expect(stored.status).toBe("DRAFT");
 	});
 
-	test("a removed member can't publish or start a reply on the page, and still hosts an event they posted there", async () => {
+	test("a removed member can't publish or start a reply on the page, and still hosts (and updates) an event they posted there", async () => {
 		const author = await makeUser();
 		const page = await prisma.page.create({
 			data: {
@@ -90,10 +90,12 @@ describe("content changes", () => {
 		expect((await prisma.post.findUniqueOrThrow({ where: { id: reply.id }, select: { status: true } })).status).toBe("DRAFT");
 		await expect(createPost(author.id, { content: "late", parentPostId: post.id })).rejects.toThrow(/permission to post to this page/i);
 
-		// They still host the event, so an update already started can publish.
+		// They still host the event, and hosting is enough to post an update (§5.5): an update
+		// already started can publish, and a new one posts, under their own name.
 		await updatePost(viewer(author.id), update.id, { status: "PUBLISHED" });
 		expect((await prisma.post.findUniqueOrThrow({ where: { id: update.id }, select: { status: true } })).status).toBe("PUBLISHED");
-		await expect(createPost(author.id, { content: "late", eventId })).rejects.toThrow(/permission to post to this page/i);
+		const late = await createPost(author.id, { content: "late", eventId });
+		expect(late).toMatchObject({ userId: author.id, pageId: page.id, asPageId: null, status: "PUBLISHED" });
 	});
 
 	test("an editor cannot publish someone else's draft in that person's name", async () => {

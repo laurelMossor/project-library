@@ -17,7 +17,7 @@ import {
   getUserPermission,
   grantPermission,
   isSelfServiceRole,
-  lockPageAdminChanges,
+  lockAdminChanges,
   revokePermission,
   wouldRemoveLastAdmin,
 } from "./permission";
@@ -836,7 +836,7 @@ export async function changeMemberRole(actorId: string, pageId: string, userId: 
 
   // Lock, re-check, and write together. The check outside the lock lets two demotions both pass.
   await prisma.$transaction(async (tx) => {
-    await lockPageAdminChanges(pageId, tx);
+    await lockAdminChanges(pageId, ResourceType.PAGE, tx);
     if (!isAdminRole(next) && (await wouldRemoveLastAdmin(pageId, userId, tx))) {
       throw new DomainError("Cannot remove the last admin from a page");
     }
@@ -851,7 +851,7 @@ export async function changeMemberRole(actorId: string, pageId: string, userId: 
 export async function removePageMember(actorId: string, pageId: string, userId: string): Promise<void> {
   await assertCanManagePage(actorId, pageId);
   await prisma.$transaction(async (tx) => {
-    await lockPageAdminChanges(pageId, tx);
+    await lockAdminChanges(pageId, ResourceType.PAGE, tx);
     if (await wouldRemoveLastAdmin(pageId, userId, tx)) {
       throw new DomainError("Cannot remove the last admin from a page");
     }
@@ -887,7 +887,7 @@ export async function leavePage(userId: string, pageId: string): Promise<void> {
     return;
   }
   await prisma.$transaction(async (tx) => {
-    await lockPageAdminChanges(pageId, tx);
+    await lockAdminChanges(pageId, ResourceType.PAGE, tx);
     if (await wouldRemoveLastAdmin(pageId, userId, tx)) {
       throw new DomainError("You are the last admin — assign another admin before leaving");
     }

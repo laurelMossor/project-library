@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { STORAGE_STATE } from "./helpers/auth";
 import { switchToPage, switchToPersonal } from "./helpers/profile";
+import { openAdvancedOptions } from "./helpers/content";
 
 // Alice is ADMIN of Portland Makers Guild (seeded) and has a personal DM with
 // sam; PMG also has its own conversation with sam (a message sent as the page).
@@ -102,6 +103,7 @@ test.describe("Profile switching", () => {
     await picker.click();
     await page.getByRole("option", { name: /Portland Makers Guild/ }).click();
     await expect(nav.getByText("admin")).toBeVisible({ timeout: 10_000 });
+    await openAdvancedOptions(page);
     await expect(page.getByText(/Posts as Portland Makers Guild go on its page/)).toBeVisible();
     expect(page.url()).toBe(draftUrl); // still on the draft — the new profile can see it
 

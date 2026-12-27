@@ -19,7 +19,7 @@ export const ACTING_ROLES = ["ADMIN", "EDITOR"] as const satisfies readonly Perm
 /** Management tier — members, roles, privacy, destructive actions. (ADMIN only.) */
 export const ADMIN_ONLY = ["ADMIN"] as const satisfies readonly PermissionRole[];
 
-/** Every role, most-privileged first. */
+/** Every page role, most-privileged first. HOST is an event role, never held on a page. */
 export const ALL_ROLES = ["ADMIN", "EDITOR", "MEMBER"] as const satisfies readonly PermissionRole[];
 
 // Predicates accept a plain string so both server (PermissionRole) and client (role

@@ -65,10 +65,14 @@ export async function sendEmail({ to, subject, react }: SendEmailArgs): Promise<
 	}
 }
 
+/** Resend's batch API takes at most 100 emails per call. */
+const BATCH_LIMIT = 100;
+
 /**
- * Send several distinct emails in one provider call (Resend's batch API, up to 100), so a
- * burst — e.g. a page admin's email invites — stays under the per-second rate limit.
- * All-or-nothing at the provider: one result for the whole batch.
+ * Send several distinct emails through Resend's batch API, so a burst — e.g. a page admin's
+ * email invites — stays under the per-second rate limit. Sent in chunks of 100; each chunk is
+ * all-or-nothing at the provider. A failed chunk doesn't stop the rest; the result carries the
+ * first error.
  */
 export async function sendEmailBatch(emails: SendEmailArgs[]): Promise<SendEmailResult> {
 	if (emails.length === 0) return { ok: true };
@@ -83,22 +87,26 @@ export async function sendEmailBatch(emails: SendEmailArgs[]): Promise<SendEmail
 	}
 
 	const from = getFromAddress();
-	try {
-		const { error } = await resend.batch.send(
-			rendered.map(({ to, subject, react, text }) => ({ from, to, subject, react, text })),
-		);
-		if (error) {
-			console.error("sendEmailBatch: Resend returned an error", error);
-			logAction("email.send_failed", undefined, { count: emails.length, error: error.message });
-			return { ok: false, error: error.message };
+	let firstError: string | null = null;
+	for (let i = 0; i < rendered.length; i += BATCH_LIMIT) {
+		const chunk = rendered.slice(i, i + BATCH_LIMIT);
+		try {
+			const { error } = await resend.batch.send(
+				chunk.map(({ to, subject, react, text }) => ({ from, to, subject, react, text })),
+			);
+			if (error) {
+				console.error("sendEmailBatch: Resend returned an error", error);
+				logAction("email.send_failed", undefined, { count: chunk.length, error: error.message });
+				firstError ??= error.message;
+			}
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			console.error("sendEmailBatch: unexpected failure", err);
+			logAction("email.send_failed", undefined, { count: chunk.length, error: message });
+			firstError ??= message;
 		}
-		return { ok: true };
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		console.error("sendEmailBatch: unexpected failure", err);
-		logAction("email.send_failed", undefined, { count: emails.length, error: message });
-		return { ok: false, error: message };
 	}
+	return firstError ? { ok: false, error: firstError } : { ok: true };
 }
 
 function logDevEmail(to: string, subject: string, text: string) {

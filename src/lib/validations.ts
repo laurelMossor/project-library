@@ -210,9 +210,18 @@ export function validateProfileData(data: ProfileData): { valid: boolean; error?
 	return { valid: true };
 }
 
-const validTimezones = new Set(Intl.supportedValuesOf("timeZone"));
+/**
+ * Any zone Intl can format in, aliases included. A browser may report an alias
+ * (Safari's `Asia/Kolkata`) that the server's `supportedValuesOf` list leaves out.
+ */
 export function isValidTimezone(tz: string): boolean {
-	return validTimezones.has(tz);
+	if (typeof tz !== "string" || tz.length === 0) return false;
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: tz });
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /** End is optional; when set it must be after the start. */
@@ -422,7 +431,7 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
 	if (data.capacity !== undefined && data.capacity !== null) {
 		const n = typeof data.capacity === "number" ? data.capacity : Number(data.capacity);
 		if (!Number.isInteger(n) || n < 1 || n > 10000) {
-			return { valid: false, error: "Attendance limit must be between 1 and 10,000" };
+			return { valid: false, error: "Attendance limit must be a whole number from 1 to 10,000" };
 		}
 	}
 

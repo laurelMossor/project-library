@@ -164,42 +164,93 @@ describe("postsOnExplore / eventsOnExplore", () => {
     expect(where.AND[1]).toHaveProperty("OR");
   });
 
-  test("invite-only events open by id and stay off profile collections", () => {
-    const open = whereVisibleTo(ANON, { id: "e1" }, "event");
-    const listed = (open.AND[1] as { OR: Array<{ contentVisibility?: string }> }).OR
-      .map((clause) => clause.contentVisibility);
-    expect(listed).toContain("INVITE_ONLY");
-    const collection = collectionOf({ type: "USER", id: "u1" }, ANON, {}, "event");
-    const inCollection = (collection.AND[2] as { OR: Array<{ contentVisibility?: string }> }).OR
-      .map((clause) => clause.contentVisibility);
-    expect(inCollection).not.toContain("INVITE_ONLY");
-  });
+  // §5.1: Invite only's audience is the page's admins and editors. Everyone else gets in by
+  // hosting, an invite or an RSVP — never by holding the plain link.
+  const tierClause = (where: { AND: unknown[] }, tier: string, at = 1) =>
+    (where.AND[at] as { OR: Array<{ contentVisibility?: string }> }).OR.find((clause) => clause.contentVisibility === tier);
 
-  test("a page editor's collection includes invite-only events posted as or to that page", () => {
+  test("invite-only opens and lists for the page's admins and editors, on the event's own page or voice", () => {
     const editor = makeViewer({ userId: "ed", roles: [{ pageId: "page-1", role: "EDITOR" }] });
-    const collection = collectionOf({ type: "PAGE", id: "page-1" }, editor, {}, "event");
-    const extra = (collection.AND[2] as { OR: Array<{ contentVisibility?: string; OR?: unknown }> }).OR
-      .find((clause) => clause.contentVisibility === "INVITE_ONLY");
-    expect(extra).toMatchObject({
+    const expected = {
       status: "PUBLISHED",
       contentVisibility: "INVITE_ONLY",
       OR: [{ asPageId: { in: ["page-1"] } }, { pageId: { in: ["page-1"] } }],
+    };
+    expect(tierClause(whereVisibleTo(editor, { id: "e1" }, "event"), "INVITE_ONLY")).toEqual(expected);
+    expect(tierClause(collectionOf({ type: "PAGE", id: "page-1" }, editor, {}, "event"), "INVITE_ONLY", 2)).toEqual(expected);
+  });
+
+  test("a plain member and a stranger match no invite-only tier clause", () => {
+    for (const viewer of [ANON, MEMBER]) {
+      const clause = tierClause(whereVisibleTo(viewer, { id: "e1" }, "event"), "INVITE_ONLY");
+      expect(clause).toEqual({ status: "PUBLISHED", contentVisibility: "INVITE_ONLY", OR: [{ asPageId: { in: [] } }, { pageId: { in: [] } }] });
+    }
+  });
+
+  test("an invite opens and notifies by account, claimed address or signed link — only while live — and never lists", () => {
+    const invitee = { ...makeViewer({ userId: "viewer-1" }), linkedInviteIds: ["inv-1"] };
+    const invited = {
+      status: "PUBLISHED",
+      invites: { some: {
+        cancelledAt: null,
+        OR: [
+          { userId: { in: ["viewer-1"] } },
+          { claimedUserId: { in: ["viewer-1"] } },
+          { id: { in: ["inv-1"] } },
+        ],
+      } },
+    };
+    const branches = (where: { AND: unknown[] }, at = 1) => (where.AND[at] as { OR: unknown[] }).OR;
+    expect(branches(whereVisibleTo(invitee, { id: "e1" }, "event"))).toContainEqual(invited);
+    expect(branches(whereVisibleTo(invitee, { id: "e1" }, "event", "notify"))).toContainEqual(invited);
+    expect(branches(whereVisibleTo(invitee, { id: "e1" }, "event", "list"))).not.toContainEqual(invited);
+    // An update opens through its event's invite.
+    expect(branches(whereVisibleTo(invitee, { id: "p1" }))).toContainEqual({ status: "PUBLISHED", event: { invites: invited.invites } });
+  });
+
+  test("signed out, only the signed invite link counts", () => {
+    const linked = { ...ANON, linkedInviteIds: ["inv-1"] };
+    const branches = (whereVisibleTo(linked, { id: "e1" }, "event").AND[1] as { OR: unknown[] }).OR;
+    expect(branches).toContainEqual({ status: "PUBLISHED", invites: { some: { cancelledAt: null, OR: [{ id: { in: ["inv-1"] } }] } } });
+    expect(JSON.stringify(whereVisibleTo(ANON, { id: "e1" }, "event"))).not.toContain("invites");
+  });
+
+  test("an update's audience is matched on its event, so a co-host's update reaches the event's followers", () => {
+    const where = whereVisibleTo(VIEWER, { id: "p1" });
+    const followers = tierClause(where, "FOLLOWERS_ONLY") as unknown as { OR: Array<Record<string, unknown>> };
+    expect(followers.OR).toHaveLength(2);
+    expect(followers.OR[0]).toMatchObject({ eventId: null });
+    expect(followers.OR[1]).toHaveProperty("event");
+    expect(followers.OR[1].event).toEqual(
+      Object.fromEntries(Object.entries(followers.OR[0]).filter(([key]) => key !== "eventId")),
+    );
+  });
+
+  // Rule 10: an RSVP keeps the event — opens and notifies on any tier, never lists.
+  test("an RSVP opens and notifies on any tier but never lists", () => {
+    const member = makeViewer({ userId: "viewer-1" });
+    const rsvped = { status: "PUBLISHED", rsvps: { some: { userId: { in: ["viewer-1"] } } } };
+    const branches = (where: { AND: unknown[] }) => (where.AND[1] as { OR: unknown[] }).OR;
+    expect(branches(whereVisibleTo(member, { id: "e1" }, "event"))).toContainEqual(rsvped);
+    expect(branches(whereVisibleTo(member, { id: "e1" }, "event", "notify"))).toContainEqual(rsvped);
+    expect(branches(collectionOf({ type: "USER", id: "host-1" }, member, {}, "event") as never)).not.toContainEqual(rsvped);
+  });
+
+  test("an update opens through its event's RSVP", () => {
+    const member = makeViewer({ userId: "viewer-1" });
+    const where = whereVisibleTo(member, { eventId: "e1" }, "post");
+    expect((where.AND[1] as { OR: unknown[] }).OR).toContainEqual({
+      status: "PUBLISHED",
+      event: { rsvps: { some: { userId: { in: ["viewer-1"] } } } },
     });
   });
 
-  test("notify for invite-only is hosts, RSVPs, and invites, not anyone with the link", () => {
-    const member = makeViewer({ userId: "viewer-1", hostedEventIds: ["hosted-1"] });
-    const notify = whereVisibleTo(member, { id: "e1" }, "event", "notify");
-    const extra = (notify.AND[1] as { OR: Array<{ contentVisibility?: string; OR?: unknown }> }).OR
-      .find((clause) => clause.contentVisibility === "INVITE_ONLY");
-    expect(extra).toMatchObject({
+  test("a guest is recognized by their RSVP cookie id", () => {
+    const guest = { ...ANON, guestRsvpIds: ["rsvp-9"] };
+    const where = whereVisibleTo(guest, { id: "e1" }, "event");
+    expect((where.AND[1] as { OR: unknown[] }).OR).toContainEqual({
       status: "PUBLISHED",
-      contentVisibility: "INVITE_ONLY",
-      OR: [
-        { rsvps: { some: { userId: "viewer-1" } } },
-        { invites: { some: { userId: "viewer-1" } } },
-        { id: { in: ["hosted-1"] } },
-      ],
+      rsvps: { some: { id: { in: ["rsvp-9"] }, userId: null } },
     });
   });
 });

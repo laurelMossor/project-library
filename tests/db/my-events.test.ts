@@ -172,7 +172,7 @@ describe("Going and Invited", () => {
 		expect(mine.going).toEqual([]);
 	});
 
-	test("a Followers only event goes hidden once the guest stops following", async () => {
+	test("a Followers only event stays in Going after the guest stops following (§5.2: an RSVP opens it)", async () => {
 		const host = await makeUser();
 		const guest = await makeUser();
 		const follow = await prisma.follow.create({ data: { followerId: guest.id, followingUserId: host.id } });
@@ -181,7 +181,7 @@ describe("Going and Invited", () => {
 		expect(ids((await getMyEvents(await me(guest.id), NOW)).going)).toEqual([event]);
 
 		await prisma.follow.delete({ where: { id: follow.id } });
-		expect((await getMyEvents(await me(guest.id), NOW)).going).toEqual([]);
+		expect(ids((await getMyEvents(await me(guest.id), NOW)).going)).toEqual([event]);
 	});
 });
 

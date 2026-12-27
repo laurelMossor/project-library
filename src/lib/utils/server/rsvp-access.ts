@@ -1,13 +1,18 @@
-// ⚠️ SERVER-ONLY: anonymous RSVP recognition — signed manage links and a per-event cookie.
+// ⚠️ SERVER-ONLY: signed event links and their per-event cookies.
 //
-// GET /events/[id]/rsvp?t= verifies the token and sets the cookie; it never writes RSVP rows.
-// The cookie is ignored when the viewer is signed in (their account RSVP wins).
+// RSVP: GET /events/[id]/rsvp?t= verifies the token and sets the "rsvp" cookie; it never writes
+// RSVP rows. The cookie is ignored when the viewer is signed in (their account RSVP wins).
+//
+// Invite: GET /events/[id]/invite?t= (the link in an invite email) sets the "invite" cookie while
+// the invite is live. It is read signed in or out (`linkedInviteIds`), so someone invited at an
+// address their account doesn't use still gets in. Removing the invite ends it.
 
 import { cookies } from "next/headers";
 import { prisma } from "./prisma";
-import { signRsvpToken, verifyRsvpToken } from "./signed-token";
+import { signInviteToken, signRsvpToken, verifyInviteToken, verifyRsvpToken } from "./signed-token";
 import { eventEndsAt } from "@/lib/utils/event-time";
-import { EVENT_RSVP_WITH_TOKEN } from "@/lib/const/routes";
+import { EVENT_INVITE_WITH_TOKEN, EVENT_RSVP_WITH_TOKEN } from "@/lib/const/routes";
+import { LIVE_EVENT_INVITE } from "./fields";
 import { publicUserEmbedFields } from "./user";
 import type { RsvpItem } from "@/lib/types/rsvp";
 
@@ -60,6 +65,49 @@ export async function setRsvpCookie(eventId: string, rsvpId: string, expires: Da
 
 export async function clearRsvpCookie(eventId: string): Promise<void> {
 	(await cookies()).delete({ name: COOKIE, path: cookiePath(eventId) });
+}
+
+/**
+ * The guest RSVP id this request's cookie names, or null. No DB read: the token is signed.
+ * The browser only sends the cookie on `/events/{id}` paths, so it names that event's RSVP.
+ * Feeds `getViewerContext` (rule 10, "an RSVP keeps the event"); read it nowhere else.
+ */
+export async function recognizedGuestRsvpId(): Promise<string | null> {
+	const raw = (await cookies()).get(COOKIE)?.value;
+	if (!raw) return null;
+	return verifyRsvpToken(raw)?.r ?? null;
+}
+
+const INVITE_COOKIE = "invite";
+
+/** Relative link for an event invite email. It opens the event for whoever holds it, while the invite is live. */
+export function inviteLink(eventId: string, inviteId: string): string {
+	return EVENT_INVITE_WITH_TOKEN(eventId, signInviteToken(eventId, inviteId));
+}
+
+/** The live invite an invite-link token names, with its event's times for the cookie expiry. Null otherwise. */
+export async function recognizeInviteFromToken(eventId: string, token: string | null) {
+	const payload = typeof token === "string" ? verifyInviteToken(token) : null;
+	if (payload?.e !== eventId) return null;
+	return prisma.eventInvite.findFirst({
+		where: { id: payload.i, eventId, ...LIVE_EVENT_INVITE },
+		select: { id: true, event: { select: { eventDateTime: true, eventEndDateTime: true } } },
+	});
+}
+
+export async function setInviteCookie(eventId: string, inviteId: string, expires: Date): Promise<void> {
+	(await cookies()).set(INVITE_COOKIE, signInviteToken(eventId, inviteId), cookieOptions(eventId, expires));
+}
+
+/**
+ * The invite id this request's invite cookie names, or null. No DB read: the token is signed, and
+ * the visibility clause checks the invite is still live. Sent only on `/events/{id}` paths.
+ * Feeds the viewer (`withLinkedInvites` in visibility.ts); read it nowhere else.
+ */
+export async function recognizedInviteId(): Promise<string | null> {
+	const raw = (await cookies()).get(INVITE_COOKIE)?.value;
+	if (!raw) return null;
+	return verifyInviteToken(raw)?.i ?? null;
 }
 
 /**

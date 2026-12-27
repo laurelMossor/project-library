@@ -346,13 +346,21 @@ function pick(columns: Record<string, unknown>, names: readonly string[]): Recor
 	return picked;
 }
 
+/**
+ * Carry a placement or tier change down to the updates. A post's replies copy all of it. An
+ * event's updates copy only where it lives and its tier: they speak as their own author, never
+ * as the event's page, and never show on a profile (§5.5).
+ */
 async function copyToUpdates(tx: Prisma.TransactionClient, next: ContentItem<unknown>, columns: Record<string, unknown>) {
-	if (Object.keys(columns).length === 0) return;
+	const data = next.kind === "post" ? columns : pick(columns, EVENT_UPDATE_COLUMNS);
+	if (Object.keys(data).length === 0) return;
 	const parent = next.kind === "post"
 		? { type: "POST" as const, id: next.id }
 		: { type: "EVENT" as const, ids: [next.id] };
-	for (const where of descendantPostsWhere(parent)) await tx.post.updateMany({ where, data: columns });
+	for (const where of descendantPostsWhere(parent)) await tx.post.updateMany({ where, data });
 }
+
+const EVENT_UPDATE_COLUMNS = ["pageId", "contentVisibility"] as const;
 
 async function assertPublishable(next: ContentItem<object>) {
 	if (next.kind === "post") {
@@ -396,10 +404,10 @@ async function syncEventCreatorHost(
 	if (wasPersonal && !isPersonal) {
 		await revokePermission(current.userId, next.id, ResourceType.EVENT, tx);
 	} else if (!wasPersonal && isPersonal) {
-		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.ADMIN, tx);
+		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.HOST, tx);
 	} else if (isPersonal && current.userId !== next.userId) {
 		await revokePermission(current.userId, next.id, ResourceType.EVENT, tx);
-		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.ADMIN, tx);
+		await grantPermission(next.userId, next.id, ResourceType.EVENT, PermissionRole.HOST, tx);
 	}
 }
 
@@ -433,5 +441,10 @@ export async function saveContentChange<Text extends object>(current: ContentIte
 			asPageId: next.asPageId,
 			isUpdateOrReply: next.isUpdateOrReply,
 		}, actorUserId);
+		// Invites added while it was a draft go out now (§5.7). Dynamic: event.ts imports this file.
+		if (next.kind === "event") {
+			const { sendPendingEventInvites } = await import("./event");
+			await sendPendingEventInvites(next.id);
+		}
 	}
 }

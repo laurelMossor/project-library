@@ -10,22 +10,24 @@ import { DomainError } from "./domain-error";
 import {
 	canEditContent,
 	canModerateContent,
-	contentAuthority,
+	eventAuthority,
 	getResourcePermissions,
-	getSuccessorAdminIds,
+	getUserPermission,
 	grantPermission,
 	lockAdminChanges,
 	revokeAllForResource,
 	revokePermission,
 	wouldRemoveLastAdmin,
 } from "./permission";
+import { canPostToPage } from "@/lib/const/roles";
+import { inviteLink } from "./rsvp-access";
 import { resolveContentPlacement, speakerRef } from "./content-placement";
+import { LIVE_EVENT_INVITE } from "./fields";
 import { createPost } from "./post";
 import { lockEventRsvps } from "./rsvp";
 import { notifyEventAttendees } from "./event-news";
 import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 import { absoluteUrl } from "./url";
-import { EVENT_DETAIL } from "@/lib/const/routes";
 import { after } from "next/server";
 import { sendEventInviteEmails } from "./email/emails";
 import { EMAIL_INVITE_DAILY_CAP } from "@/lib/const/email-invites";
@@ -45,7 +47,6 @@ import { collectionOf, lockContentSetting, requireViewableEvent, whereVisibleTo 
 import { decideContentChange, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type EventText } from "./content-changes";
 import { emitActivity, type EntityRef } from "./activity";
 import { withCanPin } from "./pin";
-import { limitTier, whoIsSpeaking } from "@/lib/const/content-visibility";
 import type { Prisma } from "@prisma/client";
 import type { CardUser } from "@/lib/types/card";
 
@@ -147,11 +148,10 @@ function parseNumber(value: unknown): number | null {
 	return null;
 }
 
+/** The end as sent: none when blank. A bad date stays an invalid Date for `validateEventTimes` to refuse. */
 function parseEndDate(value: EventCreateData["eventEndDateTime"]): Date | null {
 	if (value === undefined || value === null || value === "") return null;
-	const date = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(date.getTime())) throw new DomainError("Event end must be a valid date");
-	return date;
+	return value instanceof Date ? value : new Date(value);
 }
 
 /**
@@ -226,7 +226,7 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 			select: { id: true },
 		});
 		if (!placement.asPageId) {
-			await grantPermission(userId, created.id, ResourceType.EVENT, PermissionRole.ADMIN, tx);
+			await grantPermission(userId, created.id, ResourceType.EVENT, PermissionRole.HOST, tx);
 		}
 		return created;
 	});
@@ -305,41 +305,33 @@ export async function updateEvent(viewer: ViewerContext & { userId: string }, id
 		await prisma.event.update({ where: { id }, data: { reminderSentAt: null } });
 	}
 
+	// `next.text` is already merged, so a cleared place is "" or null here, never the old value.
 	if (live && start && eventNoticeWorthyChange(
-		{ eventDateTime: start, eventEndDateTime: current.text.eventEndDateTime, location: current.text.location ?? "" },
-		{ eventDateTime: nextStart ?? start, eventEndDateTime: next.text.eventEndDateTime ?? current.text.eventEndDateTime, location: next.text.location ?? current.text.location ?? "" },
+		{ eventDateTime: start, location: current.text.location ?? "" },
+		{ eventDateTime: nextStart ?? start, location: next.text.location ?? "" },
 	)) {
 		await notifyEventAttendees("event.changed", id, speakerRef(viewer.userId, viewer.actingPageId), { authorUserId: viewer.userId });
 	}
 }
 
 /**
- * Post a published update on a published event. Hosts only. Notifies attendees after the save.
+ * Post a published update on a published, uncancelled event. Hosts (and whoever may edit the
+ * event). The update is always in its author's own voice (§5.5); `createPost` places it.
+ * Notifies attendees after the save.
  */
 export async function createEventUpdate(
 	viewer: ViewerContext & { userId: string },
 	eventId: string,
 	input: { content: string; title?: string },
 ) {
-	const event = await requireViewableEvent(eventId, viewer);
-	if (!event) throw new DomainError("Event not found", "not_found");
-	if (!(await canEditContent(viewer.userId, contentAuthority({ ...event, eventId: event.id })))) {
-		throw new DomainError("You can only add updates to your own events", "forbidden");
-	}
+	await requireHostedEvent(viewer, eventId, "You can only add updates to your own events");
 	const content = input.content?.trim() ?? "";
 	if (!content) throw new DomainError("Content is required and cannot be empty");
-	const post = await createPost(viewer.userId, {
-		eventId,
-		content,
-		title: input.title,
-		pageId: event.pageId,
-		asPageId: event.asPageId,
-		showOnAuthorProfile: event.showOnAuthorProfile,
-	});
+	const post = await createPost(viewer.userId, { eventId, content, title: input.title });
 	await notifyEventAttendees(
 		"event.update",
 		eventId,
-		speakerRef(viewer.userId, viewer.actingPageId ?? event.asPageId),
+		speakerRef(viewer.userId, null),
 		{ authorUserId: viewer.userId, body: content },
 	);
 	return post;
@@ -351,7 +343,7 @@ export async function createEventUpdate(
 export async function cancelEvent(viewer: ViewerContext & { userId: string }, id: string): Promise<void> {
 	const existing = await requireViewableEvent(id, viewer);
 	if (!existing) throw new DomainError("Event not found", "not_found");
-	if (!(await canModerateContent(viewer.userId, contentAuthority({ ...existing, eventId: existing.id })))) {
+	if (!(await canModerateContent(viewer.userId, eventAuthority(existing)))) {
 		throw new DomainError("You can only cancel events you can moderate", "forbidden");
 	}
 	await prisma.$transaction(async (tx) => {
@@ -378,7 +370,7 @@ export async function cancelEvent(viewer: ViewerContext & { userId: string }, id
 export async function removeEvent(viewer: ViewerContext & { userId: string }, id: string): Promise<void> {
 	const existing = await requireViewableEvent(id, viewer);
 	if (!existing) throw new DomainError("Event not found", "not_found");
-	if (!(await canModerateContent(viewer.userId, contentAuthority({ ...existing, eventId: existing.id })))) {
+	if (!(await canModerateContent(viewer.userId, eventAuthority(existing)))) {
 		throw new DomainError("You can only delete your own events", "forbidden");
 	}
 	await removeStoragePaths(await deleteEvent(id));
@@ -394,14 +386,7 @@ export async function removeEvent(viewer: ViewerContext & { userId: string }, id
 export async function deleteEvent(id: string): Promise<string[]> {
 	return prisma.$transaction(async (tx) => {
 		await lockEventRsvps(id, tx);
-		const row = await tx.event.findUnique({
-			where: { id },
-			select: { status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
-		});
-		const attendeeCount = await tx.rsvp.count({
-			where: { eventId: id, status: { in: [...ATTENDEE_STATUSES] } },
-		});
-		if (row && needsCancelBeforeDelete({ ...row, attendeeCount })) {
+		if ((await eventsNeedingCancel([id], tx)).length > 0) {
 			throw new DomainError("People have RSVPed. Cancel the event so they're told, then delete it.");
 		}
 		const posts = await tx.post.findMany({ where: { eventId: id }, select: { id: true } });
@@ -419,7 +404,30 @@ export async function deleteEvent(id: string): Promise<string[]> {
 }
 
 /**
- * Openable to this viewer, and they host it. Missing / hidden → not_found (never 403).
+ * The events among `eventIds` that can't be deleted until they're cancelled: people are coming
+ * (`needsCancelBeforeDelete`). The one owner of that gate for deleting an event, a page, or an account.
+ */
+export async function eventsNeedingCancel(eventIds: string[], tx: Prisma.TransactionClient): Promise<string[]> {
+	if (eventIds.length === 0) return [];
+	const [events, counts] = await Promise.all([
+		tx.event.findMany({
+			where: { id: { in: eventIds } },
+			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		}),
+		tx.rsvp.groupBy({
+			by: ["eventId"],
+			where: { eventId: { in: eventIds }, status: { in: [...ATTENDEE_STATUSES] } },
+			_count: { _all: true },
+		}),
+	]);
+	const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
+	return events
+		.filter((event) => needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 }))
+		.map((event) => event.id);
+}
+
+/**
+ * Openable to this viewer, and they may act on it as a host. Missing / hidden → not_found (never 403).
  * Then the edit check, so a visible event they don't host is still forbidden.
  */
 async function requireHostedEvent(
@@ -429,34 +437,51 @@ async function requireHostedEvent(
 ) {
 	const event = await requireViewableEvent(eventId, viewer);
 	if (!event) throw new DomainError("Event not found", "not_found");
-	if (!(await canEditContent(viewer.userId, contentAuthority({ ...event, eventId: event.id })))) {
+	if (!(await canEditContent(viewer.userId, eventAuthority(event)))) {
 		throw new DomainError(forbidden, "forbidden");
 	}
 	return event;
 }
 
-/** Move a personal event onto a remaining host's profile, narrowing visibility if needed. */
+/**
+ * Hand a personal event to another host. Only the owner changes (§5.6): the tier stays, and every
+ * update keeps its own author.
+ */
 export async function passPersonalEventTo(
 	eventId: string,
 	successorUserId: string,
 	tx: Prisma.TransactionClient,
 ): Promise<void> {
-	const event = await tx.event.findUnique({
-		where: { id: eventId },
-		select: { userId: true, asPageId: true, pageId: true, contentVisibility: true },
+	await tx.event.updateMany({
+		where: { id: eventId, asPageId: null },
+		data: { userId: successorUserId },
 	});
-	if (!event || event.asPageId) return;
-	const { contentVisibility: setting } = await lockContentSetting(tx, { type: "USER", id: successorUserId });
-	const speaker = whoIsSpeaking({ pageId: event.pageId, asPageId: event.asPageId });
-	const tier = limitTier(event.contentVisibility, speaker, setting);
-	await tx.event.update({
-		where: { id: eventId },
-		data: { userId: successorUserId, contentVisibility: tier },
+}
+
+/**
+ * Who takes over a personal event when `leavingUserId` stops hosting it: the longest-standing
+ * remaining host who may still post where it lives (§5.6). On someone's own profile any host
+ * qualifies. For a member's event on a page, only a host the page lets post there (`canPostToPage`).
+ * Null when nobody qualifies.
+ */
+export async function eventSuccessor(
+	event: { id: string; pageId: string | null },
+	leavingUserId: string,
+	tx: Prisma.TransactionClient,
+): Promise<string | null> {
+	const hosts = await tx.permission.findMany({
+		where: { resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.HOST, userId: { not: leavingUserId } },
+		orderBy: { createdAt: "asc" },
+		select: { userId: true },
 	});
-	await tx.post.updateMany({
-		where: { eventId },
-		data: { userId: successorUserId, contentVisibility: tier },
-	});
+	if (!event.pageId) return hosts[0]?.userId ?? null;
+	const page = await tx.page.findUnique({ where: { id: event.pageId }, select: { allowMemberPosts: true } });
+	if (!page) return null;
+	for (const host of hosts) {
+		const role = await getUserPermission(host.userId, event.pageId, ResourceType.PAGE, tx);
+		if (canPostToPage(role, page.allowMemberPosts)) return host.userId;
+	}
+	return null;
 }
 
 export async function addEventHost(
@@ -471,7 +496,7 @@ export async function addEventHost(
 		where: { userId_resourceId_resourceType: { userId, resourceId: eventId, resourceType: ResourceType.EVENT } },
 	});
 	if (existing) throw new DomainError("That person already hosts this event");
-	await grantPermission(userId, eventId, ResourceType.EVENT, PermissionRole.ADMIN);
+	await grantPermission(userId, eventId, ResourceType.EVENT, PermissionRole.HOST);
 	await emitActivity(
 		"event.host_added",
 		{ type: "USER", id: viewer.userId },
@@ -486,19 +511,28 @@ export async function removeEventHost(
 	eventId: string,
 	userId: string,
 ): Promise<void> {
-	const event = await requireHostedEvent(viewer, eventId, "You can only remove hosts from events you host");
+	await requireHostedEvent(viewer, eventId, "You can only remove hosts from events you host");
 	await prisma.$transaction(async (tx) => {
 		await lockAdminChanges(eventId, ResourceType.EVENT, tx);
+		// Read the owner under the lock: another handoff may have moved it since the gate.
+		const event = await tx.event.findUnique({ where: { id: eventId }, select: { id: true, userId: true, pageId: true, asPageId: true } });
+		if (!event) throw new DomainError("Event not found", "not_found");
 		if (!event.asPageId && await wouldRemoveLastAdmin(eventId, userId, tx, ResourceType.EVENT)) {
 			throw new DomainError("You're the last host. Add another host or cancel the event first.");
 		}
-		await revokePermission(userId, eventId, ResourceType.EVENT, tx);
 		if (!event.asPageId && event.userId === userId) {
-			const successors = await getSuccessorAdminIds([eventId], userId, tx, ResourceType.EVENT);
-			const successor = successors.get(eventId);
-			if (!successor) throw new DomainError("You're the last host. Add another host or cancel the event first.");
+			const successor = await eventSuccessor(event, userId, tx);
+			if (!successor) {
+				const page = event.pageId
+					? await tx.page.findUnique({ where: { id: event.pageId }, select: { name: true } })
+					: null;
+				throw new DomainError(page
+					? `No other host can post to ${page.name}. Add one who can, or cancel the event.`
+					: "You're the last host. Add another host or cancel the event first.");
+			}
 			await passPersonalEventTo(eventId, successor, tx);
 		}
+		await revokePermission(userId, eventId, ResourceType.EVENT, tx);
 	});
 	logAction("event.host_removed", viewer.userId, { eventId, userId });
 }
@@ -539,9 +573,10 @@ export async function listEventHosts(eventId: string): Promise<EventHostList | n
 	return { postedAs, hosts };
 }
 
+/** The host's invite list: live invites only. An email row shows its address, never the account it belongs to. */
 export async function listEventInvites(eventId: string): Promise<EventInviteItem[]> {
 	const rows = await prisma.eventInvite.findMany({
-		where: { eventId },
+		where: { eventId, ...LIVE_EVENT_INVITE },
 		orderBy: { createdAt: "asc" },
 		select: {
 			id: true,
@@ -556,34 +591,55 @@ export async function listEventInvites(eventId: string): Promise<EventInviteItem
 	}));
 }
 
+const inviteSendFields = { id: true, userId: true, email: true, claimedUserId: true, invitedByUserId: true } as const;
+type InviteToSend = Prisma.EventInviteGetPayload<{ select: typeof inviteSendFields }>;
+
+/**
+ * Invite a person (by profile) or an address to an event the viewer hosts (§5.7).
+ * - A cancelled event takes no invites.
+ * - An address that belongs to an account stays an email row, claimed for that account: the host
+ *   only ever sees the address, and the account gets the invite privately.
+ * - Inviting a removed invite again restores it, without sending it twice.
+ * - Nothing is sent on a draft. Publishing sends every waiting invite (`sendPendingEventInvites`).
+ * - The daily email cap counts every email row created, removed ones too.
+ */
 export async function inviteToEvent(
 	viewer: ViewerContext & { userId: string },
 	eventId: string,
 	input: { userId?: string; email?: string },
 ): Promise<void> {
 	const event = await requireHostedEvent(viewer, eventId, "You can only invite people to events you host");
+	if (event.cancelledAt) throw new DomainError("This event was cancelled");
 
-	let userId = typeof input.userId === "string" && input.userId ? input.userId : null;
-	let email = input.email ? normalizeEmail(input.email) : "";
-	if (!userId && email) {
-		if (!validateEmail(email)) throw new DomainError("Enter a valid email");
-		const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-		if (existing) {
-			userId = existing.id;
-			email = "";
-		}
-	} else if (userId) {
-		const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true } });
+	const userId = typeof input.userId === "string" && input.userId ? input.userId : null;
+	const email = !userId && input.email ? normalizeEmail(input.email) : "";
+	let claimedUserId: string | null = null;
+	if (userId) {
+		const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
 		if (!user) throw new DomainError("Person not found", "not_found");
-		email = "";
+	} else if (email) {
+		if (!validateEmail(email)) throw new DomainError("Enter a valid email");
+		claimedUserId = (await prisma.user.findUnique({ where: { email }, select: { id: true } }))?.id ?? null;
 	} else {
 		throw new DomainError("Pick a person or enter an email");
 	}
 
-	const duplicate = await prisma.eventInvite.findFirst({
-		where: { eventId, OR: [...(userId ? [{ userId }] : []), ...(email ? [{ email }] : [])] },
+	// An email row is matched by its address, a profile row by its person, so the reply never
+	// connects an address to an account.
+	const existing = await prisma.eventInvite.findFirst({
+		where: { eventId, ...(userId ? { userId } : { email }) },
+		select: { ...inviteSendFields, cancelledAt: true, notifiedAt: true },
 	});
-	if (duplicate) throw new DomainError("That person is already invited");
+	const published = event.status === "PUBLISHED";
+	if (existing) {
+		if (!existing.cancelledAt) throw new DomainError("That person is already invited");
+		await prisma.eventInvite.update({ where: { id: existing.id }, data: { cancelledAt: null } });
+		if (published && !existing.notifiedAt && await stampInviteSent(existing.id)) {
+			await sendEventInvites(eventId, [existing]);
+		}
+		logAction("event.invite_restored", viewer.userId, { eventId, inviteId: existing.id });
+		return;
+	}
 
 	if (email) {
 		const used = await prisma.eventInvite.count({
@@ -594,45 +650,121 @@ export async function inviteToEvent(
 		}
 	}
 
-	await prisma.eventInvite.create({
-		data: { eventId, userId, email: email || null, invitedByUserId: viewer.userId },
+	const row = await prisma.eventInvite.create({
+		data: {
+			eventId,
+			userId,
+			email: email || null,
+			claimedUserId,
+			invitedByUserId: viewer.userId,
+			notifiedAt: published ? new Date() : null,
+		},
+		select: inviteSendFields,
 	});
-
-	if (userId) {
-		await emitActivity(
-			"event.invited",
-			{ type: "USER", id: viewer.userId },
-			{ type: "USER", id: userId },
-			{ type: NotificationObject.EVENT, id: eventId },
-		);
-	} else if (email) {
-		const [inviter, details] = await Promise.all([
-			prisma.user.findUnique({
-				where: { id: viewer.userId },
-				select: { displayName: true, firstName: true, lastName: true, handle: true },
-			}),
-			prisma.event.findUnique({ where: { id: eventId }, select: { title: true } }),
-		]);
-		const inviterName = inviter ? getUserDisplayName(inviter) : "Someone";
-		const title = details?.title?.trim() || "the event";
-		const url = absoluteUrl(EVENT_DETAIL(event.id));
-		after(async () => {
-			const sent = await sendEventInviteEmails([{ to: email, inviterName, eventTitle: title, url }]);
-			if (!sent.ok) {
-				logAction("event.invite_email_failed", viewer.userId, { eventId, email, error: sent.error });
-			}
-		});
-	}
-	logAction("event.invited", viewer.userId, { eventId, userId, email: email || null });
+	if (published) await sendEventInvites(eventId, [row]);
+	logAction("event.invited", viewer.userId, { eventId, inviteId: row.id, sent: published });
 }
 
+/** Mark one invite as sent. False when another request already sent it. */
+async function stampInviteSent(inviteId: string): Promise<boolean> {
+	const stamped = await prisma.eventInvite.updateMany({
+		where: { id: inviteId, ...LIVE_EVENT_INVITE, notifiedAt: null },
+		data: { notifiedAt: new Date() },
+	});
+	return stamped.count === 1;
+}
+
+/**
+ * Send every live invite this event hasn't sent yet. Runs when the event publishes. Each row is
+ * stamped before it's sent, so publishing twice never sends one twice.
+ */
+export async function sendPendingEventInvites(eventId: string): Promise<void> {
+	const pending = await prisma.eventInvite.findMany({
+		where: { eventId, ...LIVE_EVENT_INVITE, notifiedAt: null },
+		select: inviteSendFields,
+		orderBy: { createdAt: "asc" },
+	});
+	const stamped: InviteToSend[] = [];
+	for (const row of pending) {
+		if (await stampInviteSent(row.id)) stamped.push(row);
+	}
+	await sendEventInvites(eventId, stamped);
+}
+
+/**
+ * Tell already-stamped invitees: a bell for a profile and for the account a claimed address
+ * belongs to, and an email with its signed link for an address. A claimed account that also has a
+ * live profile invite gets one bell, from the profile invite.
+ */
+async function sendEventInvites(eventId: string, rows: InviteToSend[]): Promise<void> {
+	if (rows.length === 0) return;
+	const claimedIds = rows.flatMap((row) => (row.claimedUserId ? [row.claimedUserId] : []));
+	const withProfileInvite = claimedIds.length === 0
+		? new Set<string>()
+		: new Set((await prisma.eventInvite.findMany({
+			where: { eventId, ...LIVE_EVENT_INVITE, userId: { in: claimedIds } },
+			select: { userId: true },
+		})).map((row) => row.userId));
+	for (const row of rows) {
+		const recipient = row.userId
+			?? (row.claimedUserId && !withProfileInvite.has(row.claimedUserId) ? row.claimedUserId : null);
+		if (!recipient) continue;
+		await emitActivity(
+			"event.invited",
+			{ type: "USER", id: row.invitedByUserId },
+			{ type: "USER", id: recipient },
+			{ type: NotificationObject.EVENT, id: eventId },
+		);
+	}
+
+	const emailRows = rows.filter((row): row is InviteToSend & { email: string } => !!row.email);
+	if (emailRows.length === 0) return;
+	const [inviters, details] = await Promise.all([
+		prisma.user.findMany({
+			where: { id: { in: [...new Set(emailRows.map((row) => row.invitedByUserId))] } },
+			select: { id: true, displayName: true, firstName: true, lastName: true, handle: true },
+		}),
+		prisma.event.findUnique({ where: { id: eventId }, select: { title: true } }),
+	]);
+	const nameById = new Map(inviters.map((user) => [user.id, getUserDisplayName(user)]));
+	const eventTitle = details?.title?.trim() || "the event";
+	const emails = emailRows.map((row) => ({
+		to: row.email,
+		inviterName: nameById.get(row.invitedByUserId) ?? "Someone",
+		eventTitle,
+		url: absoluteUrl(inviteLink(eventId, row.id)),
+	}));
+	after(async () => {
+		const sent = await sendEventInviteEmails(emails);
+		if (!sent.ok) logAction("event.invite_email_failed", undefined, { eventId, error: sent.error });
+	});
+}
+
+/**
+ * A new account for `email` claims the event invites waiting on that address, so the person opens
+ * those events signed in on any device, not only where they used the emailed link. Called at signup.
+ */
+export async function claimEventEmailInvites(userId: string, email: string): Promise<void> {
+	await prisma.eventInvite.updateMany({
+		where: { email: normalizeEmail(email), claimedUserId: null, ...LIVE_EVENT_INVITE },
+		data: { claimedUserId: userId },
+	});
+}
+
+/**
+ * Remove an invite: cancel it, keeping the row so the daily email cap still counts it. The person
+ * is no longer told about the event and their signed link stops opening it. An RSVP keeps the event.
+ */
 export async function removeEventInvite(
 	viewer: ViewerContext & { userId: string },
 	eventId: string,
 	inviteId: string,
 ): Promise<void> {
 	await requireHostedEvent(viewer, eventId, "You can only change invites on events you host");
-	const deleted = await prisma.eventInvite.deleteMany({ where: { id: inviteId, eventId } });
-	if (deleted.count === 0) throw new DomainError("Invite not found", "not_found");
+	const cancelled = await prisma.eventInvite.updateMany({
+		where: { id: inviteId, eventId, ...LIVE_EVENT_INVITE },
+		data: { cancelledAt: new Date() },
+	});
+	if (cancelled.count === 0) throw new DomainError("Invite not found", "not_found");
 	logAction("event.invite_removed", viewer.userId, { eventId, inviteId });
 }

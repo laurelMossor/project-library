@@ -5,8 +5,8 @@ const tx = {
 	$queryRaw: vi.fn(),
 	$executeRaw: vi.fn(),
 	post: { findMany: vi.fn() },
-	event: { delete: vi.fn(), findUnique: vi.fn() },
-	rsvp: { count: vi.fn() },
+	event: { delete: vi.fn(), findMany: vi.fn() },
+	rsvp: { groupBy: vi.fn() },
 };
 
 vi.mock("@/lib/utils/server/prisma", () => ({
@@ -37,8 +37,8 @@ import { removeStoragePaths } from "@/lib/utils/server/storage";
 beforeEach(() => {
 	vi.clearAllMocks();
 	tx.post.findMany.mockResolvedValue([{ id: "update-1" }]);
-	tx.event.findUnique.mockResolvedValue({ status: "DRAFT", cancelledAt: null, eventDateTime: new Date(), eventEndDateTime: null });
-	tx.rsvp.count.mockResolvedValue(0);
+	tx.event.findMany.mockResolvedValue([{ id: "event-1", status: "DRAFT", cancelledAt: null, eventDateTime: new Date(), eventEndDateTime: null }]);
+	tx.rsvp.groupBy.mockResolvedValue([]);
 	tx.event.delete.mockResolvedValue({});
 	vi.mocked(detachAllForTargets).mockResolvedValue(["uploads/update.jpg"]);
 });
@@ -57,5 +57,19 @@ describe("deleteEvent", () => {
 		);
 		expect(tx.event.delete).toHaveBeenCalledWith({ where: { id: "event-1" } });
 		expect(removeStoragePaths).not.toHaveBeenCalled();
+	});
+
+	test("a published, upcoming event with people coming is refused, nothing deleted", async () => {
+		tx.event.findMany.mockResolvedValue([{
+			id: "event-1", status: "PUBLISHED", cancelledAt: null,
+			eventDateTime: new Date(Date.now() + 86_400_000), eventEndDateTime: null,
+		}]);
+		tx.rsvp.groupBy.mockResolvedValue([{ eventId: "event-1", _count: { _all: 2 } }]);
+
+		await expect(deleteEvent("event-1")).rejects.toThrow("Cancel the event");
+		expect(tx.rsvp.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+			where: expect.objectContaining({ eventId: { in: ["event-1"] } }),
+		}));
+		expect(tx.event.delete).not.toHaveBeenCalled();
 	});
 });

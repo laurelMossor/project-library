@@ -33,15 +33,13 @@ import { validateEventPublishable } from "@/lib/validations";
 import { uploadAndAttachImage } from "@/lib/utils/image-client";
 import { eventHasContent } from "@/lib/utils/content";
 import { ProfileTag } from "@/lib/components/profile/ProfileTag";
-import { DropdownProfileSelector } from "@/lib/components/profile/DropdownProfileSelector";
+import { DraftPlacementFields } from "@/lib/components/profile/DraftPlacementFields";
+import { AddChip } from "@/lib/components/ui/AddChip";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { MESSAGE_CONVERSATION, EVENTS, PUBLIC_PROFILE } from "@/lib/const/routes";
-import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
-import { PostToSelector } from "@/lib/components/profile/PostToSelector";
-import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { draftTierField, whoIsSpeaking } from "@/lib/const/content-visibility";
+import { draftTierField } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
@@ -51,7 +49,8 @@ import { PostContentArea } from "@/lib/components/layout/PostContentArea";
 import { DashedPlaceholder } from "@/lib/components/ui/DashedPlaceholder";
 import { LocalDate } from "@/lib/components/ui/LocalDate";
 import { CommentSection } from "@/lib/components/comment/CommentSection";
-import { useInlineEditSession, useOnEditingClosed } from "@/lib/hooks/useInlineEditSession";
+import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
+import type { PostItem } from "@/lib/types/post";
 import { useInlineField } from "@/lib/hooks/useInlineField";
 import type { RsvpStatus, RsvpCountSummary, RsvpItem } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
@@ -82,6 +81,12 @@ type EventPageClientProps = {
 	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
 	hosts: EventHostList | null;
 	invites: EventInviteItem[];
+	/** Published and over (computed on the server). Hides the RSVP form, Add to calendar and Cancel event. */
+	ended: boolean;
+	/** How many people a cancellation would tell; null when the viewer can't cancel. */
+	cancelAudience: number | null;
+	/** The event's updates, gated on the server. */
+	updates: PostItem[];
 };
 
 /**
@@ -107,20 +112,24 @@ function EventPageContent({
 	postedOn,
 	hosts,
 	invites,
+	ended,
+	cancelAudience,
+	updates,
 }: Omit<EventPageClientProps, "comments" | "commentVoices">) {
 	const router = useRouter();
-	const { currentUser } = useActiveProfile();
 	const editSession = useInlineEditSession();
 	const { run: saveEvent } = useAction(updateEventAction);
 	const { run: removeEvent } = useAction(deleteEventAction);
 	const { run: cancel, pending: cancelling, error: cancelError } = useAction(cancelEventAction);
 	const [editingField, setEditingField] = useState<string | null>(null);
 	const [cancelOpen, setCancelOpen] = useState(false);
-	const [updatesReloadKey, setUpdatesReloadKey] = useState(0);
+	const [composing, setComposing] = useState(false);
 
 	const isDraft = event.status === "DRAFT";
 	const isPublished = event.status === "PUBLISHED";
 	const isCancelled = Boolean(event.cancelledAt);
+	// Taking RSVPs: published, not cancelled, not over.
+	const rsvpOpen = isPublished && !isCancelled && !ended;
 	const attendeeCount = (rsvpCounts?.going ?? 0) + (rsvpCounts?.maybe ?? 0) + (rsvpCounts?.waitlist ?? 0);
 	const mustCancelBeforeDelete = needsCancelBeforeDelete({
 		status: event.status,
@@ -152,10 +161,6 @@ function EventPageContent({
 	const { value: lngValue, setValue: setLng } = useInlineField<number | null>("longitude", event.longitude);
 	const { value: visibility, setValue: setVisibility } = useInlineField<ContentVisibility>("contentVisibility", event.contentVisibility);
 	const { value: capacity, setValue: setCapacity } = useInlineField<number | null>("capacity", event.capacity ?? null);
-
-	// Close any open field when editing ends (cancel reverts values automatically
-	// because dirtyFields clears and useInlineField reads from it).
-	useOnEditingClosed(() => setEditingField(null));
 
 	// Drop out of edit mode when the event transitions to PUBLISHED
 	useEffect(() => {
@@ -254,42 +259,42 @@ function EventPageContent({
 					canEdit={canEdit && isEditing}
 				/>
 
-				{/* Organizer info + actions */}
+				{/* Add to calendar + Share, right under the time */}
+				{isPublished && (
+					<div className="flex flex-wrap gap-3 items-center">
+						{rsvpOpen && <AddToCalendar event={event} />}
+						<ShareButton title={event.title || undefined} />
+					</div>
+				)}
+
+				{/* Hosts (in the author's place) + actions */}
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-					<div className="flex-1">
-						{canEdit && isDraft ? (
-							<div className="space-y-2">
-								<DropdownProfileSelector
-									label="Posting as"
-									hint="Pages you can manage"
-									value={event.asPageId ?? null}
-									content={{ kind: "event", id: event.id }}
-									unavailableReason={(pageId) =>
-										pageId === null && currentUser && event.userId !== currentUser.id
-											? "Only the person who started this draft can post it as themselves."
-											: null
-									}
-								/>
-								{event.asPageId ? (
-									<p className="text-xs text-dusty-grey">Posts as {event.page?.name ?? "this page"} go on its page.</p>
-								) : (
-									<PostToSelector
-										pageId={event.pageId}
-										showOnProfile={!event.pageId || event.showOnAuthorProfile}
-										onChange={handlePostTo}
-									/>
-								)}
-								{postedOn && (
-									<ContentVisibilityPicker
-										value={visibility}
-										onChange={setVisibility}
-										postedOn={postedOn}
-										speaker={whoIsSpeaking({ pageId: event.pageId, asPageId: event.asPageId ?? null })}
-										kind="event"
-									/>
-								)}
-							</div>
-						) : (
+					<div className="flex-1 space-y-2">
+						{canEdit && isDraft && (
+							<DraftPlacementFields
+								content={{ kind: "event", id: event.id }}
+								draft={{
+									userId: event.userId,
+									asPageId: event.asPageId ?? null,
+									pageId: event.pageId,
+									showOnAuthorProfile: event.showOnAuthorProfile,
+									page: event.page ?? null,
+								}}
+								onPostTo={handlePostTo}
+								visibility={visibility}
+								onVisibilityChange={setVisibility}
+								postedOn={postedOn}
+							/>
+						)}
+						{hosts ? (
+							<EventHosts
+								eventId={event.id}
+								hosts={hosts}
+								canEdit={canEdit && isEditing}
+								placedIn={placedIn}
+								hidePostedAs={canEdit && isDraft}
+							/>
+						) : !(canEdit && isDraft) && (
 							<ProfileTag
 								entity={voice}
 								size="md"
@@ -304,8 +309,6 @@ function EventPageContent({
 					</div>
 
 					<div className="flex flex-wrap gap-3 items-center">
-						{isPublished && <ShareButton title={event.title || undefined} />}
-						{isPublished && !isCancelled && <AddToCalendar event={event} />}
 						{isCancelled && (
 							<span className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-novel-red border border-novel-red rounded-full">
 								Cancelled
@@ -320,11 +323,6 @@ function EventPageContent({
 							</Link>
 						)}
 						<TierLabel tier={event.contentVisibility} canEdit={canEdit} />
-						{canEdit && isPublished && (
-							<span className="px-3 py-1 text-xs font-semibold text-moss-green border border-melon-green rounded-full">
-								Live
-							</span>
-						)}
 					</div>
 				</div>
 
@@ -367,6 +365,15 @@ function EventPageContent({
 					}
 				/>
 				)}
+
+				{/* Updates: hosts post from "+ Add update"; the list renders on the server */}
+				{/* No updates on a cancelled event (§5.9). */}
+				{canEdit && isPublished && !event.cancelledAt && (
+					composing
+						? <EventUpdateComposer eventId={event.id} onDone={() => setComposing(false)} />
+						: <div><AddChip onClick={() => setComposing(true)}>Add update</AddChip></div>
+				)}
+				<PostsList posts={updates} canModerate={canModerate} />
 
 				{/* Location */}
 				<InlineEditable
@@ -437,13 +444,11 @@ function EventPageContent({
 								min={1}
 								max={10000}
 								value={capacity ?? ""}
+								// Pass what was typed through: the server refuses 2.5 or 0 with a message,
+								// instead of the field quietly becoming "No limit".
 								onChange={(e) => {
 									const raw = e.target.value;
-									if (raw === "") setCapacity(null);
-									else {
-										const n = Number(raw);
-										setCapacity(Number.isInteger(n) ? n : null);
-									}
+									setCapacity(raw === "" ? null : Number(raw));
 								}}
 								placeholder="No limit"
 								className="w-full text-lg font-medium text-rich-brown border-b border-rich-brown/20 pb-1 focus:outline-none focus:border-rich-brown bg-transparent"
@@ -460,11 +465,14 @@ function EventPageContent({
 					</div>
 				)}
 
-				{/* RSVP section (published, uncancelled events only) */}
+				{/* RSVP section: counts while not cancelled (an ended event keeps them), the form while open */}
 				{isPublished && !isCancelled && (
 					<div className="space-y-4">
 						{rsvpCounts && <RsvpCounts counts={rsvpCounts} />}
+						{rsvpOpen && (
 						<RsvpForm
+							// "Not you?" clears the cookie; the new key remounts a blank form.
+							key={memberUser?.id ?? initialEmail ?? "new"}
 							eventId={event.id}
 							initialName={initialName}
 							initialEmail={initialEmail}
@@ -476,6 +484,7 @@ function EventPageContent({
 							spotsLeft={rsvpCounts?.spotsLeft}
 							waitlistPosition={waitlistPosition}
 						/>
+						)}
 					</div>
 				)}
 
@@ -490,15 +499,9 @@ function EventPageContent({
 					onCancel={() => setEditingField(null)}
 				/>
 
-				{/* Posts / updates */}
-				{canEdit && isPublished && (
-					<EventUpdateComposer eventId={event.id} onPosted={() => setUpdatesReloadKey((n) => n + 1)} />
-				)}
-				<PostsList collectionId={event.id} collectionType="event" reloadKey={updatesReloadKey} />
-
-				{hosts && <EventHosts eventId={event.id} hosts={hosts} canEdit={canEdit} />}
-				{canEdit && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
-					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} />
+				{/* A cancelled event takes no invites (§5.9). */}
+				{canEdit && !event.cancelledAt && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
+					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} isDraft={isDraft} />
 				)}
 
 				{/* Attendee list (owner only) */}
@@ -507,7 +510,7 @@ function EventPageContent({
 				{/* Footer actions */}
 				{(canEdit || canModerate) && (
 					<div className="flex flex-wrap gap-3 items-center pt-4 border-t border-soft-grey">
-						{canModerate && isPublished && !isCancelled && (
+						{canModerate && rsvpOpen && (
 							<button
 								type="button"
 								onClick={() => setCancelOpen(true)}
@@ -557,18 +560,26 @@ function EventPageContent({
 					<ConfirmModal
 						title={`Cancel ${event.title || "this event"}?`}
 						confirmLabel="Cancel event"
+						cancelLabel="Nevermind"
 						busy={cancelling}
 						error={cancelError}
 						onConfirm={async () => {
 							const result = await cancel({ id: event.id });
-							if (result.ok) setCancelOpen(false);
+							if (result.ok) {
+								setCancelOpen(false);
+								// A cancelled event can't be edited: drop any open edits and the save bar.
+								editSession?.cancelAll();
+								setIsEditing(false);
+							}
 						}}
 						onClose={() => setCancelOpen(false)}
 					>
 						<p>
-							{attendeeCount === 1
-								? "1 person will be told. This can't be undone."
-								: `${attendeeCount} people will be told. This can't be undone.`}
+							{!cancelAudience
+								? "Nobody has RSVPed yet. This can't be undone."
+								: cancelAudience === 1
+									? "1 person will be told. This can't be undone."
+									: `${cancelAudience} people will be told. This can't be undone.`}
 						</p>
 					</ConfirmModal>
 				)}
@@ -597,6 +608,9 @@ export function EventPageClient({
 	postedOn,
 	hosts,
 	invites,
+	ended,
+	cancelAudience,
+	updates,
 }: EventPageClientProps) {
 	const { run: saveEvent } = useAction(updateEventAction);
 	const [back, setBack] = useState({ href: EVENTS, label: "Back to Events" });
@@ -632,7 +646,7 @@ export function EventPageClient({
 						longitude: current.longitude as number | null,
 						tags: current.tags as string[],
 					}).valid}
-					publishHint="Add a name, a description, and a future date to publish"
+					publishHint="Add a name, a description, a time zone, and a future date to publish"
 				>
 					<EventPageContent
 						event={event}
@@ -652,6 +666,9 @@ export function EventPageClient({
 						postedOn={postedOn}
 						hosts={hosts}
 						invites={invites}
+						ended={ended}
+						cancelAudience={cancelAudience}
+						updates={updates}
 					/>
 				</InlineEditSession>
 			</ContentCard>

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ContentVisibility } from "@prisma/client";
 import {
+  AUDIENCE_ORDER,
   CONTENT_TIERS,
   allowedContentSetting,
   carryTierOver,
@@ -125,6 +126,31 @@ describe("isTierAllowed and allowedContentSetting", () => {
   test("invite-only is allowed on an event and is not a profile Content Visibility", () => {
     expect(isTierAllowed("INVITE_ONLY", "PROFILE_ITSELF", "LISTED")).toBe(true);
     expect(isTierAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "LISTED")).toBe(true);
+  });
+
+  // Finding 2's decision (§5.1): anyone may make an invite-only event, a member on a
+  // Followers-only page too, because Invite only reaches fewer people than the page does.
+  test("a member may make an invite-only event on a Followers-only page", () => {
+    expect(isTierAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(true);
+  });
+});
+
+describe("the tier table", () => {
+  const tiers = Object.entries(CONTENT_TIERS) as [ContentVisibility, (typeof CONTENT_TIERS)[ContentVisibility]][];
+
+  test("each tier's audience is no wider than the one before it, so the order compares audiences", () => {
+    const byOrder = [...tiers].sort(([, a], [, b]) => a.order - b.order);
+    for (let i = 1; i < byOrder.length; i++) {
+      expect(
+        AUDIENCE_ORDER.indexOf(byOrder[i][1].audience),
+        `${byOrder[i][0]} reaches more people than ${byOrder[i - 1][0]}`,
+      ).toBeGreaterThanOrEqual(AUDIENCE_ORDER.indexOf(byOrder[i - 1][1].audience));
+    }
+    expect(byOrder.at(-1)?.[0]).toBe("INVITE_ONLY");
+  });
+
+  test("the locked stub shows for exactly Followers only and Invite only", () => {
+    expect(tiers.filter(([, tier]) => tier.lockedStub).map(([name]) => name).sort()).toEqual(["FOLLOWERS_ONLY", "INVITE_ONLY"]);
   });
 
   test("who is speaking is posting-as, not a role", () => {

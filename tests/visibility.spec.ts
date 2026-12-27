@@ -17,7 +17,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { STORAGE_STATE } from "./helpers/auth";
-import { startDraft, CONTENT } from "./helpers/content";
+import { startDraft, CONTENT, expectPublished, openAdvancedOptions } from "./helpers/content";
 import { switchToPage, switchToPersonal } from "./helpers/profile";
 
 const SEARCH_BOX = "Search by name or handle...";
@@ -162,6 +162,7 @@ async function fillDraft(page: Page, kind: "post" | "event", title: string) {
 }
 
 async function chooseVisibility(page: Page, next: RegExp) {
+  await openAdvancedOptions(page);
   await page.getByText("Who can see this", { exact: true }).locator("xpath=../..").getByRole("button").click();
   await page.getByRole("radio", { name: next }).click();
 }
@@ -179,7 +180,7 @@ test.describe("a draft's visibility", () => {
       await chooseVisibility(page, /Followers only/);
       await fillDraft(page, "post", title);
       await page.getByRole("button", { name: "Save and publish" }).click();
-      await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+      await expectPublished(page);
       const url = page.url();
 
       await page.goto("/explore");
@@ -213,6 +214,7 @@ test.describe("a draft's visibility", () => {
 
       await postingAs(page).click();
       await page.getByRole("option", { name: /Sam Example/ }).click();
+      await openAdvancedOptions(page);
       await expect(page.getByText("Who can see this", { exact: true }).locator("xpath=../..").getByRole("button")).toHaveText(/Followers only/, { timeout: 15_000 });
 
       await page.getByRole("button", { name: "Delete Post" }).click();
@@ -239,7 +241,7 @@ test.describe("a draft's visibility", () => {
         await chooseVisibility(page, /^Listed/);
         await fillDraft(page, "event", title);
         await page.getByRole("button", { name: "Save and publish" }).click();
-        await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+        await expectPublished(page);
         const url = page.url();
 
         const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
@@ -277,7 +279,7 @@ test.describe("a draft's visibility", () => {
       await chooseVisibility(page, /^Unlisted/);
       await fillDraft(page, "event", title);
       await page.getByRole("button", { name: "Save and publish" }).click();
-      await expect(page.getByText("Live")).toBeVisible({ timeout: 15_000 });
+      await expectPublished(page);
       const url = page.url();
 
       const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });

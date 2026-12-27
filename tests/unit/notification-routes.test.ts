@@ -181,6 +181,16 @@ describe("getNotificationsForUser — object-title visibility gate", () => {
 });
 
 describe("createOrUpdateRsvp create-detection", () => {
+	beforeEach(() => {
+		tx.event.findUnique.mockResolvedValue({
+			status: "PUBLISHED",
+			capacity: null,
+			cancelledAt: null,
+			eventDateTime: new Date("2099-01-01T18:00:00Z"),
+			eventEndDateTime: null,
+		} as never);
+	});
+
 	test("returns created=true for a brand-new RSVP", async () => {
 		tx.rsvp.findUnique.mockResolvedValue(null as never);
 		tx.rsvp.findFirst.mockResolvedValue(null as never);

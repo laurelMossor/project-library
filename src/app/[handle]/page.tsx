@@ -31,9 +31,8 @@ import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
 import { countPageMembers } from "@/lib/utils/server/permission";
 import { canPostToPage } from "@/lib/const/roles";
-import { canManageFromProfile, canViewMemberList, getViewerContext, isViewerProfile, profileRef, resolveProfileAccess } from "@/lib/utils/server/visibility";
-import { getFollowState } from "@/lib/utils/server/follow";
-import type { FollowState } from "@/lib/actions/follow";
+import { canManageFromProfile, canViewMemberList, getViewerContext, isViewerProfile, resolveProfileAccess } from "@/lib/utils/server/visibility";
+import { followStateFor } from "@/lib/utils/server/follow";
 import { ProfileCollectionSection } from "@/lib/components/collection/ProfileCollectionSection";
 import { CenteredLayout } from "@/lib/components/layout/CenteredLayout";
 import { ProfileBody } from "@/lib/components/profile/ProfileBody";
@@ -232,15 +231,4 @@ export default async function HandleProfilePage({ params }: Props) {
 	// Structurally impossible: a Handle row must have either userId or pageId.
 	// Belt-and-suspenders 404 in case of data corruption.
 	notFound();
-}
-
-/** The Follow label for the profile the viewer is on. Hidden on their own profile. */
-async function followStateFor(
-	viewer: Awaited<ReturnType<typeof getViewerContext>>,
-	type: "USER" | "PAGE",
-	id: string,
-): Promise<FollowState | undefined> {
-	const follower = profileRef(viewer);
-	if (!follower || isViewerProfile(viewer, { type, id })) return undefined;
-	return getFollowState(follower, { type, id });
 }

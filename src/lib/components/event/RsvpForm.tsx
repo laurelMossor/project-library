@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { submitRsvpAction, clearAnonymousRsvpAction } from "@/lib/actions/rsvp";
+import { submitRsvpAction, clearAnonymousRsvpAction, removeAnonymousRsvpAction } from "@/lib/actions/rsvp";
 import { useAction } from "@/lib/hooks/useAction";
+import { fitsAtCapacity, partySize } from "@/lib/utils/waitlist";
 import { RsvpIdentityChip } from "@/lib/components/event/RsvpIdentityChip";
 import type { RsvpStatus } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
@@ -53,11 +54,16 @@ export function RsvpForm({
 	const [editing, setEditing] = useState(false);
 	const { run: submitRsvp, pending: submitting, error } = useAction(submitRsvpAction);
 	const { run: clearAnon, pending: clearing } = useAction(clearAnonymousRsvpAction);
+	const { run: removeGuestRsvp, pending: removing, error: removeError } = useAction(removeAnonymousRsvpAction);
 
 	const savedStatus = existingRsvpStatus;
 
+	// Room for one but not two: someone not yet Going can't bring a +1. (Full events go to the waitlist.)
+	const plusOneBlocked =
+		savedStatus !== "GOING" && spotsLeft != null && spotsLeft > 0 && !fitsAtCapacity(spotsLeft, 0, partySize(1));
+
 	const guestsPayload =
-		status === "GOING" && bringingPlusOne ? [{ name: guestName.trim() || undefined }] : [];
+		status === "GOING" && bringingPlusOne && !plusOneBlocked ? [{ name: guestName.trim() || undefined }] : [];
 
 	const payloadFor = (next: RsvpStatus) =>
 		memberUser
@@ -118,17 +124,20 @@ export function RsvpForm({
 					>
 						Change response
 					</button>
-					{savedStatus !== "CANT_MAKE_IT" && (
+					{(!memberUser || savedStatus !== "CANT_MAKE_IT") && (
 						<button
 							type="button"
-							onClick={() => void submitRsvp(payloadFor("CANT_MAKE_IT"))}
-							disabled={submitting}
+							onClick={() =>
+								void (memberUser ? submitRsvp(payloadFor("CANT_MAKE_IT")) : removeGuestRsvp({ eventId }))
+							}
+							disabled={submitting || removing}
 							className="text-sm text-gray-500 underline underline-offset-2 hover:text-rich-brown"
 						>
 							Remove my RSVP
 						</button>
 					)}
 				</div>
+				{(error || removeError) && <p className="mt-3 text-sm text-alert-red">{error || removeError}</p>}
 			</div>
 		);
 	}
@@ -198,10 +207,11 @@ export function RsvpForm({
 			{/* Single plus-one */}
 			{/* TODO: migrate this checkbox to forms/Checkbox.tsx */}
 			<div className="space-y-2">
-				<label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
+				<label className={`flex items-center gap-2 text-sm text-gray-600 ${plusOneBlocked ? "opacity-50" : "cursor-pointer"}`}>
 					<input
 						type="checkbox"
-						checked={bringingPlusOne}
+						checked={bringingPlusOne && !plusOneBlocked}
+						disabled={plusOneBlocked}
 						onChange={(e) => {
 							setBringingPlusOne(e.target.checked);
 							if (!e.target.checked) setGuestName("");
@@ -210,7 +220,8 @@ export function RsvpForm({
 					/>
 					Bringing a +1?
 				</label>
-				{bringingPlusOne && (
+				{plusOneBlocked && <p className="pl-6 text-xs text-dusty-grey">Only one spot left</p>}
+				{bringingPlusOne && !plusOneBlocked && (
 					<div className="flex items-center gap-2 pl-6">
 						<input
 							type="text"

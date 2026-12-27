@@ -49,20 +49,26 @@ export function needsCancelBeforeDelete(event: {
 	return event.attendeeCount > 0;
 }
 
-const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** How far ahead the reminder goes out. The reminder sweep and the reminder reset share this. */
+export const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** True when a start move should clear `reminderSentAt` so the 24h reminder can fire again. */
 export function shouldClearEventReminder(nextStart: Date | string, now = new Date()): boolean {
 	return toDate(nextStart).getTime() - now.getTime() > REMINDER_WINDOW_MS;
 }
 
-/** Start or end (to the minute) or the location text changed. Coordinates alone don't count. */
+/**
+ * Does this edit tell attendees ("event changed")? VISIBILITY_RULES §5.8.
+ * - A moved start (to the minute): yes.
+ * - A changed or cleared place (the location text): yes. Coordinates alone don't count.
+ * - The end time, added, moved or removed: never. Attendees plan around when and where it starts.
+ * Callers pass the saved values, so a cleared field arrives as "" or null, not the old value.
+ */
 export function eventNoticeWorthyChange(
-	before: { eventDateTime: Date | string; eventEndDateTime?: Date | string | null; location: string },
-	after: { eventDateTime: Date | string; eventEndDateTime?: Date | string | null; location: string },
+	before: { eventDateTime: Date | string; location: string },
+	after: { eventDateTime: Date | string; location: string },
 ): boolean {
 	return toMinute(before.eventDateTime) !== toMinute(after.eventDateTime)
-		|| toMinute(before.eventEndDateTime) !== toMinute(after.eventEndDateTime)
 		|| before.location.trim() !== after.location.trim();
 }
 

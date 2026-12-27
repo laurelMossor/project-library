@@ -2,17 +2,17 @@
 // anonymous RSVPs via after() email, the same split notifyPageActivity uses for pages.
 
 import { after } from "next/server";
-import { NotificationObject } from "@prisma/client";
+import { NotificationObject, type Prisma, type RsvpStatus } from "@prisma/client";
 import { emitActivity, type ActorRef, type ActivityOptions } from "./activity";
 import { prisma } from "./prisma";
-import { requireViewableEvent, UNAUTHED_VIEWER } from "./visibility";
 import { sendEventEmails } from "./email/emails";
 import { logAction } from "./log";
 import { absoluteUrl } from "./url";
 import { API_EVENT_CALENDAR_WITH_TOKEN, EVENT_DETAIL } from "@/lib/const/routes";
 import { signCalendarToken } from "./signed-token";
 import { rsvpManageLink } from "./rsvp-access";
-import { formatEventWhen } from "@/lib/utils/event-time";
+import { formatEventWhen, hasEnded, REMINDER_WINDOW_MS } from "@/lib/utils/event-time";
+import { eventEmailSelect } from "./fields";
 import { googleCalendarUrl } from "@/lib/utils/event-calendar";
 import { DEFAULT_EVENT_TIMEZONE } from "@/lib/utils/datetime";
 import { AUDIENCE_RSVP_STATUSES, type EventAudience } from "@/lib/const/rsvp";
@@ -20,67 +20,91 @@ import type { EventEmailKind, EventEmailProps } from "./email/templates/EventEma
 
 const DELETED_EMAIL_SUFFIX = "@deleted.invalid";
 
-const NEWS: Record<string, { kind: EventEmailKind; audience: EventAudience; viewGated: boolean }> = {
-	"event.update": { kind: "update", audience: "ATTENDEES", viewGated: true },
-	"event.changed": { kind: "changed", audience: "ATTENDEES", viewGated: true },
-	"event.cancelled": { kind: "cancelled", audience: "ATTENDEES", viewGated: false },
-	"event.reminder": { kind: "reminder", audience: "GOING", viewGated: true },
+// Every attendee hears its event's news, whatever the event's tier: an RSVP keeps the event
+// (VISIBILITY_RULES rule 10). Members are still gated through NOTIFICATION_POLICY.
+const NEWS: Record<string, { kind: EventEmailKind; audience: EventAudience }> = {
+	"event.update": { kind: "update", audience: "ATTENDEES" },
+	"event.changed": { kind: "changed", audience: "ATTENDEES" },
+	"event.cancelled": { kind: "cancelled", audience: "ATTENDEES" },
+	"event.reminder": { kind: "reminder", audience: "GOING" },
 };
 
-const newsEventSelect = {
-	id: true,
-	title: true,
-	eventDateTime: true,
-	eventEndDateTime: true,
-	eventTimezone: true,
-	location: true,
-} as const;
+type EmailEvent = Prisma.EventGetPayload<{ select: typeof eventEmailSelect }>;
+type EmailRsvp = { id: string; email: string; userId: string | null; status?: RsvpStatus; name?: string | null };
 
-function eventEmail(
+/**
+ * One event email to one RSVP. Owns the rules every event email follows:
+ * - a guest's event link is their signed manage link, so it recognizes them on the event page;
+ * - calendar links only while the event is open and they're Going or Maybe;
+ * - the Change your RSVP line (or the member's note) only while the event is open;
+ * - "Hi {name}," on confirmations and spot-opened emails.
+ */
+export function eventEmailFor(
 	kind: EventEmailKind,
-	event: {
-		id: string;
-		title: string | null;
-		eventDateTime: Date;
-		eventEndDateTime: Date | null;
-		eventTimezone: string | null;
-		location: string;
-	},
-	rsvp: { id: string; email: string; userId: string | null },
-	body?: string,
+	event: EmailEvent,
+	rsvp: EmailRsvp,
+	extra?: { body?: string; waitlistPosition?: number },
 ): EventEmailProps & { to: string } {
 	const title = event.title?.trim() || "the event";
 	const tz = event.eventTimezone || DEFAULT_EVENT_TIMEZONE;
-	const eventUrl = absoluteUrl(EVENT_DETAIL(event.id));
-	const calendar = kind !== "cancelled";
+	const signed = rsvp.userId ? null : absoluteUrl(rsvpManageLink(event.id, rsvp.id));
+	const eventUrl = signed ?? absoluteUrl(EVENT_DETAIL(event.id));
+	const open = !event.cancelledAt && !hasEnded(event.eventDateTime, event.eventEndDateTime);
+	const calendar = open && rsvp.status !== "CANT_MAKE_IT" && rsvp.status !== "WAITLIST";
 	const calendarToken = calendar ? signCalendarToken(event.id) : null;
+	const named = kind === "confirmation" || kind === "spot_opened";
 	return {
 		to: rsvp.email,
 		kind,
+		...(rsvp.status ? { status: rsvp.status } : {}),
 		eventTitle: title,
 		when: formatEventWhen(event.eventDateTime, event.eventEndDateTime, tz),
 		location: event.location,
 		eventUrl,
-		body: body ?? null,
+		name: named ? rsvp.name ?? null : null,
+		body: extra?.body ?? null,
+		waitlistPosition: extra?.waitlistPosition,
 		googleUrl: calendar
 			? googleCalendarUrl({
 				title,
 				location: event.location,
 				start: event.eventDateTime,
 				end: event.eventEndDateTime,
-				url: eventUrl,
+				url: absoluteUrl(EVENT_DETAIL(event.id)),
 			})
 			: null,
 		icsUrl: calendarToken ? absoluteUrl(API_EVENT_CALENDAR_WITH_TOKEN(event.id, calendarToken)) : null,
-		manageUrl: rsvp.userId ? null : absoluteUrl(rsvpManageLink(event.id, rsvp.id)),
-		isMember: !!rsvp.userId,
+		manageUrl: open ? signed : null,
+		isMember: open && !!rsvp.userId,
+	};
+}
+
+/** RSVPs an audience reaches: its statuses, minus deleted accounts' scrubbed addresses. */
+function attendeeRsvpWhere(eventId: string, audience: Exclude<EventAudience, "HOSTS">): Prisma.RsvpWhereInput {
+	return {
+		eventId,
+		status: { in: [...AUDIENCE_RSVP_STATUSES[audience]] },
+		NOT: { email: { endsWith: DELETED_EMAIL_SUFFIX } },
 	};
 }
 
 /**
+ * How many people a cancellation tells: every attendee but the person cancelling.
+ * The OR keeps guest rows, which a bare `userId != x` drops in SQL (NULL never compares).
+ */
+export function countCancellationAudience(eventId: string, cancellerUserId: string): Promise<number> {
+	return prisma.rsvp.count({
+		where: {
+			...attendeeRsvpWhere(eventId, "ATTENDEES"),
+			OR: [{ userId: null }, { userId: { not: cancellerUserId } }],
+		},
+	});
+}
+
+/**
  * Notify members (bell + digest) and anonymous attendees (one-shot email) about an event
- * moment. Never throws. Skips @deleted.invalid addresses. View-gated kinds skip anonymous
- * mail when an unauthenticated visitor couldn't open the event.
+ * moment. Never throws. Skips @deleted.invalid addresses. Guests hear every kind whatever the
+ * event's tier, because an RSVP keeps the event (rule 10).
  */
 export async function notifyEventAttendees(
 	action: string,
@@ -94,28 +118,17 @@ export async function notifyEventAttendees(
 		await emitActivity(action, actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId }, extra);
 
 		if (news.audience === "HOSTS") return;
-		const statuses = [...AUDIENCE_RSVP_STATUSES[news.audience]];
 		const anonymous = await prisma.rsvp.findMany({
-			where: {
-				eventId,
-				userId: null,
-				status: { in: statuses },
-				NOT: { email: { endsWith: DELETED_EMAIL_SUFFIX } },
-			},
-			select: { id: true, email: true, userId: true },
+			where: { ...attendeeRsvpWhere(eventId, news.audience), userId: null },
+			select: { id: true, email: true, userId: true, status: true },
 		});
 		if (anonymous.length === 0) return;
 
-		if (news.viewGated) {
-			const open = await requireViewableEvent(eventId, UNAUTHED_VIEWER);
-			if (!open) return;
-		}
-
-		const event = await prisma.event.findUnique({ where: { id: eventId }, select: newsEventSelect });
+		const event = await prisma.event.findUnique({ where: { id: eventId }, select: eventEmailSelect });
 		if (!event) return;
 		const body = extra?.body;
 		after(async () => {
-			const sent = await sendEventEmails(anonymous.map((rsvp) => eventEmail(news.kind, event, rsvp, body)));
+			const sent = await sendEventEmails(anonymous.map((rsvp) => eventEmailFor(news.kind, event, rsvp, { body })));
 			if (!sent.ok) {
 				logAction("event.news_email_failed", undefined, { eventId, action, error: sent.error });
 			}
@@ -124,8 +137,6 @@ export async function notifyEventAttendees(
 		logAction("event.news_failed", undefined, { eventId, action, error: String(err) });
 	}
 }
-
-const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Claim published, uncancelled events whose start is within the next 24 hours and

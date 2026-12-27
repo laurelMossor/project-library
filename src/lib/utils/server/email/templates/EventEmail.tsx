@@ -1,4 +1,5 @@
 import { Heading, Link, Text } from "@react-email/components";
+import type { RsvpStatus } from "@prisma/client";
 import { Layout, brand } from "./Layout";
 
 // One template for every event email sent to an address: confirmation, spot opened,
@@ -13,21 +14,22 @@ export type EventEmailKind =
 	| "cancelled"
 	| "reminder";
 
-export type EventEmailStatus = "GOING" | "MAYBE" | "CANT_MAKE_IT" | "WAITLIST";
-
 export interface EventEmailProps {
 	kind: EventEmailKind;
 	eventTitle: string;
 	when: string;
 	location?: string | null;
+	/** The event page. For a guest, the signed link that recognizes them there. */
 	eventUrl: string;
-	/** Google calendar URL. Omitted on waitlist and cancellation emails. */
+	/** Who it's for ("Hi {name},"). Set on confirmation and spot-opened emails. */
+	name?: string | null;
+	/** Google calendar URL. The calendar line shows only when both calendar URLs are set. */
 	googleUrl?: string | null;
-	/** .ics download URL (signed calendar token). Omitted on waitlist and cancellation emails. */
+	/** .ics download URL (signed calendar token). */
 	icsUrl?: string | null;
 	/** Extra body (an update's text, or what changed). */
 	body?: string | null;
-	status?: EventEmailStatus;
+	status?: RsvpStatus;
 	waitlistPosition?: number;
 	/** Anonymous manage link. Members get a "change it on the event page" line instead. */
 	manageUrl?: string | null;
@@ -63,19 +65,15 @@ export function eventEmailSubject(props: EventEmailProps): string {
 	return headingFor(props);
 }
 
-function showCalendar(props: EventEmailProps): boolean {
-	if (props.kind === "cancelled") return false;
-	if (props.status === "WAITLIST") return false;
-	return !!(props.googleUrl && props.icsUrl);
-}
-
 export function EventEmail(props: EventEmailProps) {
 	const heading = headingFor(props);
 	const title = props.eventTitle || "the event";
+	const name = props.name?.trim();
 
 	return (
 		<Layout preview={heading}>
 			<Heading style={headingStyle}>{heading}</Heading>
+			{name ? <Text style={text}>Hi {name},</Text> : null}
 			{props.body ? <Text style={text}>{props.body}</Text> : null}
 			<Text style={text}>
 				{title}
@@ -90,10 +88,10 @@ export function EventEmail(props: EventEmailProps) {
 			</Text>
 			<Text style={text}>
 				<Link style={link} href={props.eventUrl}>
-					{props.eventUrl}
+					View the event
 				</Link>
 			</Text>
-			{showCalendar(props) ? (
+			{props.googleUrl && props.icsUrl ? (
 				<Text style={muted}>
 					Add to calendar:{" "}
 					<Link style={link} href={props.googleUrl!}>
@@ -107,9 +105,8 @@ export function EventEmail(props: EventEmailProps) {
 			) : null}
 			{props.manageUrl ? (
 				<Text style={muted}>
-					Change your RSVP:{" "}
 					<Link style={link} href={props.manageUrl}>
-						{props.manageUrl}
+						Change your RSVP
 					</Link>
 				</Text>
 			) : props.isMember ? (
