@@ -12,6 +12,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 	},
 }));
 vi.mock("@/lib/utils/server/activity", () => ({ emitActivity: vi.fn() }));
+vi.mock("@/lib/utils/server/permission", () => ({ canPostAsPage: vi.fn() }));
 vi.mock("@/lib/utils/server/visibility", () => ({
 	requireViewableEvent: vi.fn(),
 	UNAUTHED_VIEWER: { userId: null },
@@ -22,7 +23,8 @@ vi.mock("@/lib/utils/server/url", () => ({ absoluteUrl: (path: string) => `https
 vi.mock("@/lib/utils/server/signed-token", () => ({ signCalendarToken: () => "tok" }));
 vi.mock("@/lib/utils/server/rsvp-access", () => ({ rsvpManageLink: () => "/manage" }));
 
-import { countCancellationAudience, eventEmailFor, notifyEventAttendees, sendDueEventReminders } from "@/lib/utils/server/event-news";
+import { countCancellationAudience, eventEmailFor, notifyEventAttendees, notifyEventPeople, sendDueEventReminders } from "@/lib/utils/server/event-news";
+import { canPostAsPage } from "@/lib/utils/server/permission";
 import { emitActivity } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
 import { requireViewableEvent } from "@/lib/utils/server/visibility";
@@ -48,14 +50,14 @@ describe("notifyEventAttendees", () => {
 			{ id: "r1", email: "ana@x.com", userId: null },
 		] as never);
 
-		await notifyEventAttendees("event.update", "ev1", { type: "USER", id: "host" }, { body: "Bring snacks" });
+		await notifyEventAttendees("event.update", "ev1", "host", { body: "Bring snacks" });
 
 		expect(emitActivity).toHaveBeenCalledWith(
 			"event.update",
 			{ type: "USER", id: "host" },
 			{ type: "EVENT", id: "ev1" },
 			{ type: "EVENT", id: "ev1" },
-			expect.objectContaining({ body: "Bring snacks" }),
+			{ authorUserId: "host" },
 		);
 		expect(sendEventEmails).toHaveBeenCalledWith([
 			expect.objectContaining({ to: "ana@x.com", kind: "update", body: "Bring snacks" }),
@@ -67,7 +69,7 @@ describe("notifyEventAttendees", () => {
 		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ id: "r1", email: "ana@x.com", userId: null }] as never);
 		vi.mocked(requireViewableEvent).mockResolvedValue(null);
 
-		await notifyEventAttendees("event.update", "ev1", { type: "USER", id: "host" });
+		await notifyEventAttendees("event.update", "ev1", "host");
 
 		expect(requireViewableEvent).not.toHaveBeenCalled();
 		expect(sendEventEmails).toHaveBeenCalledWith([
@@ -79,7 +81,7 @@ describe("notifyEventAttendees", () => {
 		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ id: "r1", email: "ana@x.com", userId: null, status: "GOING" }] as never);
 		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, cancelledAt: new Date() } as never);
 
-		await notifyEventAttendees("event.cancelled", "ev1", { type: "USER", id: "host" });
+		await notifyEventAttendees("event.cancelled", "ev1", "host");
 
 		expect(sendEventEmails).toHaveBeenCalledWith([
 			expect.objectContaining({ to: "ana@x.com", kind: "cancelled", googleUrl: null, icsUrl: null, manageUrl: null, isMember: false }),
@@ -179,5 +181,77 @@ describe("sendDueEventReminders", () => {
 			{ type: "EVENT", id: "ev1" },
 			undefined,
 		);
+	});
+});
+
+// VISIBILITY_RULES §5.3: an event notice names the person who acted, or the event's page only when
+// the event speaks as that page and they may speak for it. Never the profile switcher's page.
+describe("who an event notice names", () => {
+	const actorOf = () => vi.mocked(emitActivity).mock.calls[0][1];
+
+	beforeEach(() => {
+		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([]);
+		vi.mocked(canPostAsPage).mockImplementation(async (userId: string) => userId === "editor");
+	});
+
+	test("a change on a personal event names the person, whatever page they could speak for", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, asPageId: null } as never);
+		await notifyEventAttendees("event.cancelled", "ev1", "editor");
+		expect(actorOf()).toEqual({ type: "USER", id: "editor" });
+		expect(canPostAsPage).not.toHaveBeenCalled();
+	});
+
+	test("a change on a page-voiced event names the page when an editor of it acted", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, asPageId: "guild" } as never);
+		await notifyEventAttendees("event.changed", "ev1", "editor");
+		expect(actorOf()).toEqual({ type: "PAGE", id: "guild" });
+		expect(vi.mocked(emitActivity).mock.calls[0][4]).toEqual({ authorUserId: "editor" });
+	});
+
+	test("a host who isn't an editor of the page is named as themselves", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, asPageId: "guild" } as never);
+		await notifyEventAttendees("event.cancelled", "ev1", "cohost");
+		expect(actorOf()).toEqual({ type: "USER", id: "cohost" });
+	});
+
+	test("an update always names its author (§5.5)", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, asPageId: "guild" } as never);
+		await notifyEventAttendees("event.update", "ev1", "editor", { body: "hi" });
+		expect(actorOf()).toEqual({ type: "USER", id: "editor" });
+	});
+
+	test("the reminder names no one", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ ...openEvent, asPageId: "guild" } as never);
+		await notifyEventAttendees("event.reminder", "ev1", null);
+		expect(actorOf()).toEqual({ type: "ANON", label: "Reminder" });
+		expect(vi.mocked(emitActivity).mock.calls[0][4]).toBeUndefined();
+	});
+});
+
+describe("notifyEventPeople", () => {
+	test("reads the event once, works out each inviter once, and tells each recipient", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ asPageId: "guild" } as never);
+		vi.mocked(canPostAsPage).mockImplementation(async (userId: string) => userId === "editor");
+
+		await notifyEventPeople("event.invited", "ev1", [
+			{ actorUserId: "editor", recipientUserId: "a" },
+			{ actorUserId: "editor", recipientUserId: "b" },
+			{ actorUserId: "cohost", recipientUserId: "c" },
+		]);
+
+		expect(prisma.event.findUnique).toHaveBeenCalledTimes(1);
+		expect(canPostAsPage).toHaveBeenCalledTimes(2);
+		const calls = vi.mocked(emitActivity).mock.calls;
+		expect(calls.map((c) => [c[1], c[2], c[4]])).toEqual([
+			[{ type: "PAGE", id: "guild" }, { type: "USER", id: "a" }, { authorUserId: "editor" }],
+			[{ type: "PAGE", id: "guild" }, { type: "USER", id: "b" }, { authorUserId: "editor" }],
+			[{ type: "USER", id: "cohost" }, { type: "USER", id: "c" }, { authorUserId: "cohost" }],
+		]);
+	});
+
+	test("sends nothing for an empty list", async () => {
+		await notifyEventPeople("event.host_added", "ev1", []);
+		expect(prisma.event.findUnique).not.toHaveBeenCalled();
+		expect(emitActivity).not.toHaveBeenCalled();
 	});
 });

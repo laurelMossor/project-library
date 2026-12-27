@@ -6,15 +6,18 @@ import { CollectionCreateButton } from "@/lib/components/collection/CollectionCr
 import { ExploreCollection } from "@/lib/components/collection/ExploreCollection";
 import { MyEvents } from "@/lib/components/event/MyEvents";
 import { getViewerContext, profileRef } from "@/lib/utils/server/visibility";
+import { getActingIdentity } from "@/lib/utils/server/session";
 import { getMyEvents } from "@/lib/utils/server/event";
 import { EVENTS, LOGIN_WITH_CALLBACK } from "@/lib/const/routes";
 
 export const metadata = { title: "Events" };
 
 export default async function EventsPage() {
-	const viewer = await getViewerContext();
+	// The rail's identity comes from this render too, so it always matches the lists beside it.
+	const [viewer, identity] = await Promise.all([getViewerContext(), getActingIdentity()]);
 	const profile = profileRef(viewer);
 	const mine = profile ? await getMyEvents(viewer) : null;
+	const entity = identity.activePage ?? identity.currentUser;
 	const hasMine = !!mine && Object.values(mine).some((list) => list.length > 0);
 
 	return (
@@ -28,8 +31,14 @@ export default async function EventsPage() {
 
 				<section className="mb-12">
 					<h2 className="text-xs font-semibold uppercase tracking-wider text-misty-forest mb-3">My events</h2>
-					{mine && profile ? (
-						<MyEvents events={mine} guestTabs={!viewer.actingPageId} profileKey={`${profile.type}:${profile.id}`} />
+					{mine && profile && entity ? (
+						<MyEvents
+							events={mine}
+							guestTabs={!viewer.actingPageId}
+							profileKey={`${profile.type}:${profile.id}`}
+							entity={entity}
+							role={identity.activePage?.role ?? null}
+						/>
 					) : (
 						<p className="text-sm text-warm-grey">
 							<Link href={LOGIN_WITH_CALLBACK(EVENTS)} className="text-rich-brown underline">Log in</Link>

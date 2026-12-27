@@ -132,7 +132,7 @@ function PostPageContent({
 			{/* Draft banner */}
 			{isDraft && canEdit && (
 				<div className="bg-alice-blue px-6 py-3 text-center text-sm font-medium text-whale-blue">
-					{draftAudience(post.asPageId ? (post.page?.name ?? "this page") : null)}
+					{draftAudience("post", post.asPageId ? (post.page?.name ?? "this page") : null)}
 				</div>
 			)}
 

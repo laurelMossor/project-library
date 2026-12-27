@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { CollectionItem } from "@/lib/types/collection";
 import { fetchEvents } from "@/lib/utils/event-client";
 import { fetchPosts } from "@/lib/utils/post-client";
@@ -22,18 +22,20 @@ type ExploreCollectionProps = {
 
 /** The public collection with search, topics and views, kept in step with the URL. */
 export function ExploreCollection({ title, headerAction, type, searchPlaceholder }: ExploreCollectionProps) {
-	const { initialFilters, initialSearch, updateUrl } = useFilterParams();
+	// The URL owns the filters and the committed search (useFilterParams). There is no second copy.
+	const { filters, setFilters } = useFilterParams();
 
 	const [events, setEvents] = useState<EventItem[]>([]);
 	const [posts, setPosts] = useState<PostCollectionItem[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
-	const [search, setSearch] = useState(initialSearch);
+	// What's typed. It reaches the URL (and the fetch) after a pause, so a half-typed term never does.
+	const [searchText, setSearchText] = useState(filters.search);
 
 	// All items for filtering
 	const allItems: CollectionItem[] = useMemo(() => [...events, ...posts], [events, posts]);
 
-	// Use filter hook for filtering, sorting, and view state
+	// A fixed type is part of the page, so it stays out of the URL.
 	const {
 		filteredItems,
 		collectionTypeFilter,
@@ -45,16 +47,10 @@ export function ExploreCollection({ title, headerAction, type, searchPlaceholder
 		selectedTags,
 		setSelectedTags,
 		availableTags,
-	} = useFilter(allItems, type ? { ...initialFilters, collectionType: type } : initialFilters);
-
-	// A link to /explore or /explore?type=event while already on Explore changes the URL without
-	// remounting, so follow the URL's type. It runs only when the URL's type changes: the filter
-	// buttons write the URL after the state, so by then the two already agree.
-	const urlType = initialFilters.collectionType ?? "all";
-	useEffect(() => {
-		if (!type) setCollectionTypeFilter(urlType);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [urlType]);
+	} = useFilter(allItems, undefined, {
+		state: { ...filters, collectionType: type ?? filters.collectionType },
+		set: ({ collectionType, ...rest }) => setFilters(type || collectionType === undefined ? rest : { ...rest, collectionType }),
+	});
 
 	// Check if any events have location data for map view
 	const hasLocationData = useMemo(
@@ -62,55 +58,41 @@ export function ExploreCollection({ title, headerAction, type, searchPlaceholder
 		[events]
 	);
 
-	// Track the last search value committed to the URL so immediate filter
-	// syncs don't write a half-typed search term.
-	const committedSearch = useRef(initialSearch);
-
-	// A fixed type is part of the page, so it stays out of the URL.
-	const syncUrl = (searchValue: string) =>
-		updateUrl({ collectionType: type ? "all" : collectionTypeFilter, sort, view, tags: selectedTags, search: searchValue });
-
-	// Sync filter/sort/view/tags to URL immediately when they change
+	// A link that changes the search (the Events menu item clears it) resets the box too. Our own
+	// commit doesn't, so a keystroke made while it lands isn't lost.
+	const committedSearch = useRef(filters.search);
 	useEffect(() => {
-		syncUrl(committedSearch.current);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [collectionTypeFilter, sort, view, selectedTags]);
+		if (filters.search === committedSearch.current) return;
+		committedSearch.current = filters.search;
+		setSearchText(filters.search);
+	}, [filters.search]);
 
-	// Debounced search — syncs to API and URL together
+	// Commit the typed search to the URL after a pause.
 	useEffect(() => {
+		if (searchText === filters.search) return;
 		const timeoutId = setTimeout(() => {
-			committedSearch.current = search;
-			loadCollections();
-			syncUrl(search);
+			committedSearch.current = searchText;
+			setFilters({ search: searchText });
 		}, 300);
-
 		return () => clearTimeout(timeoutId);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [search]);
+	}, [searchText, filters.search, setFilters]);
 
-	// Initial load
+	// One fetch on load, then one per committed search. A slower, older answer never wins.
 	useEffect(() => {
-		loadCollections();
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
-
-	const loadCollections = async () => {
+		let current = true;
+		const search = filters.search || undefined;
 		setLoading(true);
 		setError("");
-
-		try {
-			const [eventsData, postsData] = await Promise.all([
-				fetchEvents(search || undefined),
-				type ? [] : fetchPosts(search || undefined),
-			]);
-			setEvents(eventsData);
-			setPosts(postsData);
-		} catch {
-			setError("Failed to load collections");
-		} finally {
-			setLoading(false);
-		}
-	};
+		Promise.all([fetchEvents(search), type ? [] : fetchPosts(search)])
+			.then(([eventsData, postsData]) => {
+				if (!current) return;
+				setEvents(eventsData);
+				setPosts(postsData);
+			})
+			.catch(() => { if (current) setError("Failed to load collections"); })
+			.finally(() => { if (current) setLoading(false); });
+		return () => { current = false; };
+	}, [filters.search, type]);
 
 	return (
 		<CollectionPage
@@ -121,8 +103,8 @@ export function ExploreCollection({ title, headerAction, type, searchPlaceholder
 			filteredItems={filteredItems}
 			loading={loading}
 			error={error}
-			search={search}
-			onSearchChange={setSearch}
+			search={searchText}
+			onSearchChange={setSearchText}
 			collectionTypeFilter={collectionTypeFilter}
 			onCollectionTypeChange={setCollectionTypeFilter}
 			sort={sort}

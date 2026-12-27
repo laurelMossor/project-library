@@ -33,7 +33,7 @@ That much works today. But after someone RSVPs, they leave with nothing to refer
 | **P0** | Shareable link | Copy-link button on published events. | Done |
 | **P0** | [RSVP](https://app.notion.com/p/Richer-RSVP-state-model-36d453d029b08191a94fd3c8f71b5706) | Going, maybe, or can't make it, with an optional plus-one. No account required. | Done |
 | **P0** | [Member RSVP](https://app.notion.com/p/Authenticated-member-RSVP-Rsvp-userId-38d453d029b081c092c6fb5c85536720) | Logged-in RSVPs are tied to the member's account. | Done |
-| **P0** | Attendee list | RSVP counts on the event page; names and emails visible to the host only. | Done |
+| **P0** | Attendee list | RSVP counts on the event page; names and emails visible to the event's hosts, and to the admins and editors of the page it's on. | Done |
 | **P0** | [RSVP notification](https://app.notion.com/p/Activity-Notifications-dispatcher-in-app-bell-reminders-379453d029b081239c83fdb6ae1a39a4) | Notifies the host of each new RSVP. | Done |
 | **P0** | [RSVP email](https://app.notion.com/p/People-who-RSVP-don-t-get-an-email-426453d029b081c08f0ef7bcd02e206a) | Confirmation email with event details, sent to each person who RSVPs. | Not started |
 | **P0** | [Add to calendar](https://app.notion.com/p/427453d029b08134b9f8dc178cf3dc63) | Adds the event to a guest's personal calendar. | Not started |
@@ -48,7 +48,7 @@ That much works today. But after someone RSVPs, they leave with nothing to refer
 | **P1** | Tags | Host-added tags on the event. | Done |
 | **P1** | [RSVP changes by email](https://app.notion.com/p/427453d029b08164b6dcccb092180970) | Link in the RSVP email for changing a response without an account. | Not started |
 | **P1** | [Attendance limit and waitlist](https://app.notion.com/p/Event-attendance-limits-and-waitlist-357453d029b080ef8ad4f8be9f4ad83e) | Optional cap on attendance, with a waitlist once the event is full. | Not started |
-| **P1** | [Co-hosts](https://app.notion.com/p/Co-hosts-event-level-3bd453d029b0812ba301cac2be53735f) | Additional people who can manage a specific event, separate from page roles. | In progress |
+| **P1** | [Co-hosts](https://app.notion.com/p/Co-hosts-event-level-3bd453d029b0812ba301cac2be53735f) | Additional people who can manage a specific event, separate from page roles. Hosts are hosts: every host can edit it, invite, see attendees, add or remove hosts, and cancel or delete it. Only an update's author edits that update. | In progress |
 | **P1** | [Reminders](https://app.notion.com/p/Event-reminders-24hr-day-of-3bd453d029b081f0ba5bda94006f61b8) | Automatic reminder before the event: email for guests; the bell for members, plus email if email notifications are on. | Not started |
 | **P1** | [Visibility per event](https://app.notion.com/p/427453d029b081d78d26c629379ad033) | Hosts choose who can see each event, starting from their profile or page setting. Required for private events. | In progress |
 | **P1** | [Private events](https://app.notion.com/p/3ff453d029b080359e84e9d02a60f832) | Invite only: opens for people who are invited or have the link, and doesn't show on Explore or the host's profile. | In progress |

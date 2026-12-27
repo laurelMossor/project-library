@@ -12,13 +12,37 @@ export interface FilterInitialValues {
 	tags?: string[];
 }
 
-export function useFilter(items: CollectionItem[], initialValues?: FilterInitialValues) {
-	const [collectionTypeFilter, setCollectionTypeFilter] = useState<FilterCollectionType>(
-		initialValues?.collectionType ?? "all"
-	);
-	const [sort, setSort] = useState<SortType>(initialValues?.sort ?? "newest");
-	const [view, setView] = useState<ViewType>(initialValues?.view ?? "grid");
-	const [selectedTags, setSelectedTags] = useState<string[]>(initialValues?.tags ?? []);
+/** The filter state a collection shows. */
+export interface FilterState {
+	collectionType: FilterCollectionType;
+	sort: SortType;
+	view: ViewType;
+	tags: string[];
+}
+
+/**
+ * Filter, sort, and view state for a list of items. By default it holds its own state, seeded from
+ * `initialValues`. Pass `controlled` when something else owns the state (the URL, on Explore and
+ * Events), so there's no second copy to drift from it.
+ */
+export function useFilter(
+	items: CollectionItem[],
+	initialValues?: FilterInitialValues,
+	controlled?: { state: FilterState; set: (next: Partial<FilterState>) => void },
+) {
+	const [ownType, setOwnType] = useState<FilterCollectionType>(initialValues?.collectionType ?? "all");
+	const [ownSort, setOwnSort] = useState<SortType>(initialValues?.sort ?? "newest");
+	const [ownView, setOwnView] = useState<ViewType>(initialValues?.view ?? "grid");
+	const [ownTags, setOwnTags] = useState<string[]>(initialValues?.tags ?? []);
+
+	const collectionTypeFilter = controlled ? controlled.state.collectionType : ownType;
+	const sort = controlled ? controlled.state.sort : ownSort;
+	const view = controlled ? controlled.state.view : ownView;
+	const selectedTags = controlled ? controlled.state.tags : ownTags;
+	const setCollectionTypeFilter = (next: FilterCollectionType) => controlled ? controlled.set({ collectionType: next }) : setOwnType(next);
+	const setSort = (next: SortType) => controlled ? controlled.set({ sort: next }) : setOwnSort(next);
+	const setView = (next: ViewType) => controlled ? controlled.set({ view: next }) : setOwnView(next);
+	const setSelectedTags = (next: string[]) => controlled ? controlled.set({ tags: next }) : setOwnTags(next);
 
 	const filteredItems = useMemo(() => {
 		let filtered = filterCollectionItems(items, collectionTypeFilter);

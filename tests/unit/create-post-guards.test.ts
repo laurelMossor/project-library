@@ -23,6 +23,7 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 }));
 vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
   eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
+  contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
   canPostAsPage: vi.fn(),
   getUserPermission: vi.fn(),
   canEditContent: vi.fn().mockResolvedValue(true),

@@ -106,6 +106,7 @@ describe("inviteToEvent", () => {
 			{ type: "USER", id: "host" },
 			{ type: "USER", id: "sam" },
 			{ type: "EVENT", id: "ev1" },
+			{ authorUserId: "host" },
 		);
 		expect(sendEventInviteEmails).not.toHaveBeenCalled();
 	});
@@ -120,7 +121,7 @@ describe("inviteToEvent", () => {
 			to: "sam@example.com",
 			url: "https://x/events/ev1/invite?t=signed-inv-new",
 		})]);
-		expect(emitActivity).toHaveBeenCalledWith("event.invited", { type: "USER", id: "host" }, { type: "USER", id: "sam" }, expect.anything());
+		expect(emitActivity).toHaveBeenCalledWith("event.invited", { type: "USER", id: "host" }, { type: "USER", id: "sam" }, expect.anything(), { authorUserId: "host" });
 	});
 
 	test("an unknown address gets an email with its signed link, and no bell", async () => {

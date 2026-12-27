@@ -93,6 +93,8 @@ describe("addEventHost", () => {
 		vi.mocked(prisma.user.findUnique).mockResolvedValue({ id: "sam" } as never);
 		vi.mocked(prisma.permission.findUnique).mockResolvedValue(null as never);
 
+		// The notice reads where the event speaks: a personal event names the host who added them.
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ asPageId: null } as never);
 		await addEventHost(asViewer("host"), "ev1", "sam");
 
 		expect(grantPermission).toHaveBeenCalledWith("sam", "ev1", "EVENT", "HOST");
@@ -101,6 +103,7 @@ describe("addEventHost", () => {
 			{ type: "USER", id: "host" },
 			{ type: "USER", id: "sam" },
 			{ type: "EVENT", id: "ev1" },
+			{ authorUserId: "host" },
 		);
 	});
 

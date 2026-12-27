@@ -103,3 +103,6 @@ export type EventInviteItem = {
 	email: string | null;
 	user: CardUser | null;
 };
+
+/** A profile's own events on /events, by tab (`getMyEvents`). */
+export type MyEvents = { hosting: EventItem[]; invited: EventItem[]; going: EventItem[] };

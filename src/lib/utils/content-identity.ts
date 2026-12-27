@@ -25,9 +25,22 @@ export function voiceRef(item: { userId: string; asPageId: string | null }): { i
 	return item.asPageId ? { id: item.asPageId, type: "page" } : { id: item.userId, type: "user" };
 }
 
-/** Who can see a draft. A page-voiced draft is visible to that page's admins and editors. */
-export function draftAudience(pageName: string | null): string {
+/**
+ * Who can see a draft. A page-voiced draft is visible to that page's admins and editors; an event
+ * draft is also visible to all its hosts (§5.4).
+ */
+export function draftAudience(kind: "post" | "event", pageName: string | null): string {
+	if (kind === "event") {
+		return pageName
+			? `Draft — hosts and admins and editors of ${pageName} can see this`
+			: "Draft — only hosts can see this";
+	}
 	return pageName
 		? `Draft — admins and editors of ${pageName} can see this`
 		: "Draft — only you can see this";
+}
+
+/** Why a host can't publish a draft that lives on a page they may not post to, and who can (R8). */
+export function publishRefusedHint(pageName: string): string {
+	return `Only people who can post on ${pageName} can publish this. Ask an admin or editor of ${pageName}.`;
 }

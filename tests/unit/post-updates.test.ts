@@ -14,6 +14,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
   eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
+  contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
   canEditContent: vi.fn(),
   canModerateContent: vi.fn(),
   canPostAsPage: vi.fn(),

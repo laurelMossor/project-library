@@ -12,7 +12,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
   prisma: { page: { findUnique: vi.fn() } },
 }));
 
-import { resolveContentPlacement, PlacementError } from "@/lib/utils/server/content-placement";
+import { postingRefusal, resolveContentPlacement, PlacementError } from "@/lib/utils/server/content-placement";
 import { canPostAsPage, getUserPermission } from "@/lib/utils/server/permission";
 import { prisma } from "@/lib/utils/server/prisma";
 
@@ -75,5 +75,27 @@ describe("resolveContentPlacement", () => {
         showOnAuthorProfile: false,
       });
     }
+  });
+});
+
+describe("postingRefusal", () => {
+  const personal = { pageId: null, asPageId: null, showOnAuthorProfile: false };
+  const onPage = { pageId: "page-1", asPageId: null, showOnAuthorProfile: false };
+  const asPage = { pageId: "page-1", asPageId: "page-1", showOnAuthorProfile: false };
+
+  test("anyone may post a personal draft", async () => {
+    expect(await postingRefusal("u1", personal)).toBeNull();
+  });
+
+  test("posting as a page needs an admin or editor of it", async () => {
+    vi.mocked(canPostAsPage).mockResolvedValue(false);
+    expect(await postingRefusal("u1", asPage)).toBe("You don't have permission to post as this page");
+  });
+
+  test("posting to a page needs a role the page lets post", async () => {
+    vi.mocked(getUserPermission).mockResolvedValue(null);
+    expect(await postingRefusal("u1", onPage)).toBe("You don't have permission to post to this page");
+    vi.mocked(getUserPermission).mockResolvedValue("MEMBER");
+    expect(await postingRefusal("u1", onPage)).toBeNull();
   });
 });

@@ -10,7 +10,7 @@ import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
 import { collectionOf, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
 import type { EntityRef } from "./activity";
-import { canEditContent, canModerateContent, eventAuthority } from "./permission";
+import { canEditContent, canModerateContent, contentAuthority, eventAuthority } from "./permission";
 import { withCanPin } from "./pin";
 import { PlacementError, PlacementForbiddenError, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { decideContentChange, getContentSetting, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type PostText } from "./content-changes";
@@ -100,7 +100,7 @@ async function parentOf(userId: string, data: CreatePostData): Promise<(ContentP
 		if (!parentPost) throw new PostInputError("Parent post not found");
 		if (parentPost.parentPostId) throw new PostInputError("Cannot nest posts more than one level deep");
 		if (parentPost.eventId) throw new PostInputError("Can't reply to an event update");
-		if (!(await canEditContent(userId, parentPost))) throw new PostInputError("You can only add updates to your own posts");
+		if (!(await canEditContent(userId, contentAuthority(parentPost)))) throw new PostInputError("You can only add updates to your own posts");
 		const { eventId: _eventId, parentPostId: _parentPostId, userId: _userId, ...placement } = parentPost;
 		return { ...placement, fromEvent: false };
 	}
@@ -224,7 +224,7 @@ export async function updatePost(viewer: ViewerContext & { userId: string }, id:
 export async function removePost(viewer: ViewerContext & { userId: string }, id: string): Promise<void> {
 	const existing = await requireViewablePost(id, viewer);
 	if (!existing) throw new PostInputError("Post not found", "not_found");
-	if (!(await canModerateContent(viewer.userId, existing))) {
+	if (!(await canModerateContent(viewer.userId, contentAuthority(existing)))) {
 		throw new PostForbiddenError("You can only delete your own posts");
 	}
 	await deletePost(id);

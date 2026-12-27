@@ -11,6 +11,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
   // The real authority builders: the test checks what reaches canEditContent.
   eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
+  contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
   canActAsEntity: vi.fn(),
   canEditContent: vi.fn(),
 }));

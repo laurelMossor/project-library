@@ -5,7 +5,7 @@ import { prisma } from "./prisma";
 import { ImageItem } from "../../types/image";
 import { AttachmentTarget, type Prisma } from "@prisma/client";
 import { imageFields } from "./fields";
-import { canActAsEntity, canEditContent, eventAuthority } from "./permission";
+import { canActAsEntity, canEditContent, contentAuthority, eventAuthority } from "./permission";
 import { removeStoragePaths } from "./storage";
 import { DomainError } from "./domain-error";
 
@@ -56,7 +56,7 @@ export async function canManageAttachmentTarget(
 		case AttachmentTarget.POST: {
 			const post = await prisma.post.findUnique({ where: { id: targetId }, select: { userId: true, pageId: true, asPageId: true, eventId: true } });
 			if (!post) return false;
-			return canEditContent(userId, post);
+			return canEditContent(userId, contentAuthority(post));
 		}
 		default:
 			return false;

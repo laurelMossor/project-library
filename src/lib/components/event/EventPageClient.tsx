@@ -37,9 +37,9 @@ import { DraftPlacementFields } from "@/lib/components/profile/DraftPlacementFie
 import { AddChip } from "@/lib/components/ui/AddChip";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { MESSAGE_CONVERSATION, EVENTS, PUBLIC_PROFILE } from "@/lib/const/routes";
-import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
+import { contentIdentity, draftAudience, publishRefusedHint, voiceRef } from "@/lib/utils/content-identity";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { draftTierField } from "@/lib/const/content-visibility";
+import { CONTENT_TIERS, draftTierField } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
@@ -63,6 +63,10 @@ type EventPageClientProps = {
 	comments: CommentItem[];
 	canEdit: boolean;
 	canModerate: boolean;
+	/** Started the draft, or edits the page it speaks as: chooses where it posts, and discards it by leaving. */
+	canPlace: boolean;
+	/** False when the viewer may not post where this draft lives, so they can't publish it (R8). */
+	mayPublishHere: boolean;
 	isLoggedIn: boolean;
 	initialName?: string;
 	initialEmail?: string;
@@ -98,6 +102,7 @@ function EventPageContent({
 	event,
 	canEdit,
 	canModerate,
+	canPlace,
 	isLoggedIn,
 	initialName,
 	initialEmail,
@@ -115,7 +120,7 @@ function EventPageContent({
 	ended,
 	cancelAudience,
 	updates,
-}: Omit<EventPageClientProps, "comments" | "commentVoices">) {
+}: Omit<EventPageClientProps, "comments" | "commentVoices" | "mayPublishHere">) {
 	const router = useRouter();
 	const editSession = useInlineEditSession();
 	const { run: saveEvent } = useAction(updateEventAction);
@@ -167,14 +172,15 @@ function EventPageContent({
 		if (event.status === "PUBLISHED") setIsEditing(false);
 	}, [event.status]);
 
-	// When the owner leaves an unpublished EMPTY draft, delete it silently. eventHasContent counts a
+	// When the person who started it leaves an unpublished EMPTY draft, delete it silently. Another
+	// host leaving it never does: that would delete someone else's draft (§5.5). eventHasContent counts a
 	// cover image (attached immediately), so a cover-only draft survives, and so does an unsaved edit.
 	const coverCount = event.images?.length ?? 0;
 	const visibilityDirty = editSession ? "contentVisibility" in editSession.dirtyFields : false;
 	const changeCount = Math.max(0, (editSession?.changeCount ?? 0) - (visibilityDirty ? 1 : 0));
 	const eventId = event.id;
 	useDiscardEmptyDraftOnLeave({
-		discardable: isDraft && canEdit,
+		discardable: isDraft && canPlace,
 		hasContent: eventHasContent({ title: event.title, content: event.content, location: event.location, imageCount: coverCount }) || changeCount > 0,
 		discard: () => void deleteEventAction({ id: eventId }),
 	});
@@ -193,7 +199,7 @@ function EventPageContent({
 			{/* Draft banner */}
 			{isDraft && canEdit && (
 				<div className="bg-alice-blue px-6 py-3 text-center text-sm font-medium text-whale-blue">
-					{draftAudience(event.asPageId ? (event.page?.name ?? "this page") : null)}
+					{draftAudience("event", event.asPageId ? (event.page?.name ?? "this page") : null)}
 				</div>
 			)}
 
@@ -270,7 +276,7 @@ function EventPageContent({
 				{/* Hosts (in the author's place) + actions */}
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<div className="flex-1 space-y-2">
-						{canEdit && isDraft && (
+						{canPlace && isDraft && (
 							<DraftPlacementFields
 								content={{ kind: "event", id: event.id }}
 								draft={{
@@ -292,9 +298,11 @@ function EventPageContent({
 								hosts={hosts}
 								canEdit={canEdit && isEditing}
 								placedIn={placedIn}
-								hidePostedAs={canEdit && isDraft}
+								hidePostedAs={canPlace && isDraft}
+								isDraft={isDraft}
+								lockedTierLabel={CONTENT_TIERS[event.contentVisibility].lockedStub ? CONTENT_TIERS[event.contentVisibility].label : null}
 							/>
-						) : !(canEdit && isDraft) && (
+						) : !(canPlace && isDraft) && (
 							<ProfileTag
 								entity={voice}
 								size="md"
@@ -500,7 +508,7 @@ function EventPageContent({
 				/>
 
 				{/* A cancelled event takes no invites (§5.9). */}
-				{canEdit && !event.cancelledAt && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
+				{canModerate && !event.cancelledAt && (event.contentVisibility === "INVITE_ONLY" || invites.length > 0) && (
 					<EventInvites eventId={event.id} invites={invites} canEdit={canEdit} isDraft={isDraft} />
 				)}
 
@@ -593,6 +601,8 @@ export function EventPageClient({
 	comments,
 	canEdit,
 	canModerate,
+	canPlace,
+	mayPublishHere,
 	isLoggedIn,
 	initialName,
 	initialEmail,
@@ -633,7 +643,7 @@ export function EventPageClient({
 					canEdit={canEdit}
 					publishable={canEdit && isDraft}
 					// The same rule the server enforces on publish, so the button never offers a publish it would refuse.
-					canPublish={(current) => validateEventPublishable({
+					canPublish={(current) => mayPublishHere && validateEventPublishable({
 						title: (current.title as string) ?? "",
 						content: (current.content as string) ?? "",
 						eventDateTime: new Date(current.eventDateTime as string | Date),
@@ -646,12 +656,15 @@ export function EventPageClient({
 						longitude: current.longitude as number | null,
 						tags: current.tags as string[],
 					}).valid}
-					publishHint="Add a name, a description, a time zone, and a future date to publish"
+					publishHint={mayPublishHere
+						? "Add a name, a description, a time zone, and a future date to publish"
+						: publishRefusedHint(event.page?.name ?? "this page")}
 				>
 					<EventPageContent
 						event={event}
 						canEdit={canEdit}
 						canModerate={canModerate}
+						canPlace={canPlace}
 						isLoggedIn={isLoggedIn}
 						initialName={initialName}
 						initialEmail={initialEmail}

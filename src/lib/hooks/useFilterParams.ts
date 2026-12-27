@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { FILTER_COLLECTION_TYPES, FilterCollectionType } from "@/lib/types/collection";
 import { SortType, ViewType, FilterInitialValues } from "./useFilter";
 import { EVENTS } from "@/lib/const/routes";
@@ -40,23 +40,28 @@ export interface FilterParamState {
 }
 
 /**
- * Bidirectional hook for collection filter URL params.
- * Reads filter state from the URL on mount, and provides updateUrl()
- * to write state changes back. Reusable across any collection view page.
+ * A collection's filters, owned by the URL. `filters` is read from the URL every render, so a link
+ * to the same page (the Events menu item) resets them. `setFilters` writes the URL with
+ * `history.replaceState`: Next keeps `useSearchParams` in step without asking the server to render
+ * the page again, and the server page (with whoever the session is now) stays as it was.
  */
 export function useFilterParams() {
 	const searchParams = useSearchParams();
 	const pathname = usePathname();
-	const router = useRouter();
 
-	const initialFilters = useMemo(
-		() => parseFilterParams(searchParams),
-		[searchParams]
-	);
+	const filters = useMemo((): FilterParamState => {
+		const parsed = parseFilterParams(searchParams);
+		return {
+			collectionType: parsed.collectionType ?? "all",
+			sort: parsed.sort ?? "newest",
+			view: parsed.view ?? "grid",
+			tags: parsed.tags ?? [],
+			search: searchParams.get("search") ?? "",
+		};
+	}, [searchParams]);
 
-	const initialSearch = searchParams.get("search") ?? "";
-
-	const updateUrl = useCallback((state: FilterParamState) => {
+	const setFilters = useCallback((next: Partial<FilterParamState>) => {
+		const state = { ...filters, ...next };
 		const params = new URLSearchParams();
 		if (state.collectionType !== "all") params.set("type", state.collectionType);
 		if (state.sort !== "newest") params.set("sort", state.sort);
@@ -66,19 +71,14 @@ export function useFilterParams() {
 
 		const qs = params.toString();
 		const url = qs ? `${pathname}?${qs}` : pathname;
-		// A filter change stays where you are. The default jumps to the top of the page.
-		router.replace(url, { scroll: false });
+		window.history.replaceState(null, "", url);
 		try {
 			sessionStorage.setItem(`filterUrl:${pathname}`, url);
 			sessionStorage.setItem(LAST_COLLECTION_KEY, pathname);
 		} catch {}
-	}, [pathname, router]);
+	}, [filters, pathname]);
 
-	return {
-		initialFilters,
-		initialSearch,
-		updateUrl,
-	};
+	return { filters, setFilters };
 }
 
 export function getPersistedFilterUrl(pathname: string, fallback: string): string {

@@ -8,7 +8,7 @@ import { resolveContentPlacement, type ContentPlacement } from "./content-placem
 import { assertStatusTransition } from "./content-status";
 import { notifyPageActivity } from "./content-activity";
 import { DomainError } from "./domain-error";
-import { canEditContent, canPlaceContent, grantPermission, revokePermission } from "./permission";
+import { canEditContent, canPlaceContent, contentAuthority, eventAuthority, grantPermission, revokePermission } from "./permission";
 import { assertPinChange } from "./pin";
 import { prisma } from "./prisma";
 import { lockContentSetting } from "./visibility";
@@ -282,13 +282,11 @@ function assertAllowedNow(group: ColumnGroup, current: ContentItem<unknown>) {
 	}
 }
 
+// An event counts its hosts. A post, an update included, is edited and placed by its author or the
+// page it speaks as (§5.5), so its eventId is left off.
 function authorityFor(item: ContentItem<unknown>) {
-	return {
-		userId: item.userId,
-		asPageId: item.asPageId,
-		pageId: item.pageId,
-		eventId: item.kind === "event" ? item.id : null,
-	};
+	const row = { userId: item.userId, asPageId: item.asPageId, pageId: item.pageId };
+	return item.kind === "event" ? eventAuthority({ ...row, id: item.id }) : contentAuthority({ ...row, eventId: null });
 }
 
 const PERMISSION_CHECKS: Record<Permission, (attempt: { userId: string; current: ContentItem<unknown>; next: ContentItem<unknown> }) => Promise<void>> = {

@@ -64,23 +64,27 @@ function placementFor(input: PlacementInput): ContentPlacement {
 	return { pageId: null, asPageId: null, showOnAuthorProfile: false };
 }
 
-/** May this person post there now? As a page needs ADMIN/EDITOR; to a page needs a role the page lets post (R8). */
-async function assertMayPostAt(userId: string, placement: ContentPlacement): Promise<void> {
+/**
+ * Why this person may not post there now, or null when they may. As a page needs ADMIN/EDITOR; to
+ * a page needs a role the page lets post (R8). Pages call it to say so before a publish is tried.
+ */
+export async function postingRefusal(userId: string, placement: ContentPlacement): Promise<string | null> {
 	if (placement.asPageId) {
-		if (!(await canPostAsPage(userId, placement.asPageId))) {
-			throw new PlacementForbiddenError("You don't have permission to post as this page");
-		}
-		return;
+		return (await canPostAsPage(userId, placement.asPageId)) ? null : "You don't have permission to post as this page";
 	}
 	if (placement.pageId) {
 		const [role, page] = await Promise.all([
 			getUserPermission(userId, placement.pageId, ResourceType.PAGE),
 			prisma.page.findUnique({ where: { id: placement.pageId }, select: { allowMemberPosts: true } }),
 		]);
-		if (!canPostToPage(role, !!page?.allowMemberPosts)) {
-			throw new PlacementForbiddenError("You don't have permission to post to this page");
-		}
+		if (!canPostToPage(role, !!page?.allowMemberPosts)) return "You don't have permission to post to this page";
 	}
+	return null;
+}
+
+async function assertMayPostAt(userId: string, placement: ContentPlacement): Promise<void> {
+	const refusal = await postingRefusal(userId, placement);
+	if (refusal) throw new PlacementForbiddenError(refusal);
 }
 
 /**

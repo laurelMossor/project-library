@@ -185,6 +185,65 @@ describe("Going and Invited", () => {
 	});
 });
 
+// Who's invited is visibility.ts's rule (liveInvitesFor, §5.2), never a second copy here.
+describe("Invited follows the invite rule", () => {
+	test("a removed invite and a cancelled event leave Invited", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const removed = await makeEvent(host.id, "Removed invite");
+		const cancelled = await makeEvent(host.id, "Called off");
+		const live = await makeEvent(host.id, "Still on");
+		for (const event of [removed, cancelled, live]) {
+			await inviteToEvent(await me(host.id), event, { userId: guest.id });
+		}
+		await prisma.eventInvite.updateMany({ where: { eventId: removed }, data: { cancelledAt: new Date() } });
+		await prisma.event.update({ where: { id: cancelled }, data: { cancelledAt: new Date() } });
+
+		expect(ids((await getMyEvents(await me(guest.id), NOW)).invited)).toEqual([live]);
+	});
+
+	test("an invite to an address claimed for the account shows in Invited", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const event = await makeEvent(host.id, "By email");
+		await prisma.eventInvite.create({
+			data: { eventId: event, email: "old-address@example.com", claimedUserId: guest.id, invitedByUserId: host.id },
+		});
+
+		expect(ids((await getMyEvents(await me(guest.id), NOW)).invited)).toEqual([event]);
+	});
+});
+
+describe("Going counts an RSVP made signed out with the account's email", () => {
+	test("it shows in Going, and the event leaves Invited", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const event = await makeEvent(host.id, "Signed out");
+		await inviteToEvent(await me(host.id), event, { userId: guest.id });
+		await prisma.rsvp.create({ data: { eventId: event, userId: null, name: "Guest", email: guest.email, status: "GOING" } });
+
+		const lists = await getMyEvents(await me(guest.id), NOW);
+		expect(ids(lists.going)).toEqual([event]);
+		expect(lists.going[0].viewerRsvp).toBe("GOING");
+		expect(lists.invited).toEqual([]);
+	});
+});
+
+describe("Hosting order and contents", () => {
+	// The Events order reads the real clock, as the page does, so this test uses real dates.
+	test("an empty draft is left out, and an old draft comes after upcoming events", async () => {
+		const day = 24 * 60 * 60 * 1000;
+		const host = await makeUser();
+		const empty = await createEvent(host.id, { isDraft: true });
+		const oldDraft = await makeEvent(host.id, "Old draft", { draft: true, start: new Date(Date.now() - 30 * day) });
+		const upcoming = await makeEvent(host.id, "Coming up", { start: new Date(Date.now() + 7 * day) });
+
+		const hosting = ids((await getMyEvents(await me(host.id))).hosting);
+		expect(hosting).not.toContain(empty);
+		expect(hosting).toEqual([upcoming, oldDraft]);
+	});
+});
+
 describe("time", () => {
 	test("an ended event leaves every list, but an ended draft stays in Hosting", async () => {
 		const host = await makeUser();

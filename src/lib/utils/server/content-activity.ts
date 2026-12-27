@@ -31,7 +31,8 @@ export async function notifyPageActivity(
 	if (!content.pageId || content.isUpdateOrReply) return;
 	await emitActivity(
 		"content.published",
-		speakerRef(content.userId, content.asPageId),
+		// The publisher, in the voice it was published in. R8 already checked they may speak as that page.
+		speakerRef(authorUserId, content.asPageId),
 		{ type: "PAGE", id: content.pageId },
 		{ type: kind, id: content.id },
 		{ authorUserId },
