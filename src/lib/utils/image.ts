@@ -2,6 +2,12 @@ const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp
 export const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
 const MAX_DIMENSION = 4000;
 
+/** The folders an upload from the app may go to. The upload route refuses any other. */
+export const UPLOAD_FOLDERS = ["avatars", "event-covers", "post-photos"] as const;
+export type UploadFolder = (typeof UPLOAD_FOLDERS)[number];
+export const isUploadFolder = (value: unknown): value is UploadFolder =>
+	typeof value === "string" && (UPLOAD_FOLDERS as readonly string[]).includes(value);
+
 export type ImageValidationResult = {
 	valid: boolean;
 	error?: string;

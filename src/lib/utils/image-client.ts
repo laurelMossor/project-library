@@ -1,6 +1,7 @@
 import type { AttachmentType, ImageItem } from "@/lib/types/image";
 import { API_UPLOAD } from "@/lib/const/routes";
 import { attachImageAction } from "@/lib/actions/image";
+import type { UploadFolder } from "./image";
 
 /**
  * Client-side image upload + attachment helpers.
@@ -16,7 +17,7 @@ import { attachImageAction } from "@/lib/actions/image";
 
 type UploadOnlyArgs = {
 	file: File;
-	folder: string; // "avatars" | "event-covers" | "post-photos"
+	folder: UploadFolder;
 	fetchImpl?: typeof fetch;
 };
 

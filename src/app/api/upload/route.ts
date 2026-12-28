@@ -3,7 +3,7 @@ import { getSessionContext } from "@/lib/utils/server/session";
 import { unauthorized, badRequest, serverError } from "@/lib/utils/errors";
 import { fileToImageBytes } from "@/lib/utils/server/storage";
 import { storeImage } from "@/lib/utils/server/image-attachment";
-import { validateImageFile } from "@/lib/utils/image";
+import { isUploadFolder, validateImageFile } from "@/lib/utils/image";
 
 /**
  * POST /api/upload
@@ -11,7 +11,7 @@ import { validateImageFile } from "@/lib/utils/image";
  * Protected endpoint
  *
  * Body: FormData with "file" field
- * Optional query param: folder (default: "user-uploads")
+ * Query param: folder, one of UPLOAD_FOLDERS
  * Returns: { id, url, path }
  */
 export async function POST(request: Request) {
@@ -32,8 +32,9 @@ export async function POST(request: Request) {
 		const check = validateImageFile(file);
 		if (!check.valid) return badRequest(check.error ?? "Invalid image");
 
-		const { searchParams } = new URL(request.url);
-		const folder = searchParams.get("folder") || "user-uploads";
+		// The client names the folder, so only the app's own folders are accepted (no "../").
+		const folder = new URL(request.url).searchParams.get("folder");
+		if (!isUploadFolder(folder)) return badRequest("Unknown upload folder");
 
 		const stored = await storeImage(await fileToImageBytes(file), { folder, uploadedByUserId: ctx.userId });
 		if ("error" in stored) return serverError(stored.error || "Upload failed");

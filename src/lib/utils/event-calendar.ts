@@ -1,4 +1,5 @@
 import { eventEndsAt } from "./event-time";
+import { truncateText } from "./text";
 
 /** UTC stamp for Google's `dates` param and ICS DTSTART/DTEND: `20261212T190000Z`. */
 export function icsUtc(date: Date | string): string {
@@ -65,6 +66,9 @@ export function eventCalendarFields(
 	};
 }
 
+/** Google and some mail clients refuse or cut very long links, so the description is cut short there. */
+const CALENDAR_DETAILS_MAX = 1000;
+
 export function googleCalendarUrl(fields: CalendarFields): string {
 	const start = new Date(fields.start);
 	const end = eventEndsAt(fields.start, fields.end);
@@ -73,7 +77,7 @@ export function googleCalendarUrl(fields: CalendarFields): string {
 		text: fields.title,
 		dates: `${icsUtc(start)}/${icsUtc(end)}`,
 	});
-	if (fields.description) params.set("details", fields.description);
+	if (fields.description) params.set("details", truncateText(fields.description, CALENDAR_DETAILS_MAX));
 	if (fields.location) params.set("location", fields.location);
 	if (fields.url) params.set("sprop", `website:${fields.url}`);
 	return `https://calendar.google.com/calendar/render?${params.toString()}`;

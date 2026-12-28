@@ -30,6 +30,16 @@ describe("googleCalendarUrl", () => {
 		const url = googleCalendarUrl({ title: "Zine night", start: START });
 		expect(url).toContain("dates=20261213T030000Z%2F20261213T050000Z");
 	});
+
+	test("a long description is cut to 1,000 characters", () => {
+		const url = googleCalendarUrl({ title: "Zine night", start: START, description: "a".repeat(5000) });
+		expect(new URL(url).searchParams.get("details")).toBe("a".repeat(1000) + "...");
+	});
+
+	test("a short description passes through", () => {
+		const url = googleCalendarUrl({ title: "Zine night", start: START, description: "Bring a zine" });
+		expect(new URL(url).searchParams.get("details")).toBe("Bring a zine");
+	});
 });
 
 describe("foldIcsLine", () => {
@@ -87,6 +97,11 @@ describe("buildIcs", () => {
 			updatedAt: UPDATED,
 		});
 		expect(noEnd).toContain("DTEND:20261213T050000Z");
+	});
+
+	test("keeps a long description in full (only the Google link is cut)", () => {
+		const long = buildIcs({ id: "evt-1", title: "Zine night", description: "a".repeat(5000), start: START, updatedAt: UPDATED });
+		expect(long.replace(/\r\n /g, "")).toContain("DESCRIPTION:" + "a".repeat(5000));
 	});
 });
 

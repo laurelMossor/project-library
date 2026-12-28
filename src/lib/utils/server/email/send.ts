@@ -90,11 +90,14 @@ export async function sendEmailBatch(emails: SendEmailArgs[]): Promise<SendEmail
 			);
 			if (error) {
 				console.error("sendEmailBatch: Resend returned an error", error);
-				firstError ??= recordSendFailure({ count: batch.length }, error.message);
+				// Log every failed chunk; `??=` alone would skip the log once one is set.
+				const message = recordSendFailure({ count: batch.length }, error.message);
+				firstError ??= message;
 			}
 		} catch (err) {
 			console.error("sendEmailBatch: unexpected failure", err);
-			firstError ??= recordSendFailure({ count: batch.length }, err);
+			const message = recordSendFailure({ count: batch.length }, err);
+			firstError ??= message;
 		}
 	}
 	return firstError ? { ok: false, error: firstError } : { ok: true };

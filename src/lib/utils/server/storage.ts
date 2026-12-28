@@ -14,7 +14,7 @@
 import fs from "fs";
 import path from "path";
 import { getSupabaseClient } from "./supabase";
-import { fileImageType } from "../image-type";
+import { extensionForImageType } from "../image-type";
 
 const BUCKET_NAME = "uploads";
 // const USE_SIGNED_URLS = false;
@@ -62,10 +62,9 @@ function buildFilepath(folder: string, extension: string): string {
 	return folder ? `${folder}/${filename}` : filename;
 }
 
-/** A File's bytes for `storeImage`. The browser's type wins; its name gives the extension. */
+/** A checked File's bytes for `storeImage`. Its type (already checked) sets the extension; the name is ignored. */
 export async function fileToImageBytes(file: File): Promise<ImageBytes> {
-	const { extension, contentType } = fileImageType(file.name);
-	return { buffer: Buffer.from(await file.arrayBuffer()), contentType: file.type || contentType, extension };
+	return { buffer: Buffer.from(await file.arrayBuffer()), contentType: file.type, extension: extensionForImageType(file.type) };
 }
 
 /**
