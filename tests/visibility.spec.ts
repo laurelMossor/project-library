@@ -18,6 +18,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { STORAGE_STATE } from "./helpers/auth";
 import { startDraft, CONTENT, expectPublished, openAdvancedOptions } from "./helpers/content";
+import { draftAudience } from "../src/lib/utils/content-identity";
 import { switchToPage, switchToPersonal } from "./helpers/profile";
 
 const SEARCH_BOX = "Search by name or handle...";
@@ -237,7 +238,7 @@ test.describe("a draft's visibility", () => {
 
         await page.goto("/events/new");
         await page.waitForURL(/\/events\/[^/]+$/, { timeout: 15_000 });
-        await expect(page.getByText("Draft — admins and editors of Portland Makers Guild can see this")).toBeVisible();
+        await expect(page.getByText(draftAudience("event", "Portland Makers Guild"))).toBeVisible();
         await chooseVisibility(page, /^Listed/);
         await fillDraft(page, "event", title);
         await page.getByRole("button", { name: "Save and publish" }).click();
@@ -252,7 +253,7 @@ test.describe("a draft's visibility", () => {
 
         await page.getByRole("button", { name: "Delete Event" }).click();
         await page.getByRole("button", { name: "Delete" }).click();
-        await page.waitForURL(/\/explore/);
+        await page.waitForURL(CONTENT.event.collectionUrl);
       } finally {
         await page.goto("/explore");
         await switchToPage(page, "Portland Makers Guild", "admin");
@@ -275,7 +276,7 @@ test.describe("a draft's visibility", () => {
       await startDraft(page, "event");
       await postingAs(page).click();
       await page.getByRole("option", { name: /Secret Workshop/ }).click();
-      await expect(page.getByText("Draft — admins and editors of Secret Workshop can see this")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText(draftAudience("event", "Secret Workshop"))).toBeVisible({ timeout: 15_000 });
       await chooseVisibility(page, /^Unlisted/);
       await fillDraft(page, "event", title);
       await page.getByRole("button", { name: "Save and publish" }).click();

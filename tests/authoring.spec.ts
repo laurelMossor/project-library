@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { STORAGE_STATE } from "./helpers/auth";
-import { createPublishDelete, startDraft, type ContentKind } from "./helpers/content";
+import { CONTENT, createPublishDelete, startDraft, type ContentKind } from "./helpers/content";
 
 // All authoring happens as alice. Reuse her cached session instead of logging
 // in through the UI in every test.
@@ -21,8 +21,8 @@ test.describe("Authoring — create content", () => {
     const url = await startDraft(page, "event");
 
     // SPA navigation unmounts EventPageClient, triggering the empty-draft cleanup.
-    await page.getByRole("link", { name: "Explore" }).click();
-    await page.waitForURL(/\/explore/, { timeout: 10_000 });
+    await page.getByRole("link", { name: CONTENT.event.backLink }).click();
+    await page.waitForURL(CONTENT.event.collectionUrl, { timeout: 10_000 });
 
     // The draft's own page 404s once the cleanup action has deleted it.
     await page.waitForFunction(

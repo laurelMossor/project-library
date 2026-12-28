@@ -105,7 +105,7 @@ test("the end-time range shows", async ({ page }) => {
 	await expect(page.getByText(/·.+[–-].+/)).toBeVisible();
 	await page.getByRole("button", { name: "Delete Event" }).click();
 	await page.getByRole("button", { name: "Delete" }).click();
-	await page.waitForURL(/\/explore/, { timeout: 10_000 });
+	await page.waitForURL(CONTENT.event.collectionUrl, { timeout: 10_000 });
 });
 
 test("an anonymous RSVP is recognized after the manage link", async ({ browser }) => {

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { draftAudience } from "../../src/lib/utils/content-identity";
 
 export type ContentKind = "event" | "post";
 
@@ -10,6 +11,9 @@ interface ContentConfig {
   body: { label: RegExp; placeholder: string; value: string };
   /** Two-step delete trigger label ("Delete Event" / "Delete Post"). */
   deleteButton: string;
+  /** Where deleting it, or its back link, lands: an event goes to the Events home. */
+  collectionUrl: RegExp;
+  backLink: string;
 }
 
 /**
@@ -29,6 +33,8 @@ export const CONTENT: Record<ContentKind, ContentConfig> = {
       value: "This event was created by an automated test.",
     },
     deleteButton: "Delete Event",
+    collectionUrl: /\/events(\?.*)?$/,
+    backLink: "Back to Events",
   },
   post: {
     newRoute: "/posts/new",
@@ -40,6 +46,8 @@ export const CONTENT: Record<ContentKind, ContentConfig> = {
       value: "This post was created by an automated test.",
     },
     deleteButton: "Delete Post",
+    collectionUrl: /\/explore/,
+    backLink: "Back to Explore",
   },
 };
 
@@ -65,7 +73,7 @@ export async function startDraft(page: Page, kind: ContentKind): Promise<string>
   const cfg = CONTENT[kind];
   await page.goto(cfg.newRoute);
   await page.waitForURL(cfg.detailUrl, { timeout: 15_000 });
-  await expect(page.getByText("Draft — only you can see this")).toBeVisible();
+  await expect(page.getByText(draftAudience(kind, null))).toBeVisible();
   return page.url();
 }
 
@@ -100,11 +108,11 @@ export async function createPublishDelete(page: Page, kind: ContentKind) {
   // Publish — enabled only once there are no dirty fields.
   await page.getByRole("button", { name: "Publish" }).click();
   await expectPublished(page, 10_000);
-  await expect(page.getByText("Draft — only you can see this")).not.toBeVisible();
+  await expect(page.getByText(draftAudience(kind, null))).not.toBeVisible();
 
   // Delete — two-step confirm, redirects to /explore.
   await page.getByRole("button", { name: cfg.deleteButton }).click();
   await expect(page.getByText(/Are you sure you want to delete/)).toBeVisible();
   await page.getByRole("button", { name: "Delete" }).click();
-  await page.waitForURL(/\/explore/, { timeout: 10_000 });
+  await page.waitForURL(cfg.collectionUrl, { timeout: 10_000 });
 }
