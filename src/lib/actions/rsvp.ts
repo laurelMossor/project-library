@@ -2,7 +2,8 @@
 
 import { publicAction, requireId } from "@/lib/utils/server/action";
 import { forgetAnonymousRsvp, removeAnonymousRsvp, submitRsvp } from "@/lib/utils/server/rsvp";
-import type { RsvpCreateInput, RsvpStatus } from "@/lib/types/rsvp";
+import type { RsvpStatus } from "@prisma/client";
+import type { RsvpCreateInput } from "@/lib/types/rsvp";
 
 // The counts and the organizer's attendee list are server-rendered on the event page, so the
 // wrapper's refresh is what puts a new or changed RSVP on screen.

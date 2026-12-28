@@ -1,4 +1,5 @@
 import { isValidTimezone } from "@/lib/validations";
+import { DEFAULT_EVENT_TIMEZONE } from "@/lib/utils/event-time";
 
 export const EVENT_TIMEZONE_OPTIONS = [
 	{ label: "Pacific", value: "America/Los_Angeles" },
@@ -9,8 +10,6 @@ export const EVENT_TIMEZONE_OPTIONS = [
 	{ label: "Hawaii", value: "Pacific/Honolulu" },
 	{ label: "UTC", value: "UTC" },
 ] as const;
-
-export const DEFAULT_EVENT_TIMEZONE = "America/Los_Angeles";
 
 /** The browser's IANA zone. Pacific only when the browser can't say. */
 export function detectBrowserTimezone(): string {
@@ -34,7 +33,7 @@ export function timezoneOptions(current: string): { label: string; value: string
 
 /** The `YYYY-MM-DDTHH:mm` wall clock of an instant in a zone — a datetime-local input's value. */
 export function toZonedInputValue(date: Date | string, timezone: string): string {
-	const d = typeof date === "string" ? new Date(date) : date;
+	const d = new Date(date);
 	const parts = new Intl.DateTimeFormat("en-CA", {
 		timeZone: timezone,
 		year: "numeric", month: "2-digit", day: "2-digit",
@@ -81,34 +80,12 @@ export function zonedInputToInstant(value: string, timezone: string): Date {
 	return toZonedInputValue(new Date(alt), timezone) === value ? new Date(alt) : new Date(guess);
 }
 
-/** Wall-clock event time in the stored IANA timezone (e.g. America/Los_Angeles). */
-export const formatDateTime = (date: Date | string, timezone: string): string => {
-	const dateObj = typeof date === "string" ? new Date(date) : date;
-
-	const formatted = dateObj.toLocaleString("en-US", {
-		timeZone: timezone,
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-		hour12: true,
-	});
-
-	const tzAbbr = new Intl.DateTimeFormat("en-US", {
-		timeZone: timezone,
-		timeZoneName: "short",
-	}).formatToParts(dateObj).find(p => p.type === "timeZoneName")?.value ?? "";
-
-	return `${formatted} ${tzAbbr}`;
-};
-
 /**
  * Absolute date and time for an instant, in the viewer's local timezone.
  * Client-only — pair with `<LocalDate>` so SSR never renders a localized string.
  */
 export const formatInstantAbsolute = (date: Date | string): string => {
-	const dateObj = typeof date === "string" ? new Date(date) : date;
+	const dateObj = new Date(date);
 	const month = dateObj.toLocaleString("en-US", { month: "short" });
 	const day = dateObj.getDate();
 	const year = dateObj.getFullYear();
@@ -127,7 +104,7 @@ export const formatInstantAbsolute = (date: Date | string): string => {
  * effects/rendered lists, not SSR, to avoid hydration mismatch.
  */
 export const formatRelativeTime = (date: Date | string): string => {
-	const then = typeof date === "string" ? new Date(date) : date;
+	const then = new Date(date);
 	const diffMs = new Date().getTime() - then.getTime();
 	const diffMins = Math.floor(diffMs / 60000);
 	const diffHours = Math.floor(diffMs / 3600000);

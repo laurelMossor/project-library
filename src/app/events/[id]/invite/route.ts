@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";
-import { recognizeInviteFromToken, rsvpCookieExpires, setInviteCookie } from "@/lib/utils/server/rsvp-access";
-import { EVENT_DETAIL, RSVP_TOKEN_QUERY } from "@/lib/const/routes";
+import { setCookieFromLink } from "@/lib/utils/server/rsvp-access";
+import { EVENT_DETAIL, EVENT_LINK_TOKEN_QUERY } from "@/lib/const/routes";
 
 /**
  * GET /events/[id]/invite?t=
@@ -20,15 +20,6 @@ export async function GET(
 	if (limited) return limited;
 
 	const { id } = await params;
-	const token = new URL(request.url).searchParams.get(RSVP_TOKEN_QUERY);
-	const invite = await recognizeInviteFromToken(id, token);
-	if (invite) {
-		await setInviteCookie(
-			id,
-			invite.id,
-			rsvpCookieExpires(invite.event.eventDateTime, invite.event.eventEndDateTime),
-		);
-	}
-
+	await setCookieFromLink("invite", id, new URL(request.url).searchParams.get(EVENT_LINK_TOKEN_QUERY));
 	return NextResponse.redirect(new URL(EVENT_DETAIL(id), request.url), 303);
 }

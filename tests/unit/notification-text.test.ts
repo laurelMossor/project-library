@@ -76,6 +76,11 @@ describe("notificationText event news", () => {
 		expect(notificationText({ type: "EVENT_INVITED", actorName: "Ana", objectTitle: "Zine night" }))
 			.toBe("Ana invited you to Zine night");
 	});
+
+	test("untitled event news keeps the bell's own sentences", () => {
+		expect(notificationText({ type: "EVENT_CANCELLED", actorName: "Ana" })).toBe("The event was cancelled");
+		expect(notificationText({ type: "SPOT_OPENED", actorName: "Ana" })).toBe("A spot opened — you're going");
+	});
 });
 
 describe("notificationText MENTION", () => {

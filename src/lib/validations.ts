@@ -4,7 +4,8 @@ import type { EventCreateInput, EventUpdateInput } from "./types/event";
 import type { PostCreateInput, PostUpdateInput } from "./types/post";
 import type { RsvpCreateInput } from "./types/rsvp";
 import { ALL_ROLES } from "./const/roles";
-import { isTier } from "./const/content-visibility";
+import { isTier, PROFILE_SETTING_TIERS } from "./const/content-visibility";
+import { ANSWER_STATUSES } from "./const/rsvp";
 import { isReservedHandle } from "./const/reserved-handles";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS, type MessagingIdentityRef } from "./const/messaging";
 
@@ -110,7 +111,7 @@ export function validateInviteToken(token: unknown): token is string {
 
 /**
  * Raw email-verification / password-reset token from a URL. Same base64url
- * format and bounds as invite tokens (see auth-tokens.ts generateRawToken).
+ * format and bounds as invite tokens (all made by auth-tokens.ts generateRawToken).
  */
 export const validateAuthToken = validateInviteToken;
 
@@ -195,18 +196,24 @@ export function validateProfileData(data: ProfileData): { valid: boolean; error?
 		}
 	}
 
-	// Validate profileVisibility + contentVisibility: optional enums
+	return validateVisibilityPair(data);
+}
+
+/**
+ * A profile's or page's two visibility fields, when sent. A profile can't be Invite only:
+ * that's for one event, so it's refused here rather than saved as something else.
+ */
+function validateVisibilityPair(data: { profileVisibility?: unknown; contentVisibility?: unknown }): { valid: boolean; error?: string } {
 	if (data.profileVisibility !== undefined && data.profileVisibility !== null) {
-		if (!["PUBLIC", "PRIVATE"].includes(data.profileVisibility)) {
+		if (data.profileVisibility !== "PUBLIC" && data.profileVisibility !== "PRIVATE") {
 			return { valid: false, error: "profileVisibility must be PUBLIC or PRIVATE" };
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!isTier(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
+		if (!(PROFILE_SETTING_TIERS as readonly unknown[]).includes(data.contentVisibility)) {
+			return { valid: false, error: `contentVisibility must be one of ${PROFILE_SETTING_TIERS.join(", ")}` };
 		}
 	}
-
 	return { valid: true };
 }
 
@@ -453,7 +460,19 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
  * created empty cannot be flipped to PUBLISHED without those fields being set. Starts from
  * validateEventData, then requires a zone.
  */
-export function validateEventPublishable(merged: EventCreateInput): { valid: boolean; error?: string } {
+export function validateEventPublishable(event: EventPublishCheck): { valid: boolean; error?: string } {
+	const merged: EventCreateInput = {
+		title: event.title ?? "",
+		content: event.content ?? "",
+		// A missing date stays an invalid Date, so the future-date check refuses it.
+		eventDateTime: event.eventDateTime ? new Date(event.eventDateTime) : new Date(NaN),
+		eventEndDateTime: event.eventEndDateTime ? new Date(event.eventEndDateTime) : null,
+		eventTimezone: event.eventTimezone ?? undefined,
+		location: event.location ?? "",
+		latitude: parseNumber(event.latitude),
+		longitude: parseNumber(event.longitude),
+		tags: event.tags ?? undefined,
+	};
 	const data = validateEventData(merged);
 	if (!data.valid) return data;
 	if (!merged.eventTimezone || !isValidTimezone(merged.eventTimezone)) {
@@ -462,9 +481,31 @@ export function validateEventPublishable(merged: EventCreateInput): { valid: boo
 	return { valid: true };
 }
 
+/** An event as any caller holds it — a form's raw values, a parsed save, or a stored row. */
+export type EventPublishCheck = {
+	title?: string | null;
+	content?: string | null;
+	eventDateTime?: Date | string | null;
+	eventEndDateTime?: Date | string | null;
+	eventTimezone?: string | null;
+	location?: string | null;
+	latitude?: number | string | null;
+	longitude?: number | string | null;
+	tags?: string[] | null;
+};
+
+/** A number from form or query input. Blank, missing, or not a finite number → null. */
+export function parseNumber(value: unknown): number | null {
+	if (typeof value === "number" && Number.isFinite(value)) return value;
+	if (typeof value === "string" && value.trim() !== "") {
+		const parsed = Number(value);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	return null;
+}
+
 // RSVP validation utilities
 
-const VALID_RSVP_STATUSES = ["GOING", "MAYBE", "CANT_MAKE_IT"] as const;
 
 export function validateRsvpData(data: RsvpCreateInput): { valid: boolean; error?: string } {
 	if (!data.name || typeof data.name !== "string") {
@@ -484,8 +525,8 @@ export function validateRsvpData(data: RsvpCreateInput): { valid: boolean; error
 		return { valid: false, error: "Invalid email address" };
 	}
 
-	if (!data.status || !VALID_RSVP_STATUSES.includes(data.status as typeof VALID_RSVP_STATUSES[number])) {
-		return { valid: false, error: "Status must be GOING, MAYBE, or CANT_MAKE_IT" };
+	if (!data.status || !ANSWER_STATUSES.includes(data.status as typeof ANSWER_STATUSES[number])) {
+		return { valid: false, error: `Status must be ${ANSWER_STATUSES.join(", ")}` };
 	}
 
 	const guestCheck = validateRsvpGuests(data.guests);
@@ -987,17 +1028,8 @@ export function validatePageUpdateData(data: {
 		}
 	}
 
-	// Validate profileVisibility + contentVisibility: optional enums (mirrors validateProfileData)
-	if (data.profileVisibility !== undefined && data.profileVisibility !== null) {
-		if (!["PUBLIC", "PRIVATE"].includes(data.profileVisibility)) {
-			return { valid: false, error: "profileVisibility must be PUBLIC or PRIVATE" };
-		}
-	}
-	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!isTier(data.contentVisibility)) {
-			return { valid: false, error: "contentVisibility must be LISTED, UNLISTED, or FOLLOWERS_ONLY" };
-		}
-	}
+	const visibility = validateVisibilityPair(data);
+	if (!visibility.valid) return visibility;
 
 	const membership = validateMembershipFields(data);
 	if (!membership.valid) return membership;

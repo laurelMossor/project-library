@@ -10,7 +10,7 @@
 import type { Prisma } from "@prisma/client";
 import { NotificationType, NotificationObject, PermissionRole, ResourceType, EmailSourceType } from "@prisma/client";
 import { logAction } from "./log";
-import { getResourcePermissions } from "./permission";
+import { getEventHostUserIds, getResourcePermissions } from "./permission";
 import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
@@ -147,10 +147,8 @@ async function eventRecipients(
 			select: { userId: true, asPageId: true },
 		});
 		if (!event) return [];
-		const eventPerms = await getResourcePermissions(eventId, ResourceType.EVENT);
-		const hosts = eventPerms
-			.filter((p) => p.role === PermissionRole.HOST)
-			.map((p) => ({ recipientUserId: p.userId, contextPageId: null as string | null }));
+		const hosts = (await getEventHostUserIds(eventId))
+			.map((userId) => ({ recipientUserId: userId, contextPageId: null as string | null }));
 		if (!event.asPageId) return hosts;
 		const page = await pageRecipients(event.asPageId, pageAudience);
 		const onPage = new Set(page.map((r) => r.recipientUserId));

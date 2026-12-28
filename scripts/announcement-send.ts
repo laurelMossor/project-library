@@ -4,6 +4,8 @@
  */
 import { createHash } from "node:crypto";
 import type { Resend } from "resend";
+import { chunk } from "../src/lib/utils/chunk";
+import { EMAIL_BATCH_LIMIT, EMAIL_BATCH_PAUSE_MS } from "../src/lib/const/email";
 
 export interface Recipient {
 	email: string;
@@ -17,10 +19,6 @@ export interface Message {
 	text: string;
 }
 
-// Resend's batch endpoint takes up to 100 emails.
-const BATCH_SIZE = 100;
-// Resend rate-limits per second; same pacing as send-signup-invites.ts.
-const DELAY_MS = 600;
 
 /**
  * One separate email per recipient, so nobody sees anyone else's address. Each batch carries an
@@ -33,13 +31,14 @@ export async function sendAnnouncement(
 	message: Message,
 	options: { isCancelled?: () => boolean; onProgress?: (sent: number) => void; delayMs?: number } = {},
 ): Promise<void> {
-	const { isCancelled = () => false, onProgress = () => {}, delayMs = DELAY_MS } = options;
+	const { isCancelled = () => false, onProgress = () => {}, delayMs = EMAIL_BATCH_PAUSE_MS } = options;
 
-	for (let start = 0; start < recipients.length; start += BATCH_SIZE) {
+	for (const [i, group] of chunk(recipients, EMAIL_BATCH_LIMIT).entries()) {
+		const start = i * EMAIL_BATCH_LIMIT;
 		if (start > 0) await new Promise((r) => setTimeout(r, delayMs));
 		if (isCancelled()) throw new Error(`Cancelled after ${start} of ${recipients.length} sent`);
 
-		const batch = recipients.slice(start, start + BATCH_SIZE).map(({ email }) => ({ ...message, to: email }));
+		const batch = group.map(({ email }) => ({ ...message, to: email }));
 		const idempotencyKey = `announce/${createHash("sha256").update(JSON.stringify(batch)).digest("hex")}`;
 		const { error } = await resend.batch.send(batch, { idempotencyKey });
 		if (error) throw new Error(`${error.message} (${start} of ${recipients.length} sent)`);

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { buildIcs, foldIcsLine, googleCalendarUrl, icsUtc } from "@/lib/utils/event-calendar";
+import { buildIcs, eventCalendarFields, foldIcsLine, googleCalendarUrl, icsUtc } from "@/lib/utils/event-calendar";
 
 const START = new Date("2026-12-13T03:00:00.000Z");
 const END = new Date("2026-12-13T05:00:00.000Z");
@@ -87,5 +87,19 @@ describe("buildIcs", () => {
 			updatedAt: UPDATED,
 		});
 		expect(noEnd).toContain("DTEND:20261213T050000Z");
+	});
+});
+
+describe("eventCalendarFields", () => {
+	const start = new Date("2026-12-12T19:00:00Z");
+
+	test("an untitled event is called Event; blank text is left out", () => {
+		expect(eventCalendarFields({ title: "  ", content: "", location: null, eventDateTime: start }, "https://x/e"))
+			.toEqual({ title: "Event", description: undefined, location: undefined, start, end: undefined, url: "https://x/e" });
+	});
+
+	test("the description and place pass through", () => {
+		const fields = eventCalendarFields({ title: "Zine night", content: "Bring paper.", location: "The shop", eventDateTime: start, eventEndDateTime: null }, "u");
+		expect(fields).toMatchObject({ title: "Zine night", description: "Bring paper.", location: "The shop", end: null });
 	});
 });

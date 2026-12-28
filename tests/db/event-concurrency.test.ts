@@ -147,6 +147,22 @@ describe("event concurrency", () => {
 		expect(invitedBells(guest.id)).toBe(1);
 		expect(await prisma.eventInvite.count({ where: { eventId: id, notifiedAt: { not: null } } })).toBe(1);
 	});
+
+	test("publishing a draft through updateEvent sends the invites waiting on it (§5.7)", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const id = await createEvent(host.id, {
+			title: "Draft picnic", content: "Come", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles",
+			location: "Park", isDraft: true,
+		});
+		await inviteToEvent(viewer(host.id), id, { userId: guest.id });
+		expect(invitedBells(guest.id)).toBe(0);
+
+		await updateEvent(viewer(host.id), id, { status: "PUBLISHED" });
+
+		expect(invitedBells(guest.id)).toBe(1);
+		expect(await prisma.eventInvite.count({ where: { eventId: id, notifiedAt: { not: null } } })).toBe(1);
+	});
 });
 
 function invitedBells(recipientId: string) {

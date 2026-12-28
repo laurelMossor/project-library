@@ -11,16 +11,15 @@ import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 import { signInviteToken, signRsvpToken, verifyInviteToken, verifyRsvpToken } from "./signed-token";
 import { eventEndsAt } from "@/lib/utils/event-time";
-import { EVENT_INVITE_WITH_TOKEN, EVENT_RSVP_WITH_TOKEN } from "@/lib/const/routes";
-import { LIVE_EVENT_INVITE } from "./fields";
-import { publicUserEmbedFields } from "./user";
+import { EVENT_DETAIL, EVENT_INVITE_WITH_TOKEN, EVENT_RSVP_WITH_TOKEN } from "@/lib/const/routes";
+import { LIVE_EVENT_INVITE, rsvpItemInclude } from "./fields";
 import type { RsvpItem } from "@/lib/types/rsvp";
 
 const COOKIE = "rsvp";
 const COOKIE_TTL_AFTER_END_MS = 30 * 24 * 60 * 60 * 1000;
 
 function cookiePath(eventId: string): string {
-	return `/events/${eventId}`;
+	return EVENT_DETAIL(eventId);
 }
 
 function cookieOptions(eventId: string, expires: Date) {
@@ -33,9 +32,15 @@ function cookieOptions(eventId: string, expires: Date) {
 	};
 }
 
-/** Cookie expiry: 30 days after the event ends (or two hours after start, if it has no end). */
-export function rsvpCookieExpires(start: Date | string, end?: Date | string | null): Date {
+/** Expiry for an event link's cookie (RSVP or invite): 30 days after the event ends (or two hours after start, if it has no end). */
+export function eventLinkCookieExpires(start: Date | string, end?: Date | string | null): Date {
 	return new Date(eventEndsAt(start, end).getTime() + COOKIE_TTL_AFTER_END_MS);
+}
+
+/** The RSVP id a signed RSVP token names, when it's for this event. No DB read. */
+function guestRsvpIdFor(eventId: string, token: string | null | undefined): string | null {
+	const payload = token ? verifyRsvpToken(token) : null;
+	return payload?.e === eventId ? payload.r : null;
 }
 
 /** Relative manage-link path for an anonymous RSVP confirmation email. */
@@ -48,10 +53,10 @@ export function rsvpManageLink(eventId: string, rsvpId: string): string {
  * so a signed-in person's token cannot set the anonymous cookie.
  */
 export async function recognizeRsvpFromToken(eventId: string, token: string | null) {
-	const payload = typeof token === "string" ? verifyRsvpToken(token) : null;
-	if (payload?.e !== eventId) return null;
+	const rsvpId = guestRsvpIdFor(eventId, token);
+	if (!rsvpId) return null;
 	return prisma.rsvp.findFirst({
-		where: { id: payload.r, eventId, userId: null },
+		where: { id: rsvpId, eventId, userId: null },
 		select: {
 			id: true,
 			event: { select: { eventDateTime: true, eventEndDateTime: true } },
@@ -115,15 +120,24 @@ export async function recognizedInviteId(): Promise<string | null> {
  * recognized this way — their account RSVP is the source of truth.
  */
 export async function getAnonymousRsvp(eventId: string): Promise<RsvpItem | null> {
-	const raw = (await cookies()).get(COOKIE)?.value;
-	if (!raw) return null;
-	const payload = verifyRsvpToken(raw);
-	if (!payload || payload.e !== eventId) return null;
+	const rsvpId = guestRsvpIdFor(eventId, (await cookies()).get(COOKIE)?.value);
+	if (!rsvpId) return null;
 	return prisma.rsvp.findFirst({
-		where: { id: payload.r, eventId, userId: null },
-		include: {
-			guests: true,
-			user: { select: publicUserEmbedFields },
-		},
+		where: { id: rsvpId, eventId, userId: null },
+		include: rsvpItemInclude,
 	}) as Promise<RsvpItem | null>;
+}
+
+/**
+ * What the two link routes (`/events/[id]/rsvp`, `/events/[id]/invite`) do: verify the token and,
+ * when it names a guest RSVP or a live invite on this event, set its cookie. A bad token sets nothing.
+ */
+export async function setCookieFromLink(kind: "rsvp" | "invite", eventId: string, token: string | null): Promise<void> {
+	if (kind === "rsvp") {
+		const rsvp = await recognizeRsvpFromToken(eventId, token);
+		if (rsvp) await setRsvpCookie(eventId, rsvp.id, eventLinkCookieExpires(rsvp.event.eventDateTime, rsvp.event.eventEndDateTime));
+		return;
+	}
+	const invite = await recognizeInviteFromToken(eventId, token);
+	if (invite) await setInviteCookie(eventId, invite.id, eventLinkCookieExpires(invite.event.eventDateTime, invite.event.eventEndDateTime));
 }

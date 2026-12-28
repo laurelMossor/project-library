@@ -14,6 +14,11 @@ export function getEventsWithCoords(
 		);
 }
 
+/** Has anything a pin on the map? The Map view is offered only then. */
+export function hasMappableEvents(items: CollectionItem[]): boolean {
+	return getEventsWithCoords(items).length > 0;
+}
+
 /** Upcoming events with coords — the set Map View should plot. */
 export function getMappableEvents(
 	items: CollectionItem[]
@@ -23,15 +28,6 @@ export function getMappableEvents(
 
 export const itemHasCollectionType = (item: CollectionItem) => isEvent(item) || isPost(item);
 
-/**
- * Get the detail page URL for a collection item
- */
-export function getCollectionItemUrl(item: CollectionItem): string {
-	if (isPost(item)) {
-		return `/posts/${item.id}`;
-	}
-	return `/events/${item.id}`;
-}
 
 /**
  * Generate a stable React key for a collection item

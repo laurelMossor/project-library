@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 vi.mock("ai", () => ({ generateObject: vi.fn() }));
 
 import { generateObject } from "ai";
-import { runExtraction, NO_LINK, DEFAULT_MODEL } from "@/lib/utils/server/poster-extract-run";
+import { runExtraction, imageBuffer, NO_LINK, DEFAULT_MODEL } from "@/lib/utils/server/poster-extract-run";
 
 const FUTURE = "2099-03-14T19:00:00-07:00";
 const found = (over: Record<string, unknown> = {}) => ({
@@ -115,5 +115,26 @@ describe("runExtraction", () => {
 		expect(vi.mocked(generateObject).mock.calls[0][0]).toMatchObject({ model: "google/gemini-2.5-flash" });
 		await runExtraction(base);
 		expect(vi.mocked(generateObject).mock.calls[1][0]).toMatchObject({ model: process.env.POSTER_CATCHER_MODEL || DEFAULT_MODEL });
+	});
+});
+
+describe("imageBuffer", () => {
+	test("bytes pass through without a download", async () => {
+		const download = vi.fn();
+		const buffer = Buffer.from([1, 2]);
+		expect(await imageBuffer({ buffer, contentType: "image/png" }, download)).toBe(buffer);
+		expect(download).not.toHaveBeenCalled();
+	});
+
+	test("a URL is downloaded", async () => {
+		const buffer = Buffer.from([3]);
+		const download = vi.fn(async () => ({ buffer }));
+		expect(await imageBuffer(new URL("https://cdn.example.com/p.jpg"), download)).toBe(buffer);
+		expect(download).toHaveBeenCalledWith("https://cdn.example.com/p.jpg");
+	});
+
+	test("no image, or a download that fails → null", async () => {
+		expect(await imageBuffer(null)).toBeNull();
+		expect(await imageBuffer(new URL("https://cdn.example.com/p.jpg"), async () => null)).toBeNull();
 	});
 });

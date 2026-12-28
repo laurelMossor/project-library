@@ -28,6 +28,10 @@ describe("eventEmailSubject", () => {
 		expect(eventEmailSubject(base({ kind: "cancelled" }))).toBe("Zine night was cancelled");
 		expect(eventEmailSubject(base({ kind: "reminder" }))).toBe("Reminder: Zine night is coming up");
 	});
+
+	test("an untitled event is called \"the event\"", () => {
+		expect(eventEmailSubject(base({ kind: "cancelled", eventTitle: "" }))).toBe("the event was cancelled");
+	});
 });
 
 describe("EventEmail body", () => {

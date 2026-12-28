@@ -5,7 +5,7 @@
 import { describe, test, expect } from "vitest";
 
 process.env.UNSUBSCRIBE_SECRET = "test-unsub-secret";
-const { verifyToken, signCalendarToken, verifyCalendarToken, signRsvpToken, verifyRsvpToken, signInviteToken, verifyInviteToken } = await import("@/lib/utils/server/signed-token");
+const { signToken, verifyToken, signCalendarToken, verifyCalendarToken, signRsvpToken, verifyRsvpToken, signInviteToken, verifyInviteToken } = await import("@/lib/utils/server/signed-token");
 const { signUnsubscribeToken, verifyUnsubscribeToken } = await import("@/lib/utils/server/unsubscribe-token");
 
 describe("signed tokens", () => {
@@ -48,7 +48,16 @@ describe("signed tokens", () => {
 	test("a tampered calendar payload is rejected", () => {
 		const token = signCalendarToken("evt-1");
 		const [, sig] = token.split(".");
-		const forged = `${Buffer.from(JSON.stringify({ k: "ics", e: "evt-2" })).toString("base64url")}.${sig}`;
+		const forged = `${Buffer.from(JSON.stringify({ e: "evt-2" })).toString("base64url")}.${sig}`;
 		expect(verifyCalendarToken(forged)).toBeNull();
+	});
+
+	test("a calendar token carries only the event id", () => {
+		const [encoded] = signCalendarToken("evt-1").split(".");
+		expect(JSON.parse(Buffer.from(encoded, "base64url").toString())).toEqual({ e: "evt-1" });
+	});
+
+	test("a calendar link signed with the old k field still verifies", () => {
+		expect(verifyCalendarToken(signToken("ics", { k: "ics", e: "evt-1" }))).toEqual({ e: "evt-1" });
 	});
 });

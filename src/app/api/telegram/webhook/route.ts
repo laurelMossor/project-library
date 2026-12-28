@@ -3,14 +3,13 @@ import {
 	verifyWebhookSecret,
 	isAllowedSender,
 	fetchPhotoBytes,
-	sendMessage,
+	sendTelegramMessage,
 	parseTelegramMessage,
 	type TelegramMessage,
 } from "@/lib/utils/server/telegram";
-import { storeImageBytes } from "@/lib/utils/server/storage";
-import { createImage } from "@/lib/utils/server/image-attachment";
-import { createSubmission } from "@/lib/utils/server/event-submission";
+import { createSubmission, storePosterImage } from "@/lib/utils/server/event-submission";
 import { extractSubmission } from "@/lib/utils/server/poster-extract";
+import { TELEGRAM_SECRET_HEADER } from "@/lib/const/telegram";
 
 // Downloads media + writes rows; never cache. Headroom for the image download.
 export const dynamic = "force-dynamic";
@@ -27,7 +26,7 @@ type TelegramUpdate = { message?: TelegramMessage; channel_post?: TelegramMessag
  */
 export async function POST(request: Request) {
 	// 1. Verify the shared secret Telegram echoes back on every webhook call.
-	if (!verifyWebhookSecret(request.headers.get("x-telegram-bot-api-secret-token"))) {
+	if (!verifyWebhookSecret(request.headers.get(TELEGRAM_SECRET_HEADER))) {
 		return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 	}
 
@@ -54,32 +53,15 @@ export async function POST(request: Request) {
 			return NextResponse.json({ ok: true });
 		}
 
-		// 3. Download + persist the poster image, attributed to the Poster Catcher author
-		//    account (so the operator can attach it to an Event later — attach requires ownership).
+		// 3. Download + persist the poster image (storePosterImage attributes it to the Poster Catcher author).
 		let rawImageId: string | null = null;
 		let imageErrorNote: string | null = null;
 		if (photoFileId) {
-			const authorUserId = process.env.POSTER_CATCHER_AUTHOR_USER_ID;
-			if (!authorUserId) {
-				imageErrorNote = "POSTER_CATCHER_AUTHOR_USER_ID unset — poster not stored";
-			} else {
-				const bytes = await fetchPhotoBytes(photoFileId, photoMimeType);
-				if (bytes) {
-					const uploaded = await storeImageBytes(bytes, "poster-catcher");
-					if (uploaded.imageUrl) {
-						const image = await createImage({
-							url: uploaded.imageUrl,
-							path: uploaded.path!,
-							uploadedByUserId: authorUserId,
-						});
-						rawImageId = image.id;
-					} else {
-						imageErrorNote = `Poster upload failed: ${uploaded.error}`;
-					}
-				} else {
-					imageErrorNote = "Could not download poster from Telegram";
-				}
-			}
+			const poster = await storePosterImage(() => fetchPhotoBytes(photoFileId, photoMimeType));
+			if (!poster) imageErrorNote = "Could not download poster from Telegram";
+			else if ("image" in poster) rawImageId = poster.image.id;
+			else if ("skipped" in poster) imageErrorNote = poster.skipped;
+			else imageErrorNote = `Poster upload failed: ${poster.error}`;
 		}
 
 		// Visibility into what we captured (viewable in Vercel function logs). The image-capture
@@ -113,7 +95,7 @@ export async function POST(request: Request) {
 
 		// Best-effort quick ack in the chat; the real result comes from extraction.
 		if (msg.chat?.id) {
-			after(() => sendMessage(msg.chat!.id, "Got it — extracting event details…"));
+			after(() => sendTelegramMessage(msg.chat!.id, "Got it — extracting event details…"));
 		}
 
 		return NextResponse.json({ ok: true });

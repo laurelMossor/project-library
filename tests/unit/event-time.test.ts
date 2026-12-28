@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, formatEventWhen, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, eventOpenState, formatEventWhen, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 
 const START = new Date("2026-12-13T03:00:00.000Z"); // Sat, Dec 12 · 7 PM PST
 const END = new Date("2026-12-13T05:00:00.000Z"); // 9 PM PST
@@ -74,24 +74,43 @@ describe("formatEventWhen", () => {
 	});
 });
 
-describe("needsCancelBeforeDelete", () => {
-	const live = {
+describe("eventOpenState", () => {
+	const open = {
 		status: "PUBLISHED",
 		cancelledAt: null,
 		eventDateTime: new Date("2099-01-01T18:00:00Z"),
 		eventEndDateTime: null,
-		attendeeCount: 3,
 	};
+	const past = new Date("2000-01-01T18:00:00Z");
 
-	test("is true for a live published event with attendees", () => {
-		expect(needsCancelBeforeDelete(live)).toBe(true);
+	test("a published, uncancelled, upcoming event is open", () => {
+		expect(eventOpenState(open)).toBe("open");
 	});
 
-	test("is false when nobody RSVPed, it is cancelled, it is a draft, or it has ended", () => {
-		expect(needsCancelBeforeDelete({ ...live, attendeeCount: 0 })).toBe(false);
-		expect(needsCancelBeforeDelete({ ...live, cancelledAt: new Date() })).toBe(false);
-		expect(needsCancelBeforeDelete({ ...live, status: "DRAFT" })).toBe(false);
-		expect(needsCancelBeforeDelete({ ...live, eventDateTime: new Date("2000-01-01T18:00:00Z") })).toBe(false);
+	test("each closed state", () => {
+		expect(eventOpenState({ ...open, status: "DRAFT" })).toBe("unpublished");
+		expect(eventOpenState({ ...open, cancelledAt: new Date() })).toBe("cancelled");
+		expect(eventOpenState({ ...open, eventDateTime: past })).toBe("ended");
+	});
+
+	test("unpublished wins over cancelled, and cancelled over ended", () => {
+		expect(eventOpenState({ ...open, status: "DRAFT", cancelledAt: new Date(), eventDateTime: past })).toBe("unpublished");
+		expect(eventOpenState({ ...open, cancelledAt: new Date(), eventDateTime: past })).toBe("cancelled");
+	});
+
+	test("an event still running is open; its end decides", () => {
+		const now = new Date("2030-01-01T20:00:00Z");
+		expect(eventOpenState({ ...open, eventDateTime: new Date("2030-01-01T10:00:00Z"), eventEndDateTime: new Date("2030-01-01T22:00:00Z") }, now)).toBe("open");
+	});
+});
+
+describe("needsCancelBeforeDelete", () => {
+	test("only an open event with attendees", () => {
+		expect(needsCancelBeforeDelete("open", 3)).toBe(true);
+		expect(needsCancelBeforeDelete("open", 0)).toBe(false);
+		expect(needsCancelBeforeDelete("cancelled", 3)).toBe(false);
+		expect(needsCancelBeforeDelete("unpublished", 3)).toBe(false);
+		expect(needsCancelBeforeDelete("ended", 3)).toBe(false);
 	});
 });
 

@@ -32,9 +32,11 @@ type CollectionCardProps = {
 	pinConfig?: PinConfig;
 };
 
-function StatusChip({ label }: { label: string }) {
+const CHIP_TONE = { muted: "text-dusty-grey border-dusty-grey", danger: "text-novel-red border-novel-red" } as const;
+
+function StatusChip({ label, tone = "muted" }: { label: string; tone?: keyof typeof CHIP_TONE }) {
 	return (
-		<span className="flex-shrink-0 text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">
+		<span className={`flex-shrink-0 text-xs font-medium uppercase tracking-wide border rounded px-1.5 py-0.5 ${CHIP_TONE[tone]}`}>
 			{label}
 		</span>
 	);
@@ -140,8 +142,8 @@ export function CollectionCard({ item, truncate = true, showCaptions = false, pi
 						) : (
 							<LocalDate value={ev.eventDateTime} mode="absolute" />
 						)}
-						{ev?.cancelledAt && <span className="text-xs font-medium uppercase tracking-wide text-novel-red border border-novel-red rounded px-1.5 py-0.5">Cancelled</span>}
-						{isPast && !ev?.cancelledAt && <span className="text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">Past</span>}
+						{ev?.cancelledAt && <StatusChip label="Cancelled" tone="danger" />}
+						{isPast && !ev?.cancelledAt && <StatusChip label="Past" />}
 					</p>
 					<p className="text-xs">📍 {ev.location}</p>
 				</div>

@@ -17,8 +17,6 @@ type Props<T extends string> = {
 	/** Radio group name — must be unique per selector on the page. */
 	name: string;
 	legend?: string;
-	/** If true, renders as a compact select; otherwise renders as a radio group. */
-	compact?: boolean;
 	disabled?: boolean;
 	/** Keep the legend for screen readers only, when a heading above already says it. */
 	hideLegend?: boolean;
@@ -30,27 +28,9 @@ export function VisibilitySelector<T extends string>({
 	options,
 	name,
 	legend = "Visibility",
-	compact = false,
 	disabled = false,
 	hideLegend = false,
 }: Props<T>) {
-	if (compact) {
-		return (
-			<select
-				value={value}
-				onChange={(e) => onChange(e.target.value as T)}
-				disabled={disabled}
-				className="border rounded px-2 py-1 text-sm bg-white disabled:opacity-50"
-			>
-				{options.map((opt) => (
-					<option key={opt.value} value={opt.value} disabled={!!opt.disabledReason}>
-						{opt.label}
-					</option>
-				))}
-			</select>
-		);
-	}
-
 	return (
 		<fieldset className="space-y-2">
 			<legend className={hideLegend ? "sr-only" : "text-sm font-medium mb-2"}>{legend}</legend>

@@ -66,7 +66,8 @@ function samePosition(a: DropdownPosition | null, b: DropdownPosition) {
 
 interface DropdownMenuProps {
 	isOpen: boolean;
-	onClose: () => void;
+	/** Open or close: the trigger, a click outside and Escape all call it, so it must flip `isOpen`. */
+	onToggle: () => void;
 	trigger: ReactNode;
 	children: ReactNode;
 	triggerClassName?: string;
@@ -79,7 +80,7 @@ interface DropdownMenuProps {
 
 export function DropdownMenu({
 	isOpen,
-	onClose,
+	onToggle,
 	trigger,
 	children,
 	triggerClassName = "p-2 hover:opacity-80 rounded transition-opacity",
@@ -122,22 +123,22 @@ export function DropdownMenu({
 		};
 	}, [isOpen, align]);
 
-	// Escape closes the menu, like a click outside. Every caller's onClose toggles, so this closes it.
+	// Escape closes the menu, like a click outside. It's only listened for while open, so the toggle closes it.
 	useEffect(() => {
 		if (!isOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.key === "Escape") onToggle();
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [isOpen, onClose]);
+	}, [isOpen, onToggle]);
 
 	return (
 		<div className="relative flex items-center">
 			<button
 				ref={buttonRef}
 				type="button"
-				onClick={onClose}
+				onClick={onToggle}
 				className={triggerClassName}
 				aria-label={triggerAriaLabel}
 				aria-expanded={isOpen}
@@ -150,7 +151,7 @@ export function DropdownMenu({
 					<div
 						className={dropdownMenuStyles.backdrop}
 						aria-hidden="true"
-						onClick={onClose}
+						onClick={onToggle}
 					/>
 					<div
 						ref={menuRef}

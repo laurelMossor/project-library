@@ -144,8 +144,9 @@ prefer single-responsibility models.
 
 ### 4. DRY/SOLID — one owner for each operation
 
-Review the changed code for a rule, write, or component that already exists somewhere
-else, or for one function that now does two jobs. The win is consolidation: the next
+Run `npm run check:duplicates` first: it lists helper names declared in two files under
+`src/`, which are findings here. Then review the changed code for a rule, write, or
+component that already exists somewhere else, or for one function that now does two jobs. The win is consolidation: the next
 edit should have one place to get right. Flag a finding when a future change would
 update one copy and leave another stale, or when a caller can't use a function without
 also taking on behavior it doesn't want.

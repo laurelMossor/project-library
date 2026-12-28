@@ -1,13 +1,13 @@
-import { isCardPage, type CardEntity } from "@/lib/types/card";
-import { formatRole } from "@/lib/const/roles";
+import { isCardPage, type CardPageWithRole, type CardUser } from "@/lib/types/card";
+import { identityBadge } from "@/lib/const/roles";
 import { ProfileTag } from "./ProfileTag";
 
 /** Whose panel this is, on a TabbedPanel's left rail: "Me" for yourself, your role for a page. */
-export function RailProfileTag({ entity, role }: { entity: CardEntity; role?: string | null }) {
+export function RailProfileTag({ entity }: { entity: CardUser | CardPageWithRole }) {
 	return (
 		<ProfileTag
 			entity={entity}
-			badge={isCardPage(entity) ? formatRole(role) || undefined : "Me"}
+			badge={identityBadge(isCardPage(entity), isCardPage(entity) ? entity.role : null)}
 			asLink={false}
 			variant="compact"
 			align="right"

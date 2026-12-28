@@ -6,7 +6,7 @@ name: CI
 #
 # Check names (these are what branch protection must require — the old single
 # `validate` check no longer exists):
-#   Lint, Typecheck, Reserved handles, Unit tests, E2E tests, Build
+#   Lint, Typecheck, Reserved handles, Duplicate helpers, Unit tests, E2E tests, Build
 #
 # Pull requests only. A push trigger as well ran every check a second time
 # whenever the branch was also the head of an open PR (develop → main).
@@ -59,6 +59,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: npm run check:reserved-handles
+
+  duplicate-helpers:
+    name: Duplicate helpers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: npm run check:duplicates
 
   unit:
     name: Unit tests

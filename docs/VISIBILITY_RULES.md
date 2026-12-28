@@ -250,6 +250,7 @@ Each invariant says where a rule is enforced.
 | a profile's follower list | `canViewFollowList(access)` |
 | a page's member list | `canViewMemberList(viewer, pageId)` |
 | may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause. Event hosts: §5.4 |
+| `canEdit` on collection cards | `withCanEdit(items, viewer, kind)` — `isContentOwner` per row; an event row counts its co-hosts |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
 | an event the viewer can't open | `getLockedEventStub(id)` → `LockedEventStub` — attribution only, for a published Followers-only or Invite-only event; null means 404 (§5.3) |
 | any other post or event query | `whereVisibleTo(viewer, where)` — Open by default. Pass a `ContentQuestion` (`open` / `list` / `notify`) as the fourth argument |
@@ -261,10 +262,11 @@ Each invariant says where a rule is enforced.
 | which voices may comment | `voicesThatCanView(userId, object)` |
 | a profile search | `profileListWhere` (returns `{}`) + strip stub fields for a private profile |
 | profiles we suggest | `profileSuggestionWhere` (public only) |
-| where a draft is posted, for its picker | `postedOnProfileFor(content, viewer)` → `PostedOnProfile` — null when a member post's author no longer has a role |
+| where a draft is posted, for its picker | `postedOnProfileFor(content, viewer)` → `PostedOnProfile` (const/content-visibility.ts) — null when a member post's author no longer has a role |
 | working out a tier | `carryTierOver` / `limitTier` / `widestTierAllowed` / `tiersMovedBy` (§0) |
 | a profile's Content Visibility changed | `applyContentSettingChange(profile, from, to, tx)` — only the posts and events on the old tier |
 | deciding or changing a tier from a profile's setting, in a transaction | `lockContentSetting(tx, profile)` — holds the setting still and reads it |
+| reading a profile's two settings, outside such a transaction | `profileSettings(profile, db?)` — `not_found` when the profile is gone |
 
 The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pageViewer`. Don't assemble the lists by hand.
 

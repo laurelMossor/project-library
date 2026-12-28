@@ -2,7 +2,8 @@
  * One save: parse, then the next row in order, then only the columns that changed.
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { ContentItem, PostText } from "@/lib/utils/server/content-changes";
+import type { ContentItem } from "@/lib/utils/server/content-changes";
+import type { PostText } from "@/lib/types/content-change";
 
 vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: {

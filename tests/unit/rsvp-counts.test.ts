@@ -38,6 +38,7 @@ describe("getRsvpCounts", () => {
 		expect(counts.maybe).toBe(2);
 		expect(counts.cantMakeIt).toBe(1);
 		expect(counts.total).toBe(6);
+		expect(counts.attendees).toBe(5);
 		expect(counts.guests).toBe(2);
 		expect(counts.goingTotal).toBe(5);
 
@@ -57,6 +58,7 @@ describe("getRsvpCounts", () => {
 			maybe: 0,
 			cantMakeIt: 0,
 			waitlist: 0,
+			attendees: 0,
 			total: 0,
 			guests: 0,
 			goingTotal: 0,

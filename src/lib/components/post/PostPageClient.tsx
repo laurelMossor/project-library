@@ -32,9 +32,9 @@ import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { draftTierField } from "@/lib/const/content-visibility";
+import { draftTierField, type PostedOnProfile } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
-import { getPersistedFilterUrl } from "@/lib/hooks/useFilterParams";
+import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
 import { useInlineField } from "@/lib/hooks/useInlineField";
 import type { ImageItem } from "@/lib/types/image";
@@ -53,7 +53,7 @@ type PostPageClientProps = {
 	/** Profiles the viewer can speak as that can see this post (null = personal). */
 	commentVoices: (string | null)[];
 	/** Set for a top-level draft the viewer may edit. Absent means no visibility picker. */
-	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
+	postedOn?: PostedOnProfile | null;
 	/** Updates on this post, gated on the server. Empty on an update itself. */
 	updates: PostItem[];
 };
@@ -77,7 +77,7 @@ function PostPageContent({
 	canEdit: boolean;
 	canModerate: boolean;
 	isLoggedIn: boolean;
-	postedOn?: { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility } | null;
+	postedOn?: PostedOnProfile | null;
 	updates: PostItem[];
 }) {
 	const router = useRouter();
@@ -302,7 +302,7 @@ function PostPageContent({
 								onDelete={async () => {
 									const result = await removePost({ id: post.id });
 									// An event's update goes back to its event; anything else to Explore.
-								if (result.ok) router.push(isEventPost(post) ? EVENT_DETAIL(post.eventId) : getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE));
+									if (result.ok) router.push(isEventPost(post) ? EVENT_DETAIL(post.eventId) : getBackToCollection(EXPLORE_PAGE).href);
 									else if (result.error !== "unauthorized") throw new Error(result.message);
 								}}
 							/>
@@ -338,14 +338,15 @@ function PostPageContent({
 
 export function PostPageClient({ post, images, comments, canEdit, canModerate, isLoggedIn, commentVoices, postedOn, updates }: PostPageClientProps) {
 	const { run: savePost } = useAction(updatePostAction);
-	const [exploreHref, setExploreHref] = useState(EXPLORE_PAGE);
-	useEffect(() => { setExploreHref(getPersistedFilterUrl(EXPLORE_PAGE, EXPLORE_PAGE)); }, []);
+	// Read after mount: the last collection lives in this tab's sessionStorage.
+	const [back, setBack] = useState({ href: EXPLORE_PAGE, label: "Back to Explore" });
+	useEffect(() => { setBack(getBackToCollection(EXPLORE_PAGE)); }, []);
 
 	const isDraft = post.status === "DRAFT";
 	const isPublished = post.status === "PUBLISHED";
 
 	return (
-		<PostPageShell breadcrumb={<Breadcrumb href={exploreHref} label="Back to Explore" />}>
+		<PostPageShell breadcrumb={<Breadcrumb href={back.href} label={back.label} />}>
 			<ContentCard>
 				<InlineEditSession
 					resource={post as unknown as Record<string, unknown>}

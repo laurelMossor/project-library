@@ -1,7 +1,5 @@
 // ⚠️ SERVER-ONLY: changing who speaks a draft post or event.
 
-import { DomainError } from "./domain-error";
-import { canPostAsPage } from "./permission";
 import { updatePost } from "./post";
 import { updateEvent } from "./event";
 import type { ViewerContext } from "./visibility";
@@ -17,9 +15,8 @@ export async function changeContentVoice(
 	content: { kind: "post" | "event"; id: string },
 	pageId: string | null,
 ): Promise<void> {
-	if (pageId !== null && !(await canPostAsPage(viewer.userId, pageId))) {
-		throw new DomainError("You cannot act as this page", "forbidden");
-	}
+	// Who may speak as the page is checked twice already: the action's `actingViewer`, then the
+	// save's placement (`resolveContentPlacement`). A draft already in that voice is a no-op.
 	// Yourself: voice only. editIt on the new Posting as refuses anyone who didn't start the draft.
 	const data = pageId ? { asPageId: pageId } : { asPageId: null };
 	if (content.kind === "post") await updatePost(viewer, content.id, data);

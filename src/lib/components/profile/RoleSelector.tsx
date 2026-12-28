@@ -22,7 +22,7 @@ export function RoleSelector({
 	return (
 		<DropdownMenu
 			isOpen={open}
-			onClose={() => setOpen(!open)}
+			onToggle={() => setOpen(!open)}
 			triggerAriaLabel="Change role"
 			triggerClassName={`${ROLE_CHIP} hover:border-misty-forest transition-colors cursor-pointer whitespace-nowrap`}
 			trigger={<span>{formatRole(current)} ▾</span>}

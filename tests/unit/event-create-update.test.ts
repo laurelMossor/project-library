@@ -1,16 +1,15 @@
 /**
  * createEventUpdate (§5.5): any host may post an update, page role or not, and it speaks as its
- * author — never as the page the event is posted as. Placement and refusals live in createPost
- * (create-post-guards.test.ts); this file covers the host gate and who the attendees hear from.
+ * author — never as the page the event is posted as. Content, the event's state, and who may post
+ * are checked in createPost (create-post-guards.test.ts); this file covers the 404 gate and who the
+ * attendees hear from.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@/lib/utils/server/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
-	eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
-	canEditContent: vi.fn(),
+vi.mock("@/lib/utils/server/post", () => ({
+	createPost: vi.fn(async (_userId: string, data: { content: string }) => ({ id: "update-1", content: data.content.trim() })),
 }));
-vi.mock("@/lib/utils/server/post", () => ({ createPost: vi.fn(async () => ({ id: "update-1" })) }));
 vi.mock("@/lib/utils/server/event-news", () => ({ notifyEventAttendees: vi.fn() }));
 vi.mock("@/lib/utils/server/activity", () => ({ emitActivity: vi.fn() }));
 vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
@@ -23,7 +22,6 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 }));
 
 import { createEventUpdate } from "@/lib/utils/server/event";
-import { canEditContent } from "@/lib/utils/server/permission";
 import { createPost } from "@/lib/utils/server/post";
 import { notifyEventAttendees } from "@/lib/utils/server/event-news";
 import { requireViewableEvent, type ViewerContext } from "@/lib/utils/server/visibility";
@@ -38,15 +36,13 @@ function asViewer(userId: string, actingPageId: string | null = null): ViewerCon
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.mocked(requireViewableEvent).mockResolvedValue(PAGE_EVENT as never);
-	vi.mocked(canEditContent).mockImplementation(async (userId, content) =>
-		userId === "outside-host" && content.eventId === "ev1");
 });
 
 describe("createEventUpdate", () => {
 	test("an outside host posts an update under their own name, even acting as the page", async () => {
 		await createEventUpdate(asViewer("outside-host", "page-1"), "ev1", { content: " Doors at 7 " });
 
-		expect(createPost).toHaveBeenCalledWith("outside-host", { eventId: "ev1", content: "Doors at 7", title: undefined });
+		expect(createPost).toHaveBeenCalledWith("outside-host", { eventId: "ev1", content: " Doors at 7 ", title: undefined });
 		expect(notifyEventAttendees).toHaveBeenCalledWith(
 			"event.update",
 			"ev1",
@@ -55,21 +51,15 @@ describe("createEventUpdate", () => {
 		);
 	});
 
-	test("someone who can open the event but doesn't host it is refused", async () => {
+	test("a refused update tells no one", async () => {
+		vi.mocked(createPost).mockRejectedValueOnce(Object.assign(new Error("You can only add updates to your own events"), { code: "forbidden" }));
 		await expect(createEventUpdate(asViewer("visitor"), "ev1", { content: "hi" })).rejects.toMatchObject({ code: "forbidden" });
-		expect(createPost).not.toHaveBeenCalled();
 		expect(notifyEventAttendees).not.toHaveBeenCalled();
 	});
 
-	test("an event the viewer can't open is not_found, before any permission check", async () => {
+	test("an event the viewer can't open is not_found, before anything is written", async () => {
 		vi.mocked(requireViewableEvent).mockResolvedValue(null);
 		await expect(createEventUpdate(asViewer("outside-host"), "ev1", { content: "hi" })).rejects.toMatchObject({ code: "not_found" });
-		expect(canEditContent).not.toHaveBeenCalled();
-	});
-
-	test("an empty update is refused and tells no one", async () => {
-		await expect(createEventUpdate(asViewer("outside-host"), "ev1", { content: "   " })).rejects.toThrow("Content is required");
 		expect(createPost).not.toHaveBeenCalled();
-		expect(notifyEventAttendees).not.toHaveBeenCalled();
 	});
 });

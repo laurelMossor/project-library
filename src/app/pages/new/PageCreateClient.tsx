@@ -17,6 +17,7 @@ import { createPageAction } from "@/lib/actions/page";
 import type { SavePayload } from "@/lib/types/inline-edit";
 import type { PublicPage } from "@/lib/types/page";
 import { nameOrHandle } from "@/lib/utils/identity-name";
+import { NEW_PROFILE_VISIBILITY } from "@/lib/const/content-visibility";
 
 const BLANK_PAGE = {
 	id: "",
@@ -33,8 +34,7 @@ const BLANK_PAGE = {
 	zip: null,
 	avatarImageId: null,
 	avatarImage: null,
-	profileVisibility: "PUBLIC",
-	contentVisibility: "LISTED",
+	...NEW_PROFILE_VISIBILITY,
 	membershipPolicy: "CLOSED",
 	allowMemberPosts: false,
 } as unknown as PublicPage;
@@ -53,10 +53,7 @@ export function PageCreateClient({ id }: { id: string }) {
 	});
 
 	async function save(payload: SavePayload) {
-		const fields = shownVisibilityFields(
-			{ profileVisibility: "PUBLIC", contentVisibility: "LISTED" },
-			{ ...payload.fields },
-		);
+		const fields = shownVisibilityFields(NEW_PROFILE_VISIBILITY, { ...payload.fields });
 		const handle = typeof fields.handle === "string" ? fields.handle : "";
 		const name = nameOrHandle(typeof fields.name === "string" ? fields.name : null, handle);
 		const result = await run({ ...fields, id: entity.data.id, name, handle });
@@ -110,9 +107,12 @@ function PageDraftFields({
 			<VisibilityField
 				profileSectionTitle="Page Visibility"
 				contentSectionTitle="Content Visibility"
-				initialProfileVisibility={page.profileVisibility ?? "PUBLIC"}
-				initialContentVisibility={page.contentVisibility ?? "LISTED"}
-				profile={{ type: "PAGE", name: page.name || "this page" }}
+				profile={{
+					type: "PAGE",
+					name: page.name || "this page",
+					profileVisibility: page.profileVisibility,
+					contentVisibility: page.contentVisibility,
+				}}
 				showMoveNotice={false}
 			/>
 			<PageMembershipSettings

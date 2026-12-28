@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getSessionContext } from "@/lib/utils/server/session";
 import { unauthorized, badRequest, serverError } from "@/lib/utils/errors";
-import { uploadImage, uploadImageLocally } from "@/lib/utils/server/storage";
-import { createImage } from "@/lib/utils/server/image-attachment";
+import { fileToImageBytes } from "@/lib/utils/server/storage";
+import { storeImage } from "@/lib/utils/server/image-attachment";
+import { validateImageFile } from "@/lib/utils/image";
 
 /**
  * POST /api/upload
@@ -27,37 +28,16 @@ export async function POST(request: Request) {
 			return badRequest("No file provided");
 		}
 
-		// Validate file type
-		const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-		if (!allowedTypes.includes(file.type)) {
-			return badRequest("Invalid file type. Only JPEG, PNG, and WebP are allowed.");
-		}
+		// The same type and size rule the browser checks before it sends.
+		const check = validateImageFile(file);
+		if (!check.valid) return badRequest(check.error ?? "Invalid image");
 
-		// Validate file size (5MB max)
-		const maxSize = 5 * 1024 * 1024;
-		if (file.size > maxSize) {
-			return badRequest("File too large. Maximum size is 5MB.");
-		}
-
-		// Determine folder from query param
 		const { searchParams } = new URL(request.url);
 		const folder = searchParams.get("folder") || "user-uploads";
 
-		// Use local filesystem in dev (no Supabase URL), Supabase in production
-		const result = process.env.NEXT_PUBLIC_SUPABASE_URL
-			? await uploadImage(file, folder)
-			: await uploadImageLocally(file, folder);
-
-		if (result.error || !result.imageUrl) {
-			return serverError(result.error || "Upload failed");
-		}
-
-		// Create Image record in database (shared helper — same path as the Telegram webhook)
-		const image = await createImage({
-			url: result.imageUrl,
-			path: result.path!,
-			uploadedByUserId: ctx.userId,
-		});
+		const stored = await storeImage(await fileToImageBytes(file), { folder, uploadedByUserId: ctx.userId });
+		if ("error" in stored) return serverError(stored.error || "Upload failed");
+		const { image } = stored;
 
 		return NextResponse.json(
 			{

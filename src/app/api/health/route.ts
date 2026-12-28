@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+// The probe exercises the live query engine directly, so this route reads Prisma itself.
+// eslint-disable-next-line no-restricted-imports
 import { prisma } from "@/lib/utils/server/prisma";
 import { postCollectionFields, eventCollectionFields } from "@/lib/utils/server/fields";
 import { enforceRateLimit } from "@/lib/utils/server/rate-limit";

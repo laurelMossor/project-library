@@ -22,7 +22,9 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		$transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
 	},
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+	// The real host read, over the tx stubs below.
+	getEventHostUserIds: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).getEventHostUserIds,
 	canEditContent: vi.fn(),
 	eventAuthority: (event: { id: string }) => ({ ...event, eventId: event.id }),
 	getUserPermission: vi.fn(),
@@ -39,10 +41,11 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 	requireViewableEvent: vi.fn(),
 }));
 
-import { addEventHost, eventSuccessor, passPersonalEventTo, removeEventHost } from "@/lib/utils/server/event";
+import { addEventHost, eventSuccessor, listEventHosts, passPersonalEventTo, removeEventHost } from "@/lib/utils/server/event";
 import { prisma } from "@/lib/utils/server/prisma";
 import {
 	canEditContent,
+	getResourcePermissions,
 	getUserPermission,
 	grantPermission,
 	lockAdminChanges,
@@ -125,13 +128,13 @@ describe("removeEventHost", () => {
 
 	test("the owner leaving hands the event to the longest-standing other host; only the owner changes", async () => {
 		vi.mocked(wouldRemoveLastAdmin).mockResolvedValue(false);
-		tx.permission.findMany.mockResolvedValue([{ userId: "sam" }, { userId: "kit" }]);
+		tx.permission.findMany.mockResolvedValue([{ userId: "host" }, { userId: "sam" }, { userId: "kit" }]);
 
 		await removeEventHost(asViewer("host"), "ev1", "host");
 
 		expect(lockAdminChanges).toHaveBeenCalledWith("ev1", "EVENT", tx);
 		expect(tx.permission.findMany).toHaveBeenCalledWith(expect.objectContaining({
-			where: expect.objectContaining({ resourceId: "ev1", role: "HOST", userId: { not: "host" } }),
+			where: expect.objectContaining({ resourceId: "ev1", role: "HOST" }),
 			orderBy: { createdAt: "asc" },
 		}));
 		expect(tx.event.updateMany).toHaveBeenCalledWith({ where: { id: "ev1", asPageId: null }, data: { userId: "sam" } });
@@ -195,5 +198,24 @@ describe("passPersonalEventTo", () => {
 		expect(tx.event.updateMany).toHaveBeenCalledWith({ where: { id: "ev1", asPageId: null }, data: { userId: "sam" } });
 		expect(tx.post.updateMany).not.toHaveBeenCalled();
 		expect(lockContentSetting).not.toHaveBeenCalled();
+	});
+});
+
+describe("listEventHosts", () => {
+	const rows = [
+		{ userId: "owner", user: { id: "owner" } },
+		{ userId: "sam", user: { id: "sam" } },
+	];
+
+	test("posted as the person: their own HOST row isn't listed twice", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "owner", asPageId: null } as never);
+		vi.mocked(getResourcePermissions).mockResolvedValue(rows as never);
+		expect((await listEventHosts("ev1"))?.hosts.map((h) => h.userId)).toEqual(["sam"]);
+	});
+
+	test("posted as a page: every host is listed", async () => {
+		vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "owner", asPageId: "guild" } as never);
+		vi.mocked(getResourcePermissions).mockResolvedValue(rows as never);
+		expect((await listEventHosts("ev1"))?.hosts.map((h) => h.userId)).toEqual(["owner", "sam"]);
 	});
 });

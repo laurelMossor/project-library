@@ -40,19 +40,23 @@ export function verifyToken<T>(purpose: string, token: string): T | null {
 	}
 }
 
-export const CALENDAR_TOKEN_PURPOSE = "ics";
+const CALENDAR_TOKEN_PURPOSE = "ics";
 
 export function signCalendarToken(eventId: string): string {
-	return signToken(CALENDAR_TOKEN_PURPOSE, { k: "ics", e: eventId });
+	return signToken(CALENDAR_TOKEN_PURPOSE, { e: eventId });
 }
 
+/**
+ * The purpose "ics" is in the HMAC, so no other token passes. Links already sent carry a
+ * `k: "ics"` field too; it's ignored, so they keep working.
+ */
 export function verifyCalendarToken(token: string): { e: string } | null {
-	const payload = verifyToken<{ k?: unknown; e?: unknown }>(CALENDAR_TOKEN_PURPOSE, token);
-	if (!payload || payload.k !== "ics" || typeof payload.e !== "string") return null;
+	const payload = verifyToken<{ e?: unknown }>(CALENDAR_TOKEN_PURPOSE, token);
+	if (!payload || typeof payload.e !== "string") return null;
 	return { e: payload.e };
 }
 
-export const RSVP_TOKEN_PURPOSE = "rsvp";
+const RSVP_TOKEN_PURPOSE = "rsvp";
 
 export function signRsvpToken(eventId: string, rsvpId: string): string {
 	return signToken(RSVP_TOKEN_PURPOSE, { e: eventId, r: rsvpId });
@@ -65,7 +69,7 @@ export function verifyRsvpToken(token: string): { e: string; r: string } | null 
 }
 
 /** An event invite's emailed link and cookie: event id + invite id. Its own purpose, so no other token passes. */
-export const INVITE_TOKEN_PURPOSE = "invite";
+const INVITE_TOKEN_PURPOSE = "invite";
 
 export function signInviteToken(eventId: string, inviteId: string): string {
 	return signToken(INVITE_TOKEN_PURPOSE, { e: eventId, i: inviteId });

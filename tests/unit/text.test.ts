@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { toTitleCase } from "@/lib/utils/text";
+import { cleanTags, toTitleCase } from "@/lib/utils/text";
 
 describe("toTitleCase", () => {
 	test("capitalizes the first letter of each lowercase word", () => {
@@ -26,5 +26,16 @@ describe("toTitleCase", () => {
 	test("empty / whitespace-only input returns empty string", () => {
 		expect(toTitleCase("")).toBe("");
 		expect(toTitleCase("   ")).toBe("");
+	});
+});
+
+describe("cleanTags", () => {
+	test("trims each tag and drops blanks", () => {
+		expect(cleanTags([" zines ", "", "  ", "print"])).toEqual(["zines", "print"]);
+	});
+
+	test("missing tags are an empty list", () => {
+		expect(cleanTags(undefined)).toEqual([]);
+		expect(cleanTags(null)).toEqual([]);
 	});
 });

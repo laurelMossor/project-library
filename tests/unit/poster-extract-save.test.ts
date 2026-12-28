@@ -10,20 +10,19 @@ vi.mock("ai", () => ({ generateObject: vi.fn() }));
 vi.mock("@/lib/utils/server/prisma", () => ({
 	prisma: { eventSubmission: { findUnique: vi.fn(), update: vi.fn() } },
 }));
-vi.mock("@/lib/utils/server/telegram", () => ({ sendMessage: vi.fn() }));
-vi.mock("@/lib/utils/server/image-attachment", () => ({ createImage: vi.fn(async () => ({ id: "img-og" })) }));
-vi.mock("@/lib/utils/server/storage", () => ({
-	storeImageBytes: vi.fn(async () => ({ imageUrl: "https://store.example.com/uploads/og.jpg", path: "poster-catcher/og.jpg", error: null })),
-	localStorageFile: vi.fn(() => null),
+vi.mock("@/lib/utils/server/telegram", () => ({ sendTelegramMessage: vi.fn() }));
+vi.mock("@/lib/utils/server/image-attachment", () => ({
+	storeImage: vi.fn(async () => ({ image: { id: "img-og", url: "https://store.example.com/uploads/og.jpg" } })),
+	attachImage: vi.fn(),
 }));
+vi.mock("@/lib/utils/server/storage", () => ({ localStorageFile: vi.fn(() => null) }));
 vi.mock("@/lib/utils/server/safe-fetch", () => ({ safeFetch: vi.fn() }));
 vi.mock("@/lib/utils/server/poster-crop", () => ({ cropToPoster: vi.fn(async () => null) }));
 
 import { generateObject } from "ai";
 import { prisma } from "@/lib/utils/server/prisma";
-import { sendMessage } from "@/lib/utils/server/telegram";
-import { createImage } from "@/lib/utils/server/image-attachment";
-import { storeImageBytes } from "@/lib/utils/server/storage";
+import { sendTelegramMessage } from "@/lib/utils/server/telegram";
+import { storeImage } from "@/lib/utils/server/image-attachment";
 import { safeFetch } from "@/lib/utils/server/safe-fetch";
 import { cropToPoster } from "@/lib/utils/server/poster-crop";
 import { extractSubmission } from "@/lib/utils/server/poster-extract";
@@ -48,7 +47,7 @@ const modelSays = (over: Record<string, unknown> = {}) =>
 		object: { found: true, title: "Pi Night", content: "Bring a pie.", eventDate: FUTURE, eventTimezone: "America/Los_Angeles", location: null, tags: [], ...over },
 	} as never);
 const updateData = () => vi.mocked(prisma.eventSubmission.update).mock.calls.at(-1)![0].data as Record<string, unknown>;
-const lastReply = () => vi.mocked(sendMessage).mock.calls.at(-1)![1];
+const lastReply = () => vi.mocked(sendTelegramMessage).mock.calls.at(-1)![1];
 const modelImage = () => {
 	const args = vi.mocked(generateObject).mock.calls.at(-1)![0] as unknown as { messages: { content: { type: string; image?: unknown }[] }[] };
 	return args.messages[0].content.find((p) => p.type === "image")?.image;
@@ -99,8 +98,8 @@ describe("extractSubmission (saving + replies)", () => {
 		linkWithOgImage();
 		modelSays();
 		await extractSubmission("sub-1");
-		expect(storeImageBytes).toHaveBeenCalledOnce();
-		expect(createImage).toHaveBeenCalledWith(expect.objectContaining({ uploadedByUserId: "author-1" }));
+		expect(storeImage).toHaveBeenCalledOnce();
+		expect(storeImage).toHaveBeenCalledWith(expect.anything(), { folder: "poster-catcher", uploadedByUserId: "author-1" });
 		expect(modelImage()).toEqual(new URL("https://store.example.com/uploads/og.jpg"));
 		expect(updateData()).toMatchObject({ status: "READY", rawImageId: "img-og" });
 	});
@@ -113,7 +112,9 @@ describe("extractSubmission (saving + replies)", () => {
 		linkWithOgImage();
 		modelSays();
 		await extractSubmission("sub-1");
-		expect(storeImageBytes).not.toHaveBeenCalled();
+		expect(storeImage).not.toHaveBeenCalled();
+		// The author is checked before the download: the og:image is never fetched.
+		expect(vi.mocked(safeFetch).mock.calls.map(([url]) => String(url))).not.toContain("https://site.example.com/og.jpg");
 		expect(modelImage()).toBeUndefined();
 		expect(updateData()).toMatchObject({ rawImageId: null });
 	});
@@ -155,10 +156,10 @@ describe("extractSubmission (screenshot crop)", () => {
 	test("a boxed poster is stored as a new image and replaces the submission's image", async () => {
 		modelSays({ posterBox: BOX });
 		vi.mocked(cropToPoster).mockResolvedValueOnce(Buffer.from([9]));
-		vi.mocked(createImage).mockResolvedValueOnce({ id: "img-crop" } as never);
+		vi.mocked(storeImage).mockResolvedValueOnce({ image: { id: "img-crop", url: "https://store.example.com/uploads/crop.jpg" } } as never);
 		await extractSubmission("sub-1");
 		expect(cropToPoster).toHaveBeenCalledWith(expect.any(Buffer), BOX);
-		expect(storeImageBytes).toHaveBeenCalledWith(expect.objectContaining({ contentType: "image/jpeg" }), "poster-catcher");
+		expect(storeImage).toHaveBeenCalledWith(expect.objectContaining({ contentType: "image/jpeg" }), expect.objectContaining({ folder: "poster-catcher" }));
 		expect(updateData()).toMatchObject({ status: "READY", rawImageId: "img-crop" });
 	});
 

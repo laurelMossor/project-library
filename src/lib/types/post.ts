@@ -1,6 +1,7 @@
 import { PostStatus, ContentVisibility, type DeletedAs } from "@prisma/client";
 import { BaseCollectionItem } from "./collection-item";
 import { ImageItem } from "./image";
+import type { ContentChange, PostText } from "./content-change";
 
 /**
  * Post type - matches Prisma schema v0.4
@@ -57,33 +58,13 @@ export type PostCreateInput = {
 export type PostUpdateInput = Partial<Pick<PostItem, "title" | "content" | "tags" | "pinnedAt">>;
 
 /** Everything a post edit may change — the input to the update Server Action. */
-export type PostUpdateData = {
-	title?: string | null;
-	content?: string;
-	tags?: string[];
-	topics?: string[];
-	/** The server sets the time. True pins; false unpins. */
-	pinned?: boolean;
-	/** A draft's visibility, as the form shows it. */
-	contentVisibility?: ContentVisibility;
-	status?: "DRAFT" | "PUBLISHED";
-	pageId?: string | null;
-	asPageId?: string | null;
-	showOnAuthorProfile?: boolean;
-};
+export type PostUpdateData = PostText & ContentChange;
 
 /**
  * Type guard to check if post is an event descendant
  */
 export function isEventPost(post: PostItem): post is PostItem & { eventId: string } {
 	return post.eventId !== null;
-}
-
-/**
- * Type guard to check if post is standalone (no parent)
- */
-export function isStandalonePost(post: PostItem): boolean {
-	return post.pageId === null && post.eventId === null && post.parentPostId === null;
 }
 
 /**

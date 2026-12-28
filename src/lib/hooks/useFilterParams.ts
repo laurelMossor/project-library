@@ -1,43 +1,30 @@
 import { useCallback, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { FILTER_COLLECTION_TYPES, FilterCollectionType } from "@/lib/types/collection";
-import { SortType, ViewType, FilterInitialValues } from "./useFilter";
+import { DEFAULT_FILTER_STATE, SORT_OPTIONS, VIEW_TYPES, type FilterState, type SortType, type ViewType } from "./useFilter";
 import { EVENTS } from "@/lib/const/routes";
 
 const LAST_COLLECTION_KEY = "lastCollection";
 
-// Valid values for URL params
 const VALID_TYPES = Object.values(FILTER_COLLECTION_TYPES) as FilterCollectionType[];
-const VALID_SORTS: SortType[] = ["newest", "oldest", "relevance"];
-const VALID_VIEWS: ViewType[] = ["grid", "list", "map"];
+const VALID_SORTS: readonly string[] = SORT_OPTIONS.map((o) => o.value);
+const VALID_VIEWS: readonly string[] = VIEW_TYPES;
 
-function parseFilterParams(searchParams: URLSearchParams): FilterInitialValues {
-	const typeParam = searchParams.get("type");
-	const sortParam = searchParams.get("sort");
-	const viewParam = searchParams.get("view");
-	const tagsParam = searchParams.get("tags");
-
-	return {
-		collectionType: VALID_TYPES.includes(typeParam as FilterCollectionType)
-			? (typeParam as FilterCollectionType)
-			: undefined,
-		sort: VALID_SORTS.includes(sortParam as SortType)
-			? (sortParam as SortType)
-			: undefined,
-		view: VALID_VIEWS.includes(viewParam as ViewType)
-			? (viewParam as ViewType)
-			: undefined,
-		tags: tagsParam ? tagsParam.split(",").filter(Boolean) : undefined,
-	};
+/** The filters a URL names: each valid value it carries, and nothing for the ones it doesn't. */
+function parseFilterParams(searchParams: URLSearchParams): Partial<FilterState> {
+	const parsed: Partial<FilterState> = {};
+	const type = searchParams.get("type");
+	const sort = searchParams.get("sort");
+	const view = searchParams.get("view");
+	const tags = searchParams.get("tags");
+	if (type && VALID_TYPES.includes(type as FilterCollectionType)) parsed.collectionType = type as FilterCollectionType;
+	if (sort && VALID_SORTS.includes(sort)) parsed.sort = sort as SortType;
+	if (view && VALID_VIEWS.includes(view)) parsed.view = view as ViewType;
+	if (tags) parsed.tags = tags.split(",").filter(Boolean);
+	return parsed;
 }
 
-export interface FilterParamState {
-	collectionType: FilterCollectionType;
-	sort: SortType;
-	view: ViewType;
-	tags: string[];
-	search: string;
-}
+export type FilterParamState = FilterState & { search: string };
 
 /**
  * A collection's filters, owned by the URL. `filters` is read from the URL every render, so a link
@@ -50,22 +37,15 @@ export function useFilterParams() {
 	const pathname = usePathname();
 
 	const filters = useMemo((): FilterParamState => {
-		const parsed = parseFilterParams(searchParams);
-		return {
-			collectionType: parsed.collectionType ?? "all",
-			sort: parsed.sort ?? "newest",
-			view: parsed.view ?? "grid",
-			tags: parsed.tags ?? [],
-			search: searchParams.get("search") ?? "",
-		};
+		return { ...DEFAULT_FILTER_STATE, ...parseFilterParams(searchParams), search: searchParams.get("search") ?? "" };
 	}, [searchParams]);
 
 	const setFilters = useCallback((next: Partial<FilterParamState>) => {
 		const state = { ...filters, ...next };
 		const params = new URLSearchParams();
-		if (state.collectionType !== "all") params.set("type", state.collectionType);
-		if (state.sort !== "newest") params.set("sort", state.sort);
-		if (state.view !== "grid") params.set("view", state.view);
+		if (state.collectionType !== DEFAULT_FILTER_STATE.collectionType) params.set("type", state.collectionType);
+		if (state.sort !== DEFAULT_FILTER_STATE.sort) params.set("sort", state.sort);
+		if (state.view !== DEFAULT_FILTER_STATE.view) params.set("view", state.view);
 		if (state.tags.length > 0) params.set("tags", state.tags.join(","));
 		if (state.search) params.set("search", state.search);
 
@@ -81,7 +61,7 @@ export function useFilterParams() {
 	return { filters, setFilters };
 }
 
-export function getPersistedFilterUrl(pathname: string, fallback: string): string {
+function getPersistedFilterUrl(pathname: string, fallback: string): string {
 	if (typeof window === "undefined") return fallback;
 	try { return sessionStorage.getItem(`filterUrl:${pathname}`) ?? fallback; } catch { return fallback; }
 }

@@ -2,15 +2,16 @@ import { useMemo, useState } from "react";
 import { CollectionItem, FilterCollectionType } from "@/lib/types/collection";
 import { filterCollectionItems, sortCollectionItemsByDate, filterCollectionItemsByTags } from "@/lib/utils/collection";
 
-export type SortType = "newest" | "oldest" | "relevance";
-export type ViewType = "grid" | "list" | "map";
+/** The sort menu, in order. The URL (`?sort=`) accepts these values only. */
+export const SORT_OPTIONS = [
+	{ value: "newest", label: "Newest First" },
+	{ value: "oldest", label: "Oldest First" },
+	{ value: "relevance", label: "Relevance" },
+] as const;
+export type SortType = (typeof SORT_OPTIONS)[number]["value"];
 
-export interface FilterInitialValues {
-	collectionType?: FilterCollectionType;
-	sort?: SortType;
-	view?: ViewType;
-	tags?: string[];
-}
+export const VIEW_TYPES = ["grid", "list", "map"] as const;
+export type ViewType = (typeof VIEW_TYPES)[number];
 
 /** The filter state a collection shows. */
 export interface FilterState {
@@ -20,66 +21,34 @@ export interface FilterState {
 	tags: string[];
 }
 
+/** A collection before anyone filters it. The URL leaves these values out. */
+export const DEFAULT_FILTER_STATE: FilterState = { collectionType: "all", sort: "newest", view: "grid", tags: [] };
+
 /**
- * Filter, sort, and view state for a list of items. By default it holds its own state, seeded from
- * `initialValues`. Pass `controlled` when something else owns the state (the URL, on Explore and
- * Events), so there's no second copy to drift from it.
+ * Who owns a collection's filters: the URL on Explore and Events (`useFilterParams`), the component
+ * on a profile (`useLocalFilterState`). `fixedType` pins the collection to one type, so the type
+ * filter and sort are hidden.
  */
-export function useFilter(
-	items: CollectionItem[],
-	initialValues?: FilterInitialValues,
-	controlled?: { state: FilterState; set: (next: Partial<FilterState>) => void },
-) {
-	const [ownType, setOwnType] = useState<FilterCollectionType>(initialValues?.collectionType ?? "all");
-	const [ownSort, setOwnSort] = useState<SortType>(initialValues?.sort ?? "newest");
-	const [ownView, setOwnView] = useState<ViewType>(initialValues?.view ?? "grid");
-	const [ownTags, setOwnTags] = useState<string[]>(initialValues?.tags ?? []);
+export type FilterStore = {
+	state: FilterState;
+	set: (next: Partial<FilterState>) => void;
+	fixedType?: "event";
+};
 
-	const collectionTypeFilter = controlled ? controlled.state.collectionType : ownType;
-	const sort = controlled ? controlled.state.sort : ownSort;
-	const view = controlled ? controlled.state.view : ownView;
-	const selectedTags = controlled ? controlled.state.tags : ownTags;
-	const setCollectionTypeFilter = (next: FilterCollectionType) => controlled ? controlled.set({ collectionType: next }) : setOwnType(next);
-	const setSort = (next: SortType) => controlled ? controlled.set({ sort: next }) : setOwnSort(next);
-	const setView = (next: ViewType) => controlled ? controlled.set({ view: next }) : setOwnView(next);
-	const setSelectedTags = (next: string[]) => controlled ? controlled.set({ tags: next }) : setOwnTags(next);
-
-	const filteredItems = useMemo(() => {
-		let filtered = filterCollectionItems(items, collectionTypeFilter);
-		
-		// Filter by tags if any are selected
-		if (selectedTags.length > 0) {
-			filtered = filterCollectionItemsByTags(filtered, selectedTags);
-		}
-		
-		// Sort items (relevance is handled by API search, so no sorting needed)
-		if (sort === "newest" || sort === "oldest") {
-			return sortCollectionItemsByDate(filtered, sort, collectionTypeFilter);
-		}
-		
-		return filtered;
-	}, [items, collectionTypeFilter, sort, selectedTags]);
-
-	// Extract all unique tags from items
-	const availableTags = useMemo(() => {
-		const tagSet = new Set<string>();
-		items.forEach((item) => {
-			item.tags?.forEach((tag) => tagSet.add(tag));
-		});
-		return Array.from(tagSet).sort();
-	}, [items]);
-
-	return {
-		filteredItems,
-		collectionTypeFilter,
-		setCollectionTypeFilter,
-		sort,
-		setSort,
-		view,
-		setView,
-		selectedTags,
-		setSelectedTags,
-		availableTags,
-	};
+/** Filters held by the component, starting from the defaults. */
+export function useLocalFilterState(): FilterStore {
+	const [state, setState] = useState(DEFAULT_FILTER_STATE);
+	return { state, set: (next) => setState((prev) => ({ ...prev, ...next })) };
 }
 
+/** The items the store's filters let through, in its sort order. */
+export function useFilter(items: CollectionItem[], { state }: FilterStore): CollectionItem[] {
+	const { collectionType, sort, tags } = state;
+	return useMemo(() => {
+		let filtered = filterCollectionItems(items, collectionType);
+		if (tags.length > 0) filtered = filterCollectionItemsByTags(filtered, tags);
+		// Relevance is the search API's order, so it isn't re-sorted here.
+		if (sort === "newest" || sort === "oldest") return sortCollectionItemsByDate(filtered, sort, collectionType);
+		return filtered;
+	}, [items, collectionType, sort, tags]);
+}

@@ -1,6 +1,7 @@
 import { Heading, Link, Text } from "@react-email/components";
 import type { RsvpStatus } from "@prisma/client";
-import { Layout, brand } from "./Layout";
+import { Layout, headingStyle, linkStyle, mutedStyle, textStyle } from "./Layout";
+import { eventNewsText } from "@/lib/utils/notification-text";
 
 // One template for every event email sent to an address: confirmation, spot opened,
 // update, change, cancellation, reminder. Members hear about the same moments as
@@ -48,16 +49,13 @@ function headingFor(props: EventEmailProps): string {
 					: `You're on the waitlist for ${title}`;
 			}
 			return `You're going to ${title}`;
-		case "spot_opened":
-			return `A spot opened — you're going to ${title}`;
 		case "update":
 			return `Update on ${title}`;
+		case "spot_opened":
 		case "changed":
-			return `${title} changed its time or place`;
 		case "cancelled":
-			return `${title} was cancelled`;
 		case "reminder":
-			return `Reminder: ${title} is coming up`;
+			return eventNewsText(props.kind, title);
 	}
 }
 
@@ -116,29 +114,9 @@ export function EventEmail(props: EventEmailProps) {
 	);
 }
 
-const headingStyle: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "20px",
-	fontWeight: 700,
-	margin: "0 0 12px",
-};
 
-const text: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "15px",
-	lineHeight: "22px",
-	margin: "0 0 16px",
-};
+const text: React.CSSProperties = { ...textStyle, margin: "0 0 16px" };
 
-const muted: React.CSSProperties = {
-	color: brand.mistyForest,
-	fontSize: "13px",
-	lineHeight: "19px",
-	margin: "16px 0 0",
-};
+const muted: React.CSSProperties = { ...mutedStyle, margin: "16px 0 0" };
 
-const link: React.CSSProperties = {
-	color: brand.mossGreen,
-	fontSize: "13px",
-	wordBreak: "break-all",
-};
+const link: React.CSSProperties = { ...linkStyle, fontSize: "13px", wordBreak: "break-all" };

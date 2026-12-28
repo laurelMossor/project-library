@@ -1,7 +1,7 @@
 import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
-import { prisma } from "./utils/server/prisma";
+import { getUserByEmail } from "./utils/server/user";
 import { LOGIN } from "./const/routes";
 import { logAction } from "./utils/server/log";
 import { normalizeEmail } from "./validations";
@@ -48,7 +48,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 					// Normalize email to lowercase for case-insensitive login
 					const normalizedEmail = normalizeEmail(email);
 
-					const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+					const user = await getUserByEmail(normalizedEmail);
 					if (!user) return null;
 
 					const passwordMatch = await bcrypt.compare(password, user.passwordHash);

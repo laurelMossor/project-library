@@ -10,7 +10,7 @@
 
 import { cache } from "react";
 import { ContentVisibility, ProfileVisibility, ResourceType, type Prisma } from "@prisma/client";
-import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type Speaker, type TierAudience } from "@/lib/const/content-visibility";
+import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type PostedOnProfile, type Speaker, type TierAudience } from "@/lib/const/content-visibility";
 import { isActingRole } from "@/lib/const/roles";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
@@ -20,6 +20,7 @@ import { eventAccessFields, LIVE_EVENT_INVITE, postAccessFields, publicPageEmbed
 import { publicUserEmbedFields } from "./user";
 import { getUserDisplayName } from "@/lib/types/user";
 import { DomainError } from "./domain-error";
+import { descendantPostsWhere } from "./content-tree";
 import { recognizedGuestRsvpId, recognizedInviteId } from "./rsvp-access";
 import type { EntityRef } from "./activity";
 
@@ -250,6 +251,21 @@ export function isContentOwner(
   if (content.eventId && viewer.hostedEventIds.includes(content.eventId)) return true;
   if (content.asPageId) return viewer.canPostAsPageIds.includes(content.asPageId);
   return content.userId !== null && viewer.ownUserIds.includes(content.userId);
+}
+
+/**
+ * Stamp `canEdit` on collection rows. An event row is its own event, so its co-hosts
+ * (`hostedEventIds`) count as owners; a post row carries its event in `eventId`.
+ */
+export function withCanEdit<T extends { id: string; userId: string | null; asPageId?: string | null; eventId?: string | null }>(
+  items: T[],
+  viewer: ViewerContext,
+  kind: "post" | "event",
+): (T & { canEdit: boolean })[] {
+  return items.map((item) => ({
+    ...item,
+    canEdit: isContentOwner(viewer, kind === "event" ? { ...item, eventId: item.id } : item),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -573,9 +589,9 @@ export function profileSuggestionWhere(_kind: ProfileKind) {
 // ---------------------------------------------------------------------------
 // Where a draft is posted, for the visibility picker. Null when a member post's
 // author no longer holds a role there: there is nothing to choose.
+// It asks whether the picker shows (the author holds any role on the page). Whether the
+// draft may publish there is a different question: `postingRefusal` in content-placement.ts.
 // ---------------------------------------------------------------------------
-
-export type PostedOnProfile = { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility };
 
 export async function postedOnProfileFor(
   content: { userId: string; pageId: string | null; asPageId: string | null },
@@ -620,10 +636,18 @@ export async function lockContentSetting(
 ): Promise<{ profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility }> {
   // $executeRaw, not $queryRaw: the lock function returns `void`, which $queryRaw can't deserialize.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('content-setting'), hashtext(${`${profile.type}:${profile.id}`}))`;
+  return profileSettings(profile, tx);
+}
+
+/** A profile's two visibility settings. Inside a transaction that decides a tier from them, take `lockContentSetting` instead. */
+export async function profileSettings(
+  profile: EntityRef,
+  db: Prisma.TransactionClient = prisma,
+): Promise<{ profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility }> {
   const select = { profileVisibility: true, contentVisibility: true } as const;
   const row = profile.type === "PAGE"
-    ? await tx.page.findUnique({ where: { id: profile.id }, select })
-    : await tx.user.findUnique({ where: { id: profile.id }, select });
+    ? await db.page.findUnique({ where: { id: profile.id }, select })
+    : await db.user.findUnique({ where: { id: profile.id }, select });
   if (!row) throw new DomainError("Not found", "not_found");
   return row;
 }
@@ -644,9 +668,8 @@ export async function applyContentSettingChange(
   await tx.post.updateMany({
     where: {
       OR: [
-        { parentPost: { is: { ...nowOnNewTier, parentPostId: null, eventId: null } } },
-        { event: { is: nowOnNewTier } },
-        { parentPost: { is: { event: { is: nowOnNewTier } } } },
+        ...descendantPostsWhere({ type: "POST", where: { ...nowOnNewTier, parentPostId: null, eventId: null } }),
+        ...descendantPostsWhere({ type: "EVENT", where: nowOnNewTier }),
       ],
     },
     data,

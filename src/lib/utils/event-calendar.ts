@@ -1,12 +1,8 @@
 import { eventEndsAt } from "./event-time";
 
-function toDate(value: Date | string): Date {
-	return value instanceof Date ? value : new Date(value);
-}
-
 /** UTC stamp for Google's `dates` param and ICS DTSTART/DTEND: `20261212T190000Z`. */
 export function icsUtc(date: Date | string): string {
-	return toDate(date).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+	return new Date(date).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
 function escapeIcsText(value: string): string {
@@ -48,8 +44,29 @@ export type CalendarFields = {
 	url?: string;
 };
 
+/** An event as calendar fields: the Add to calendar menu, the .ics download and event emails all use this. */
+export function eventCalendarFields(
+	event: {
+		title: string | null;
+		content?: string | null;
+		location?: string | null;
+		eventDateTime: Date | string;
+		eventEndDateTime?: Date | string | null;
+	},
+	url: string,
+): CalendarFields {
+	return {
+		title: event.title?.trim() || "Event",
+		description: event.content || undefined,
+		location: event.location || undefined,
+		start: event.eventDateTime,
+		end: event.eventEndDateTime,
+		url,
+	};
+}
+
 export function googleCalendarUrl(fields: CalendarFields): string {
-	const start = toDate(fields.start);
+	const start = new Date(fields.start);
 	const end = eventEndsAt(fields.start, fields.end);
 	const params = new URLSearchParams({
 		action: "TEMPLATE",
@@ -70,9 +87,9 @@ export type IcsFields = CalendarFields & {
 
 /** A VEVENT. Times are UTC. UID is `<eventId>@theprojectlibrary.com`. SEQUENCE comes from `updatedAt`. */
 export function buildIcs(fields: IcsFields): string {
-	const start = toDate(fields.start);
+	const start = new Date(fields.start);
 	const end = eventEndsAt(fields.start, fields.end);
-	const updatedAt = toDate(fields.updatedAt);
+	const updatedAt = new Date(fields.updatedAt);
 	const lines = [
 		"BEGIN:VCALENDAR",
 		"VERSION:2.0",

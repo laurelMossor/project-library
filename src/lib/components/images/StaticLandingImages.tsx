@@ -1,25 +1,25 @@
 import Link from "next/link";
 import Image from "next/image";
-import { POST_NEW } from "@/lib/const/routes";
+import { EXPLORE_PAGE, POST_NEW } from "@/lib/const/routes";
 
 const LANDING_IMAGES = [
 	{
 		src: "/static/assets/images/PL_landing_surfaces_muted/PL_landing_surfaces_muted-1.png",
 		alt: "Find",
 		header: "Search by interest, topic, or neighborhood",
-		href: "/explore?sort=newest&tags=improv",
+		href: `${EXPLORE_PAGE}?sort=newest&tags=improv`,
 	},
 	{
 		src: "/static/assets/images/PL_landing_surfaces_muted/PL_landing_surfaces_muted-2.png",
 		alt: "Discover",
 		header: "See what people are making near you",
-		href: "/explore?sort=newest",
+		href: `${EXPLORE_PAGE}?sort=newest`,
 	},
 	{
 		src: "/static/assets/images/PL_landing_surfaces_muted/PL_landing_surfaces_muted-3.png",
 		alt: "Build",
 		header: "Start something — or join someone who did",
-		href: "/explore?sort=oldest",
+		href: `${EXPLORE_PAGE}?sort=oldest`,
 	},
 	{
 		src: "/static/assets/images/PL_landing_surfaces_muted/PL_landing_surfaces_muted-4.png",

@@ -3,6 +3,8 @@
  * database and the process so a test can drive them. The script passes in the real calls.
  */
 
+import { TELEGRAM_SECRET_HEADER } from "../../src/lib/const/telegram";
+
 export type HandBackState = {
 	/** The webhook was deleted; only then is there anything to restore. */
 	tookOver: boolean;
@@ -65,7 +67,7 @@ export async function checkProdAcceptsSecret(url: string, secret: string, fetchI
 	try {
 		res = await fetchImpl(url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json", "x-telegram-bot-api-secret-token": secret },
+			headers: { "Content-Type": "application/json", [TELEGRAM_SECRET_HEADER]: secret },
 			body: "{}",
 			signal: AbortSignal.timeout(15_000),
 		});

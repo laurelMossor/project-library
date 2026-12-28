@@ -4,13 +4,13 @@ import { TabbedPanel, type TabDef } from "@/lib/components/layout/TabbedPanel";
 import { RailProfileTag } from "@/lib/components/profile/RailProfileTag";
 import { CollectionCreateButton } from "@/lib/components/collection/CollectionCreateButton";
 import { FilteredCollection } from "@/lib/components/collection/FilteredCollection";
-import type { CardEntity } from "@/lib/types/card";
+import type { CardPageWithRole, CardUser } from "@/lib/types/card";
 import type { MyEvents as MyEventLists } from "@/lib/types/event";
+import { firstTabWithEvents, myEventTabs } from "@/lib/utils/my-events";
 
 type Bucket = keyof MyEventLists;
 
-const HOSTING_TAB: TabDef<Bucket> = { id: "hosting", label: "Hosting" };
-const GUEST_TABS: TabDef<Bucket>[] = [{ id: "invited", label: "Invited" }, { id: "going", label: "Going" }];
+const TAB_LABELS: Record<Bucket, string> = { hosting: "Hosting", invited: "Invited", going: "Going" };
 
 const EMPTY_TAB_COPY: Record<Bucket, string> = {
 	hosting: "You're not hosting anything coming up.",
@@ -25,14 +25,13 @@ type MyEventsProps = {
 	/** Whose lists these are; a new profile starts on its own first tab. */
 	profileKey: string;
 	/** Who the lists belong to, from the same server render as the lists, so the rail always matches them. */
-	entity: CardEntity;
-	role: string | null;
+	entity: CardUser | CardPageWithRole;
 };
 
 /** The profile's own events, in tabs. */
-export function MyEvents({ events, guestTabs, profileKey, entity, role }: MyEventsProps) {
-	const tabs = guestTabs ? [HOSTING_TAB, ...GUEST_TABS] : [HOSTING_TAB];
-	const firstWithEvents = tabs.find((tab) => events[tab.id].length > 0);
+export function MyEvents({ events, guestTabs, profileKey, entity }: MyEventsProps) {
+	const tabs: TabDef<Bucket>[] = myEventTabs(guestTabs).map((id) => ({ id, label: TAB_LABELS[id] }));
+	const firstWithEvents = firstTabWithEvents(events, guestTabs);
 
 	if (!firstWithEvents) {
 		return (
@@ -50,11 +49,11 @@ export function MyEvents({ events, guestTabs, profileKey, entity, role }: MyEven
 			key={profileKey}
 			topTabs={tabs}
 			leftTabs={[{ id: profileKey, label: "Me" }]}
-			defaultTop={firstWithEvents.id}
+			defaultTop={firstWithEvents}
 			collapseLeftOnMobile
 			fitContent
 			getCount={(_left, top) => events[top].length}
-			renderLeftTab={() => <RailProfileTag entity={entity} role={role} />}
+			renderLeftTab={() => <RailProfileTag entity={entity} />}
 			renderContent={(_left, top) =>
 				events[top].length === 0 ? (
 					<p className="px-6 py-10 text-sm text-dusty-grey text-center">{EMPTY_TAB_COPY[top]}</p>

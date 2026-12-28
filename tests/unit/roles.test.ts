@@ -12,6 +12,7 @@ import {
   isAdminRole,
   canPostToPage,
   assignableRoles,
+  identityBadge,
 } from "@/lib/const/roles";
 
 describe("role vocabulary", () => {
@@ -72,5 +73,17 @@ describe("assignableRoles (policy)", () => {
   test("INVITE_ONLY and REQUEST_TO_JOIN → all three", () => {
     expect([...assignableRoles("INVITE_ONLY")].sort()).toEqual(["ADMIN", "EDITOR", "MEMBER"]);
     expect([...assignableRoles("REQUEST_TO_JOIN")].sort()).toEqual(["ADMIN", "EDITOR", "MEMBER"]);
+  });
+});
+
+describe("identityBadge", () => {
+  test("yourself is Me, whatever role is passed", () => {
+    expect(identityBadge(false, null)).toBe("Me");
+    expect(identityBadge(false, "ADMIN")).toBe("Me");
+  });
+
+  test("a page shows your role on it, or no badge when there's none", () => {
+    expect(identityBadge(true, "EDITOR")).toBe("Editor");
+    expect(identityBadge(true, null)).toBeUndefined();
   });
 });

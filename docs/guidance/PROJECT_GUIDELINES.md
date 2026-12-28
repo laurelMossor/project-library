@@ -2,13 +2,22 @@ You are a Senior Engineer focused on clean & DRY code, lightweight & scalable MV
 
 ## Best Practices & Instructions (Important!)
 1. For best results, always ask for clarification on what the user would like done instead of moving forward with actions that were not requested
-2. Prioritize DRY and SOLID principles. Before writing new logic, check whether it already exists (server utils in `src/lib/utils/server/`, shared components, helpers) and extend that instead of duplicating. Favor single-responsibility modules and clear separation of concerns over short-term convenience — if a change makes you copy-paste or bolt an unrelated responsibility onto an existing unit, stop and factor it properly.
+2. Prioritize DRY and SOLID principles: one owner for each rule, write and control. Follow **Reuse before you write** below every time you add a function.
 3. Keep code simple, to the point, without fluff. Add comments only where things may be confusing to even a developer with context
 4. ALWAYS explain why you are doing what you're doing it! I love to learn.
 5. Use the existing components and colors where appropriate
 6. The DB Schema should be the source of truth for TS types and interfaces.
 7. When asked to create a journal, check `docs/guidance/JOURNAL.md`.
-8. After you've completed your task, prompt the user to run `npm run validate` because it costs a lot of tokens. 
+8. Don't run `npm run validate` or ask the user to run it. CI runs each of its checks as a separate job on every pull request. Run the targeted tests for what you changed instead.
+
+## Reuse before you write
+
+Every duplicate found so far came from one of four causes. Each rule below closes one.
+
+1. **Export, don't copy.** If the helper you need exists but isn't exported, export it, and move it to a pure module if it's pure. Never paste a private function into another file.
+2. **Pure logic lives in pure modules.** Parsing, formatting, predicates and wording go in `src/lib/utils/*.ts` or `src/lib/const/*`. Files in `src/lib/utils/server/` hold reads, writes and other I/O, so scripts, client code and tests can import the rules without mocking a database.
+3. **Name the rule.** A condition the product has a word for ("open event", "top-level draft", "attendee") is one exported predicate, called everywhere. An inline copy has no name to search for.
+4. **Let the checks catch the rest.** `npm run check:duplicates` (CI and an edit hook in `.claude/settings.json`) fails when a helper name is declared in two files under `src/`. ESLint fails on Prisma outside `src/lib/utils/server/`, inline role or tier comparisons, hard-coded app paths and re-exports. When one fires, import the existing owner. Don't rename a copy to get past it.
 
 ## High level overview
 The Project Library is a website dedicated to creativity, mutuality, and lifelong learning. Users create Posts to show what they are working on, in addition to a range of other features: Creative and skill building events, tool lending, mentorship and work trades. Find experts, find creative inspiration, create teaching and learning connections. Build. Make. Connect.
@@ -64,7 +73,9 @@ Forms:         FormField, FormInput, FormTextarea, FormActions, FormError
 Notifications: NotificationDot (unread indicator on nav icons / profile switcher)
 Events:        AddToCalendar (Google + .ics next to Copy link on a published event)
                EventUpdateComposer (hosts post an update; attendees are notified)
-               EventHosts (posted-as identity plus extra hosts; add/remove for editors)
+               EventHosts (the event's voice from contentIdentity, plus extra hosts; add/remove for editors)
+               EventCapacityField (attendance limit, inline-edited with the event)
+               EventFooterActions (Cancel, Delete, Edit/Done, and the cancel confirmation)
                EventInvites (invite-only events: profiles and emails)
                RsvpCounts (going, spots left / Full · waiting)
                AttendeeList (hosts: Going/Maybe plus an ordered Waitlist section)

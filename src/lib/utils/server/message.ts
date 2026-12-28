@@ -31,7 +31,6 @@ import type {
 } from "@/lib/types/message";
 import type { CardPage } from "@/lib/types/card";
 
-export type MessagingIdentity = MessagingIdentityRef;
 
 type Result<T> = { ok: true; value: T } | { ok: false; status: 400 | 404; error: string };
 const fail = (status: 400 | 404, error: string) => ({ ok: false, status, error }) as const;
@@ -46,13 +45,13 @@ const fail = (status: 400 | 404, error: string) => ({ ok: false, status, error }
 export async function resolveMessagingIdentity(
 	userId: string,
 	asPageId: string | null | undefined,
-): Promise<MessagingIdentity | null> {
+): Promise<MessagingIdentityRef | null> {
 	if (!asPageId) return { type: "user", id: userId };
 	return (await canPostAsPage(userId, asPageId)) ? { type: "page", id: asPageId } : null;
 }
 
 /** Participant-row filter for an identity (exactly one of userId/pageId). */
-export function identityWhere(identity: MessagingIdentity): { userId: string } | { pageId: string } {
+export function identityWhere(identity: MessagingIdentityRef): { userId: string } | { pageId: string } {
 	return identity.type === "page" ? { pageId: identity.id } : { userId: identity.id };
 }
 
@@ -61,11 +60,11 @@ export function identityWhere(identity: MessagingIdentity): { userId: string } |
  * user owns only what they sent personally. Defined once here — a raw `senderId !== me` check is wrong
  * as soon as a user and a page they manage share a conversation.
  */
-export function ownMessageWhere(identity: MessagingIdentity): Prisma.MessageWhereInput {
+export function ownMessageWhere(identity: MessagingIdentityRef): Prisma.MessageWhereInput {
 	return identity.type === "page" ? { asPageId: identity.id } : { senderId: identity.id, asPageId: null };
 }
 
-export function isOwnMessage(message: { senderId: string | null; asPageId: string | null }, identity: MessagingIdentity): boolean {
+export function isOwnMessage(message: { senderId: string | null; asPageId: string | null }, identity: MessagingIdentityRef): boolean {
 	return identity.type === "page"
 		? message.asPageId === identity.id
 		: message.senderId != null && message.senderId === identity.id && message.asPageId === null;
@@ -82,7 +81,7 @@ function unreadWindow(p: ParticipantWindow): Prisma.MessageWhereInput {
 }
 
 /** The `participant_added` line naming this identity as the one who was added. */
-function addedSubjectWhere(identity: MessagingIdentity): Prisma.MessageWhereInput {
+function addedSubjectWhere(identity: MessagingIdentityRef): Prisma.MessageWhereInput {
 	return identity.type === "page" ? { subjectPageId: identity.id } : { subjectUserId: identity.id };
 }
 
@@ -90,13 +89,13 @@ function addedSubjectWhere(identity: MessagingIdentity): Prisma.MessageWhereInpu
  * Which kinds of message can be unread for an identity: everything participants write, and the
  * "added" line only for the one who was added — other members see it without a badge.
  */
-function unreadKindWhere(identity: MessagingIdentity): Prisma.MessageWhereInput {
+function unreadKindWhere(identity: MessagingIdentityRef): Prisma.MessageWhereInput {
 	return { OR: [{ kind: MessageKind.TEXT }, { kind: MessageKind.PARTICIPANT_ADDED, ...addedSubjectWhere(identity) }] };
 }
 
 /** Unread count per conversation for an identity (conversations with 0 unread are absent). */
 export async function getUnreadCountsByConversation(
-	identity: MessagingIdentity,
+	identity: MessagingIdentityRef,
 	participants?: ParticipantWindow[],
 ): Promise<Map<string, number>> {
 	const parts = participants ?? await prisma.conversationParticipant.findMany({
@@ -117,7 +116,7 @@ export async function getUnreadCountsByConversation(
 }
 
 /** Total unread messages across all of an identity's conversations. */
-export async function countUnreadForIdentity(identity: MessagingIdentity): Promise<number> {
+export async function countUnreadForIdentity(identity: MessagingIdentityRef): Promise<number> {
 	let total = 0;
 	for (const n of (await getUnreadCountsByConversation(identity)).values()) total += n;
 	return total;
@@ -131,7 +130,7 @@ export async function countUnreadForIdentity(identity: MessagingIdentity): Promi
  */
 export async function advanceReadMarker(
 	conversationId: string,
-	identity: MessagingIdentity,
+	identity: MessagingIdentityRef,
 	upTo: Date,
 	db: Prisma.TransactionClient = prisma,
 ): Promise<void> {
@@ -160,7 +159,7 @@ export async function loadReadMarkers(conversationIds: string[]): Promise<Map<st
 	return new Map(participants.map((p) => [readMarkerKey(p.conversationId, participantIdentity(p)), p.lastReadAt]));
 }
 
-export const readMarkerKey = (conversationId: string, identity: MessagingIdentity) =>
+export const readMarkerKey = (conversationId: string, identity: MessagingIdentityRef) =>
 	`${conversationId}|${identityKey(identity)}`;
 
 /** Has the identity with this read marker read `message`? (Same rule as `unreadWindow`.) */
@@ -174,7 +173,7 @@ export function isMessageReadBy(marker: Date | null, message: { createdAt: Date 
  * The conversation + this identity's participant row, or null when the identity isn't a participant.
  * Callers return 404 on null (never 403) so a non-participant can't probe which conversations exist.
  */
-export async function getParticipation(conversationId: string, identity: MessagingIdentity) {
+export async function getParticipation(conversationId: string, identity: MessagingIdentityRef) {
 	const participant = await prisma.conversationParticipant.findFirst({
 		where: { conversationId, ...identityWhere(identity) },
 		select: { createdAt: true, lastReadAt: true, conversation: { select: { id: true, kind: true, name: true } } },
@@ -195,7 +194,7 @@ type PageEmbed = Prisma.PageGetPayload<{ select: typeof publicPageEmbedFields }>
 
 function toMembers(
 	participants: Array<{ userId: string | null; pageId: string | null; user: UserEmbed | null; page: PageEmbed | null }>,
-	identity: MessagingIdentity,
+	identity: MessagingIdentityRef,
 ): ConversationMember[] {
 	const you = identityKey(identity);
 	return participants.map((p) => {
@@ -229,7 +228,7 @@ function authorOf(
 /** Who a `participant_added` line is about, and whether that's the viewing identity. */
 function subjectOf(
 	m: { subjectUserId: string | null; subjectPageId: string | null; subjectUser: UserEmbed | null },
-	identity: MessagingIdentity,
+	identity: MessagingIdentityRef,
 	pages: Map<string, CardPage | null>,
 ): MessageSubject {
 	const you = identityKey(identity);
@@ -272,7 +271,7 @@ type LoadedMessage = {
 	subjectUser: UserEmbed | null;
 };
 
-function toMessageBody(m: LoadedMessage, identity: MessagingIdentity, pages: Map<string, CardPage | null>) {
+function toMessageBody(m: LoadedMessage, identity: MessagingIdentityRef, pages: Map<string, CardPage | null>) {
 	const added = m.kind === MessageKind.PARTICIPANT_ADDED;
 	return {
 		id: m.id,
@@ -307,7 +306,7 @@ async function deletedCounterparts(conversationIds: string[]): Promise<Map<strin
  * "Message" creates the thread eagerly); GROUPs appear from creation so new members can find them.
  * The preview respects join time — a late joiner never sees a message from before they joined.
  */
-export async function listInbox(identity: MessagingIdentity, limit = 50): Promise<ConversationSummary<Date>[]> {
+export async function listInbox(identity: MessagingIdentityRef, limit = 50): Promise<ConversationSummary<Date>[]> {
 	const parts = await prisma.conversationParticipant.findMany({
 		where: identityWhere(identity),
 		select: { conversationId: true, createdAt: true, lastReadAt: true },
@@ -371,7 +370,7 @@ export async function listInbox(identity: MessagingIdentity, limit = 50): Promis
  */
 export async function getThread(
 	conversationId: string,
-	identity: MessagingIdentity,
+	identity: MessagingIdentityRef,
 	sessionUserId: string,
 ): Promise<ConversationThreadData<Date> | null> {
 	const participation = await getParticipation(conversationId, identity);
@@ -427,7 +426,7 @@ export async function getThread(
  */
 export async function sendConversationMessage(params: {
 	conversationId: string;
-	identity: MessagingIdentity;
+	identity: MessagingIdentityRef;
 	senderUserId: string;
 	content: string;
 }) {
@@ -456,7 +455,7 @@ export async function sendConversationMessage(params: {
  */
 export async function enqueueMessageEmails(
 	message: { id: string; conversationId: string; senderId: string | null },
-	sender: MessagingIdentity,
+	sender: MessagingIdentityRef,
 ): Promise<void> {
 	const participants = await prisma.conversationParticipant.findMany({
 		where: { conversationId: message.conversationId },
@@ -474,7 +473,7 @@ export async function enqueueMessageEmails(
  */
 export async function enqueueParticipantAddedEmail(
 	message: { id: string; senderId: string | null },
-	subject: MessagingIdentity,
+	subject: MessagingIdentityRef,
 ): Promise<void> {
 	await enqueueEmails(await messageEmailEntries(message, [subject]));
 }
@@ -486,7 +485,7 @@ export async function enqueueParticipantAddedEmail(
  */
 async function messageEmailEntries(
 	message: { id: string; senderId: string | null },
-	recipients: MessagingIdentity[],
+	recipients: MessagingIdentityRef[],
 ): Promise<EmailOutboxEntry[]> {
 	const managersByPage = await getActingManagerIdsByPage(recipients.filter((r) => r.type === "page").map((r) => r.id));
 	const base = { category: NotificationCategory.MESSAGES, sourceType: EmailSourceType.MESSAGE, sourceId: message.id };
@@ -504,7 +503,7 @@ async function messageEmailEntries(
 // ─── Direct messages ─────────────────────────────────────────────────────────
 
 /** Does this user/page exist? */
-async function identityExists(ref: MessagingIdentity): Promise<boolean> {
+async function identityExists(ref: MessagingIdentityRef): Promise<boolean> {
 	return ref.type === "user"
 		? !!(await prisma.user.findUnique({ where: { id: ref.id }, select: { id: true } }))
 		: !!(await prisma.page.findUnique({ where: { id: ref.id }, select: { id: true } }));
@@ -512,8 +511,8 @@ async function identityExists(ref: MessagingIdentity): Promise<boolean> {
 
 /** The DIRECT conversation between exactly these two identities — never a group they share. */
 export async function findDirectConversationId(
-	a: MessagingIdentity,
-	b: MessagingIdentity,
+	a: MessagingIdentityRef,
+	b: MessagingIdentityRef,
 	db: Prisma.TransactionClient = prisma,
 ): Promise<string | null> {
 	const found = await db.conversation.findFirst({
@@ -528,8 +527,8 @@ export async function findDirectConversationId(
 
 /** Resolve (creating if needed) the DM between the acting identity and a target. */
 export async function findOrCreateDirectConversation(
-	identity: MessagingIdentity,
-	target: MessagingIdentity,
+	identity: MessagingIdentityRef,
+	target: MessagingIdentityRef,
 ): Promise<Result<{ id: string; created: boolean }>> {
 	if (identityKey(identity) === identityKey(target)) return fail(400, "Cannot send a message to yourself");
 	if (!(await identityExists(target))) return fail(404, target.type === "user" ? "Recipient user not found" : "Recipient page not found");
@@ -553,9 +552,9 @@ export async function findOrCreateDirectConversation(
 // ─── Groups ──────────────────────────────────────────────────────────────────
 
 /** Dedupe refs, drop any that match `exclude`, and 404 if any don't exist. */
-async function resolveNewMembers(refs: MessagingIdentity[], exclude: Set<string>): Promise<Result<MessagingIdentity[]>> {
+async function resolveNewMembers(refs: MessagingIdentityRef[], exclude: Set<string>): Promise<Result<MessagingIdentityRef[]>> {
 	const seen = new Set(exclude);
-	const unique: MessagingIdentity[] = [];
+	const unique: MessagingIdentityRef[] = [];
 	for (const r of refs) {
 		if (seen.has(identityKey(r))) continue;
 		seen.add(identityKey(r));
@@ -575,8 +574,8 @@ const tooMany = () => fail(400, `A group can have at most ${MAX_GROUP_PARTICIPAN
 
 /** Create a GROUP as the acting identity with the given members (the creator is always included). */
 export async function createGroup(
-	creator: MessagingIdentity,
-	members: MessagingIdentity[],
+	creator: MessagingIdentityRef,
+	members: MessagingIdentityRef[],
 	name: string | null | undefined,
 ): Promise<Result<{ id: string }>> {
 	if (members.some((m) => identityKey(m) === identityKey(creator))) {
@@ -613,8 +612,8 @@ async function lockConversation(tx: Prisma.TransactionClient, conversationId: st
  */
 export async function addGroupMembers(
 	conversationId: string,
-	refs: MessagingIdentity[],
-	addedBy: { identity: MessagingIdentity; userId: string },
+	refs: MessagingIdentityRef[],
+	addedBy: { identity: MessagingIdentityRef; userId: string },
 ): Promise<Result<{ added: number }>> {
 	const result = await prisma.$transaction(async (tx) => {
 		await lockConversation(tx, conversationId);
@@ -671,7 +670,7 @@ export async function renameGroup(conversationId: string, name: string | null): 
  * Remove the acting identity from a GROUP. When the last participant leaves, the conversation (and its
  * messages, by cascade) is deleted. Authorization (page leave is ADMIN-only) is the caller's job.
  */
-export async function leaveGroup(conversationId: string, identity: MessagingIdentity): Promise<{ deletedConversation: boolean }> {
+export async function leaveGroup(conversationId: string, identity: MessagingIdentityRef): Promise<{ deletedConversation: boolean }> {
 	return prisma.$transaction(async (tx) => {
 		await lockConversation(tx, conversationId);
 		await tx.conversationParticipant.deleteMany({ where: { conversationId, ...identityWhere(identity) } });

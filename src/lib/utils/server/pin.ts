@@ -3,7 +3,6 @@
 
 import { prisma } from "./prisma";
 import { canPostAsPage } from "./permission";
-import { isContentOwner, type ViewerContext } from "./visibility";
 import { inPinScope, MAX_PINNED_PER_PROFILE, PIN_CAP_MESSAGE, type PinScope } from "@/lib/const/pin";
 import { DomainError } from "./domain-error";
 
@@ -74,19 +73,17 @@ export async function withCanPin<T extends { userId: string | null; pageId: stri
 	items: T[],
 	viewerId: string | null,
 	scope: PinScope,
-	viewer?: ViewerContext,
-): Promise<(T & { canPin: boolean; canEdit: boolean })[]> {
+): Promise<(T & { canPin: boolean })[]> {
 	const pageDecision = new Map<string, Promise<boolean>>();
 	return Promise.all(items.map(async (item) => {
-		const canEdit = viewer ? isContentOwner(viewer, item) : false;
-		if (!viewerId || !inPinScope(item, scope)) return { ...item, canPin: false, canEdit };
+		if (!viewerId || !inPinScope(item, scope)) return { ...item, canPin: false };
 		const pageId = item.pageId;
-		if (!pageId) return { ...item, canPin: await canPinContent(viewerId, item), canEdit };
+		if (!pageId) return { ...item, canPin: await canPinContent(viewerId, item) };
 		let pending = pageDecision.get(pageId);
 		if (!pending) {
 			pending = canPinContent(viewerId, item);
 			pageDecision.set(pageId, pending);
 		}
-		return { ...item, canPin: await pending, canEdit };
+		return { ...item, canPin: await pending };
 	}));
 }

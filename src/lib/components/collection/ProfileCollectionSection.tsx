@@ -3,7 +3,8 @@
 import { useState, useMemo } from "react";
 import { CollectionItem, AboutCollectionItem } from "@/lib/types/collection";
 import { pinnedCountInScope, type PinScope } from "@/lib/const/pin";
-import { useFilter } from "@/lib/hooks/useFilter";
+import { useFilter, useLocalFilterState } from "@/lib/hooks/useFilter";
+import { hasMappableEvents } from "@/lib/utils/collection";
 import { CollectionPage } from "./CollectionPage";
 import { CollectionCreateButton } from "./CollectionCreateButton";
 import type { NewItemTarget } from "@/lib/components/nav-bar/NewItemModal";
@@ -49,18 +50,8 @@ export function ProfileCollectionSection({
 		});
 	}, [items, search]);
 
-	const {
-		filteredItems,
-		collectionTypeFilter,
-		setCollectionTypeFilter,
-		sort,
-		setSort,
-		view,
-		setView,
-		selectedTags,
-		setSelectedTags,
-		availableTags,
-	} = useFilter(filteredBySearch);
+	const store = useLocalFilterState();
+	const filteredItems = useFilter(filteredBySearch, store);
 
 	// Post-sort: pinned items float to top of the profile view (not affected on explore page)
 	const pinnedFirstItems = useMemo(() => {
@@ -78,15 +69,8 @@ export function ProfileCollectionSection({
 
 	const pinConfig = { pinnedCount };
 
-	const hasLocationData = useMemo(
-		() => items.some((item) => {
-			if ("latitude" in item && "longitude" in item) {
-				return item.latitude !== null && item.longitude !== null;
-			}
-			return false;
-		}),
-		[items]
-	);
+	// Over all the profile's items, so the Map toggle doesn't come and go as you search.
+	const hasLocationData = useMemo(() => hasMappableEvents(items), [items]);
 
 	return (
 		<div className="mt-8 pt-8 border-t">
@@ -97,16 +81,7 @@ export function ProfileCollectionSection({
 				error=""
 				search={search}
 				onSearchChange={setSearch}
-				collectionTypeFilter={collectionTypeFilter}
-				onCollectionTypeChange={setCollectionTypeFilter}
-				sort={sort}
-				onSortChange={setSort}
-				view={view}
-				onViewChange={setView}
-				hasLocationData={hasLocationData}
-				selectedTags={selectedTags}
-				onTagsChange={setSelectedTags}
-				availableTags={availableTags}
+				filter={{ ...store, hasLocationData }}
 				headerAction={createTarget && <CollectionCreateButton target={createTarget} />}
 				emptyMessage={emptyMessage}
 				showCreateLinks={showCreateLinks}

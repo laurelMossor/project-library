@@ -8,18 +8,17 @@ import {
 	POST_TIERS,
 	isTierAllowed,
 	limitTier,
-	tierDescription,
+	tierOption,
+	type PostedOnProfile,
 	type Speaker,
 } from "@/lib/const/content-visibility";
 import { DropdownShell } from "@/lib/components/profile/DropdownShell";
 import { VisibilitySelector } from "./VisibilitySelector";
 
-type PostedOn = { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility };
-
 type Props = {
 	value: ContentVisibility;
 	onChange: (tier: ContentVisibility) => void;
-	postedOn: PostedOn;
+	postedOn: PostedOnProfile;
 	speaker: Speaker;
 	/** Events may be invite-only; posts may not. */
 	kind?: "post" | "event";
@@ -31,10 +30,8 @@ export function ContentVisibilityPicker({ value, onChange, postedOn, speaker, ki
 	const [open, setOpen] = useState(false);
 	const settingLabel = CONTENT_TIERS[postedOn.contentSetting].label;
 	const options = (kind === "event" ? EVENT_TIERS : POST_TIERS).map((tier) => ({
-		value: tier,
+		...tierOption(tier, postedOn),
 		label: `${CONTENT_TIERS[tier].label}${tier === postedOn.contentSetting ? " (default)" : ""}`,
-		description: tierDescription(tier, postedOn),
-		group: CONTENT_TIERS[tier].group === "PRIVATE" ? "Private" : "Public",
 		disabledReason: isTierAllowed(tier, speaker, postedOn.contentSetting)
 			? undefined
 			: `${postedOn.name || "This page"} is set to ${settingLabel}.`,

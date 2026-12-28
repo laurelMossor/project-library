@@ -42,7 +42,7 @@ export function ProfileListPopover({ target, list, children, emptyMessage }: Pro
 	return (
 		<DropdownMenu
 			isOpen={isOpen}
-			onClose={toggle}
+			onToggle={toggle}
 			align="left"
 			triggerAriaLabel={`Show ${list}`}
 			triggerClassName="text-sm text-gray-700 hover:text-rich-brown cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rich-brown/20"

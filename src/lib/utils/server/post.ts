@@ -1,20 +1,25 @@
 // ⚠️ SERVER-ONLY: This file uses prisma (database client)
 // Do not import this in client components! Only use in API routes, server components, or "use server" functions.
 
-import { ContentVisibility } from "@prisma/client";
+import { ContentVisibility, type Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { PostItem, PostCollectionItem, PostCreateInput } from "@/lib/types/post";
 import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fields";
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
+import { collectionOf, postsOnExplore, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo, withCanEdit } from "./visibility";
+import { contentSearchClauses } from "./search";
+import type { ListPaging } from "@/lib/utils/paging";
 import type { EntityRef } from "./activity";
 import { canEditContent, canModerateContent, contentAuthority, eventAuthority } from "./permission";
 import { withCanPin } from "./pin";
-import { PlacementError, PlacementForbiddenError, resolveContentPlacement, type ContentPlacement } from "./content-placement";
-import { decideContentChange, getContentSetting, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type PostText } from "./content-changes";
+import { PlacementError, PlacementForbiddenError, profilePostedOn, resolveContentPlacement, type ContentPlacement } from "./content-placement";
+import { decideContentChange, parseContentChange, saveContentChange, type ContentItem } from "./content-changes";
+import type { PostText } from "@/lib/types/content-change";
 import { DomainError } from "./domain-error";
+import { validatePostData } from "@/lib/validations";
+import { cleanTags } from "@/lib/utils/text";
 
 /**
  * Updates of one parent. Null when the parent itself can't be opened (404).
@@ -51,18 +56,36 @@ export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promi
 		select: postCollectionFields,
 		orderBy: { createdAt: "desc" },
 	});
-	const postIds = posts.map((p) => p.id);
-	const imagesMap = await getImagesForTargetsBatch("POST", postIds);
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
+	return withCanEdit(await withCanPin(await toCollectionPosts(posts), viewer.userId, scope), viewer, "post");
+}
+
+/** Explore's posts, newest first, a page at a time. */
+export async function listExplorePosts({ search, limit, offset }: ListPaging): Promise<PostCollectionItem[]> {
+	const posts = await prisma.post.findMany({
+		where: { AND: [postsOnExplore(), ...contentSearchClauses(search)] },
+		select: postCollectionFields,
+		orderBy: { createdAt: "desc" },
+		take: limit,
+		...(offset !== undefined ? { skip: offset } : {}),
+	});
+	return toCollectionPosts(posts);
+}
+
+type PostCollectionRow = Prisma.PostGetPayload<{ select: typeof postCollectionFields }>;
+
+/** Post rows as collection cards, with their images. */
+async function toCollectionPosts(posts: PostCollectionRow[]) {
+	const imagesMap = await getImagesForTargetsBatch("POST", posts.map((p) => p.id));
 	// Collections hold top-level posts only, which always have an author (tombstones are event updates).
-	return withCanPin(posts.flatMap(({ _count, updates, userId, user, ...p }) => userId === null || user === null ? [] : [{
+	return posts.flatMap(({ _count, updates, userId, user, ...p }) => userId === null || user === null ? [] : [{
 		...p,
 		userId,
 		user,
 		type: COLLECTION_TYPES.POST as "post",
 		images: imagesMap.get(p.id) || [],
 		...toCollectionMeta({ _count, updates }),
-	}]), viewer.userId, scope, viewer);
+	}]);
 }
 
 /**
@@ -112,7 +135,7 @@ async function parentOf(userId: string, data: CreatePostData): Promise<(ContentP
 		if (!event) throw new PostInputError("Event not found");
 		if (event.status !== "PUBLISHED") throw new PostInputError("Updates can only be posted on a published event");
 		if (event.cancelledAt) throw new PostInputError("This event was cancelled");
-		if (!(await canEditContent(userId, eventAuthority(event)))) throw new PostInputError("You can only add updates to your own events");
+		if (!(await canEditContent(userId, eventAuthority(event)))) throw new PostForbiddenError("You can only add updates to your own events");
 		return { pageId: event.pageId, asPageId: null, showOnAuthorProfile: false, contentVisibility: event.contentVisibility, fromEvent: true };
 	}
 	return null;
@@ -133,9 +156,11 @@ export async function createPost(
 		throw new PostInputError("A post cannot be both an event update and a reply");
 	}
 
-	// Draft creation may start empty; everything else needs content.
-	if (!data.isDraft && (!data.content || data.content.trim().length === 0)) {
-		throw new PostInputError("Content is required and cannot be empty");
+	// Draft creation may start empty; everything else is checked like any post (content, limits, tags).
+	const tags = cleanTags(data.tags);
+	if (!data.isDraft) {
+		const check = validatePostData({ ...data, tags });
+		if (!check.valid) throw new PostInputError(check.error ?? "Invalid post");
 	}
 
 	// A reply or event update copies its parent's placement and visibility (INV-3) and ignores the
@@ -156,7 +181,7 @@ export async function createPost(
 		throw err;
 	}
 
-	const contentVisibility = parent?.contentVisibility ?? await getContentSetting(profilePostedOn({ userId, pageId: placement.pageId }));
+	const contentVisibility = parent?.contentVisibility ?? (await profileSettings(profilePostedOn({ userId, pageId: placement.pageId }))).contentVisibility;
 
 	const post = await prisma.post.create({
 		data: {
@@ -168,7 +193,7 @@ export async function createPost(
 			parentPostId: data.parentPostId || null,
 			title: data.title?.trim() || null,
 			content: data.content?.trim() || "",
-			tags: data.tags || [],
+			tags,
 			topics: data.topics || [],
 			contentVisibility,
 			// Event updates are born published. Everything else starts as a draft

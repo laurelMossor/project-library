@@ -7,6 +7,7 @@ import { profileElementFields } from "./profile-element";
 import { getSoleAdminPages, getSuccessorAdminIds, lockAdminChanges } from "./permission";
 import { DomainError } from "./domain-error";
 import { removeStoragePaths } from "./storage";
+import { NEW_PROFILE_VISIBILITY } from "@/lib/const/content-visibility";
 // page.ts and image-attachment.ts reach back here through fields.ts → publicUserEmbedFields.
 // Import them inside deleteAccount so this module can finish loading first.
 
@@ -92,6 +93,14 @@ export async function getUserById(id: string) {
 	return prisma.user.findUnique({
 		where: { id },
 		select: personalProfileFields,
+	});
+}
+
+/** The fields sign-in checks, by normalized email. Null when no account has that email. */
+export async function getUserByEmail(email: string) {
+	return prisma.user.findUnique({
+		where: { email },
+		select: { id: true, email: true, passwordHash: true, emailVerified: true, tokenVersion: true },
 	});
 }
 
@@ -209,7 +218,7 @@ export async function createUser(data: {
 			setupCompletedAt: data.setupCompletedAt ?? null,
 			// New accounts default to open distribution; explicit since the column no longer
 			// carries a DB default (a forgotten derivation must fail at compile time, not fall to LISTED).
-			contentVisibility: "LISTED",
+			contentVisibility: NEW_PROFILE_VISIBILITY.contentVisibility,
 			handleRecord: { create: { handle } },
 		},
 		select: { id: true },

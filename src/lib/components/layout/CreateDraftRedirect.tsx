@@ -18,7 +18,10 @@ type Props = {
 	create: (input: DraftTarget & { as: string | null; eventTimezone?: string }) => Promise<ActionResult<string>>;
 	/** Where the new draft is edited inline. */
 	detailHref: (id: string) => string;
+	/** Names the draft while it's created ("Creating your event..."). */
 	noun: "post" | "event";
+	/** Send this browser's timezone, so a new event's times start in it. */
+	sendBrowserTimezone?: boolean;
 };
 
 /**
@@ -33,7 +36,7 @@ export function CreateDraftRedirect(props: Props) {
 	);
 }
 
-function CreateDraft({ create, detailHref, noun }: Props) {
+function CreateDraft({ create, detailHref, noun, sendBrowserTimezone = false }: Props) {
 	const router = useRouter();
 	const to = useSearchParams().get(NEW_IN_PARAM);
 	const { activePageId } = useActiveProfile();
@@ -50,7 +53,7 @@ function CreateDraft({ create, detailHref, noun }: Props) {
 		run({
 			to,
 			as: activePageId,
-			...(noun === "event" ? { eventTimezone: detectBrowserTimezone() } : {}),
+			...(sendBrowserTimezone ? { eventTimezone: detectBrowserTimezone() } : {}),
 		}).then((result) => {
 			if (!result.ok) return;
 			// Mark the draft's own page, so a draft the browsing profile can't see opens Explore.

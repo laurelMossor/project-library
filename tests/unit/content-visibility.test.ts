@@ -10,6 +10,10 @@ import {
   isTierAllowed,
   tiersMovedBy,
   whoIsSpeaking,
+  contentVisibilityToSave,
+  isTopLevelDraft,
+  NEW_PROFILE_VISIBILITY,
+  tierOption,
   type Speaker,
 } from "@/lib/const/content-visibility";
 
@@ -169,5 +173,65 @@ describe("the tier table", () => {
     expect(draftTierField({ ...memberDraft, parentPostId: "parent" }, "UNLISTED", followersPage)).toEqual({});
     expect(draftTierField({ ...memberDraft, eventId: "event" }, "UNLISTED", followersPage)).toEqual({});
     expect(draftTierField(memberDraft, "UNLISTED", null)).toEqual({});
+  });
+});
+
+const stored = (profileVisibility: "PUBLIC" | "PRIVATE", contentVisibility: "LISTED" | "UNLISTED" | "FOLLOWERS_ONLY") =>
+  ({ profileVisibility, contentVisibility }) as const;
+
+// A private profile can't be Listed. Sending either visibility field is saved as the allowed
+// Content Visibility, including a request that sends only Profile Visibility.
+describe("contentVisibilityToSave", () => {
+  test("private + listed is saved as followers only", () => {
+    expect(contentVisibilityToSave(stored("PUBLIC", "LISTED"), {
+      profileVisibility: "PRIVATE",
+      contentVisibility: "LISTED",
+    })).toBe("FOLLOWERS_ONLY");
+  });
+
+  test("sending only Profile Visibility Private lowers a listed profile", () => {
+    expect(contentVisibilityToSave(stored("PUBLIC", "LISTED"), { profileVisibility: "PRIVATE" })).toBe("FOLLOWERS_ONLY");
+  });
+
+  test("a private profile's unlisted choice is saved as followers only", () => {
+    expect(contentVisibilityToSave(stored("PUBLIC", "LISTED"), {
+      profileVisibility: "PRIVATE",
+      contentVisibility: "UNLISTED",
+    })).toBe("FOLLOWERS_ONLY");
+  });
+
+  test("public + listed stays listed", () => {
+    expect(contentVisibilityToSave(stored("PRIVATE", "FOLLOWERS_ONLY"), {
+      profileVisibility: "PUBLIC",
+      contentVisibility: "LISTED",
+    })).toBe("LISTED");
+  });
+
+  test("going back to public leaves the Content Visibility alone", () => {
+    expect(contentVisibilityToSave(stored("PRIVATE", "FOLLOWERS_ONLY"), { profileVisibility: "PUBLIC" })).toBe("FOLLOWERS_ONLY");
+  });
+
+  test("a new profile starts public and listed", () => {
+    expect(contentVisibilityToSave(NEW_PROFILE_VISIBILITY, {})).toBe("LISTED");
+  });
+});
+
+describe("tierOption", () => {
+  test("names the page and groups by audience", () => {
+    expect(tierOption("FOLLOWERS_ONLY", { type: "PAGE", name: "Makers" })).toMatchObject({
+      value: "FOLLOWERS_ONLY",
+      label: CONTENT_TIERS.FOLLOWERS_ONLY.label,
+      group: "Private",
+    });
+    expect(tierOption("LISTED", { type: "USER", name: "Sam" }).group).toBe("Public");
+  });
+});
+
+describe("isTopLevelDraft", () => {
+  test("only a draft that is neither an update nor a reply", () => {
+    expect(isTopLevelDraft({ status: "DRAFT", parentPostId: null, eventId: null })).toBe(true);
+    expect(isTopLevelDraft({ status: "DRAFT", parentPostId: "p", eventId: null })).toBe(false);
+    expect(isTopLevelDraft({ status: "DRAFT", parentPostId: null, eventId: "e" })).toBe(false);
+    expect(isTopLevelDraft({ status: "PUBLISHED", parentPostId: null, eventId: null })).toBe(false);
   });
 });

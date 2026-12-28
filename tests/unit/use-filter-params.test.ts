@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace }),
 }));
 
-import { useFilterParams } from "@/lib/hooks/useFilterParams";
+import { getBackToCollection, useFilterParams } from "@/lib/hooks/useFilterParams";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -50,5 +50,23 @@ describe("useFilterParams", () => {
     const { result } = renderHook(() => useFilterParams());
     act(() => result.current.setFilters({ view: "grid" }));
     expect(replaceState).toHaveBeenCalledWith(null, "", "/events");
+  });
+
+  test("values the URL can't hold fall back to the defaults", () => {
+    params = new URLSearchParams("type=widget&sort=loudest&view=globe");
+    const { result } = renderHook(() => useFilterParams());
+    expect(result.current.filters).toMatchObject({ collectionType: "all", sort: "newest", view: "grid" });
+  });
+});
+
+describe("getBackToCollection", () => {
+  test("a direct visit goes back to the fallback", () => {
+    expect(getBackToCollection("/explore")).toEqual({ href: "/explore", label: "Back to Explore" });
+  });
+
+  test("goes back to the collection this tab last showed, with its filters", () => {
+    sessionStorage.setItem("lastCollection", "/events");
+    sessionStorage.setItem("filterUrl:/events", "/events?view=list");
+    expect(getBackToCollection("/explore")).toEqual({ href: "/events?view=list", label: "Back to Events" });
   });
 });

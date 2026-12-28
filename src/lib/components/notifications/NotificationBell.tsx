@@ -54,7 +54,7 @@ export function NotificationBell() {
 	return (
 		<DropdownMenu
 			isOpen={isOpen}
-			onClose={toggle}
+			onToggle={toggle}
 			triggerAriaLabel="Notifications"
 			containerClassName="w-[340px] max-w-[90vw]"
 			trigger={

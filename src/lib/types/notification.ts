@@ -1,9 +1,6 @@
 import type { CardEntity } from "./card";
 import type { NotificationType, NotificationObject } from "@prisma/client";
 
-// Schema is the source of truth — re-export the Prisma enums so client code imports them from here.
-export type { NotificationType, NotificationObject };
-
 /**
  * A single notification row, hydrated for the bell. Mirrors the server
  * `getNotificationsForUser` shape (actor hydrated via the attribution-only embed selectors,

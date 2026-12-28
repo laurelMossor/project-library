@@ -8,7 +8,7 @@
 // Telegram Bot API reference: https://core.telegram.org/bots/api
 
 import { timingSafeEqual } from "node:crypto";
-import { extensionOf, resolveImageType } from "../image-type";
+import { fileImageType, resolveImageType } from "../image-type";
 
 const API_BASE = "https://api.telegram.org";
 
@@ -126,7 +126,7 @@ export async function downloadFile(
 		const res = await fetch(`${API_BASE}/file/bot${token}/${filePath}`);
 		if (!res.ok) return null;
 		const buffer = Buffer.from(await res.arrayBuffer());
-		const extension = extensionOf(filePath) || "jpg";
+		const { extension } = fileImageType(filePath);
 		// Telegram serves files as application/octet-stream. Stored with that type, the model
 		// refuses the poster, so the type comes from the sender's hint or the file's extension.
 		const contentType =
@@ -153,10 +153,10 @@ export async function fetchPhotoBytes(
 }
 
 /** Send a text reply to a chat. Best-effort — logs and swallows errors (never blocks intake). */
-export async function sendMessage(chatId: string | number, text: string): Promise<void> {
+export async function sendTelegramMessage(chatId: string | number, text: string): Promise<void> {
 	const token = botToken();
 	if (!token) {
-		console.warn("[telegram] sendMessage skipped — TELEGRAM_BOT_TOKEN unset");
+		console.warn("[telegram] sendTelegramMessage skipped — TELEGRAM_BOT_TOKEN unset");
 		return;
 	}
 	try {
@@ -167,6 +167,6 @@ export async function sendMessage(chatId: string | number, text: string): Promis
 		});
 	} catch (err) {
 		// Log message only — the request URL embeds the bot token and must never reach logs.
-		console.error("[telegram] sendMessage failed:", err instanceof Error ? err.message : "unknown error");
+		console.error("[telegram] sendTelegramMessage failed:", err instanceof Error ? err.message : "unknown error");
 	}
 }

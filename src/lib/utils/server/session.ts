@@ -30,8 +30,9 @@ export type ActingIdentity = {
  * Uses the lean *embed* selectors (no email/bio/elements): CardUser/CardPage are all
  * the nav needs, and it keeps sensitive profile data off the RSC→client prop boundary.
  * The page id comes from the acting-profile cookie, already checked in getSessionContext.
+ * Cached per request: the layout and the page both ask, and read the database once.
  */
-export async function getActingIdentity(): Promise<ActingIdentity> {
+export const getActingIdentity = cache(async (): Promise<ActingIdentity> => {
   const ctx = await getSessionContext();
   if (!ctx) return { currentUser: null, activePage: null };
 
@@ -41,7 +42,7 @@ export async function getActingIdentity(): Promise<ActingIdentity> {
   ]);
 
   return { currentUser, activePage };
-}
+});
 
 /** Fetch the active page, with the caller's role, only if they may still act as it. */
 async function resolveActivePage(userId: string, activePageId: string | null): Promise<CardPageWithRole | null> {

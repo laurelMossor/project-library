@@ -22,7 +22,7 @@ import { render } from "@react-email/components";
 import { Resend } from "resend";
 import { AnnouncementEmail } from "@/lib/utils/server/email/templates/AnnouncementEmail";
 import { sendAnnouncement, type Recipient } from "./announcement-send";
-import { loadEnv } from "./lib/env";
+import { dbHost, isLocalHost, loadEnv } from "./lib/env";
 
 const dryRun = process.argv.includes("--dry-run");
 // Any address on the domain verified in Resend can send.
@@ -74,13 +74,13 @@ async function main() {
 	if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
 	if (!dryRun && !apiKey) throw new Error("RESEND_API_KEY must be set in .env.production.");
 	const resend = dryRun ? null : new Resend(apiKey);
-	const database = new URL(databaseUrl).host;
+	const database = dbHost(databaseUrl) ?? "(unparseable DATABASE_URL)";
 
 	const { normalizeEmail, validateEmail } = await import("@/lib/validations");
 	const { absoluteUrl } = await import("@/lib/utils/server/url");
 	const { HOME } = await import("@/lib/const/routes");
 	const siteUrl = absoluteUrl(HOME);
-	if (!dryRun && new URL(siteUrl).hostname === "localhost") {
+	if (!dryRun && isLocalHost(new URL(siteUrl).hostname)) {
 		throw new Error("The site link would point to localhost. Set APP_BASE_URL in .env.production.");
 	}
 	const { getAnnouncementRecipients } = await import("@/lib/utils/server/notification-preferences");

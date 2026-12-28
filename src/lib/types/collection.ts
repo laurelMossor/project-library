@@ -2,8 +2,6 @@ import { EventItem } from "./event";
 import { PostCollectionItem } from "./post";
 import { hasEnded } from "../utils/event-time";
 
-// Re-export BaseCollectionItem for convenience
-export type { BaseCollectionItem } from "./collection-item";
 
 /**
  * Collection type constants - all valid collection types

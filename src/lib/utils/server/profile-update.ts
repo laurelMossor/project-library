@@ -17,27 +17,11 @@ import { avatarAssignmentError } from "./image-attachment";
 import { canManagePage, canPostAsPage } from "./permission";
 import { setPageHandle, setUserHandle } from "./handle";
 import { DomainError } from "./domain-error";
-import { allowedContentSetting } from "@/lib/const/content-visibility";
+import { contentVisibilityToSave, type SentVisibility } from "@/lib/const/content-visibility";
 import type { SavePayload } from "@/lib/types/inline-edit";
 import type { ProfileTarget } from "@/lib/types/profile";
 
 type ProfileKind = "USER" | "PAGE";
-
-/** The two visibility fields as this request sent them. */
-export type SentVisibility = { profileVisibility?: ProfileVisibility | null; contentVisibility?: ContentVisibility | null };
-
-/**
- * The Content Visibility to store. `stored` is what's saved now; `sent` is this request.
- * Either field being sent can change the Content Visibility (a private profile can't be Listed).
- */
-export function contentVisibilityToSave(
-  stored: { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility },
-  sent: SentVisibility,
-): ContentVisibility {
-  const profile = sent.profileVisibility ?? stored.profileVisibility;
-  const content = sent.contentVisibility ?? stored.contentVisibility;
-  return allowedContentSetting(profile, content);
-}
 
 /**
  * Update a user or page profile, cascading any visibility change to all

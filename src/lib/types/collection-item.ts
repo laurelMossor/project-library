@@ -7,11 +7,10 @@ import type { ContentVisibility } from "@prisma/client";
  * This pattern makes it easier to add new collection types in the future:
  * 1. Create a new interface extending BaseCollectionItem
  * 2. Add the new type to the CollectionItem union
- * 3. Implement utility functions (getCollectionItemDate, getCollectionItemUrl, etc.)
+ * 3. Implement utility functions (getCollectionItemDate, etc.)
  *
  * Common utility functions:
  * - getCollectionItemDate(item): Returns the display date (eventDateTime for events, createdAt for others)
- * - getCollectionItemUrl(item): Returns the detail page URL
  * - getCollectionItemType(item): Returns the type discriminator
  *
  * Note: In v0.4, user is direct (no more Owner indirection)

@@ -12,7 +12,7 @@ import { PUBLIC_PROFILE, SETTINGS, PAGE_NEW, EXPLORE_PAGE } from "@/lib/const/ro
 import { hasSession } from "@/lib/utils/auth-client";
 import { UserHomeIcon, SettingsIcon, LogoutIcon } from "@/lib/components/icons/icons";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
-import { formatRole } from "@/lib/const/roles";
+import { identityBadge } from "@/lib/const/roles";
 import { useUnreadCount } from "@/lib/contexts/UnreadCountContext";
 import { useNotificationCount } from "@/lib/components/notifications/NotificationContext";
 import { NotificationDot } from "@/lib/components/ui/NotificationDot";
@@ -34,7 +34,7 @@ function SwitchRow({
 	onSelect,
 }: {
 	entity: CardEntity;
-	badge: string;
+	badge?: string;
 	hasActivity: boolean;
 	disabled: boolean;
 	onSelect: () => void;
@@ -94,7 +94,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 
 	// Badge: "Me" for the personal identity, the server role for a page. The pages list is only the
 	// switcher, so a page that isn't in it yet is still badged.
-	const activeBadge = activePageId ? (activeRole ? formatRole(activeRole) : undefined) : "Me";
+	const activeBadge = identityBadge(!!activePageId, activeRole);
 	const isActingAsPage = activePageId !== null;
 
 	const close = () => setIsOpen(false);
@@ -121,7 +121,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 	return (
 		<DropdownMenu
 			isOpen={isOpen}
-			onClose={handleToggle}
+			onToggle={handleToggle}
 			triggerClassName={`cursor-pointer rounded transition-opacity hover:opacity-80 ${loading ? "opacity-50" : ""}`}
 			triggerAriaLabel="Profile menu"
 			containerClassName="w-[260px]"
@@ -159,7 +159,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 						{showPersonalUser && (
 							<SwitchRow
 								entity={currentUser as CardEntity}
-								badge="Me"
+								badge={identityBadge(false, null)}
 								hasActivity={identityHasActivity("personal")}
 								disabled={loading}
 								onSelect={() => select(null)}
@@ -169,7 +169,7 @@ export function IdentityMenu({ session: sessionProp }: IdentityMenuProps) {
 							<SwitchRow
 								key={page.id}
 								entity={page}
-								badge={formatRole(page.role)}
+								badge={identityBadge(true, page.role)}
 								hasActivity={identityHasActivity(page.id)}
 								disabled={loading}
 								onSelect={() => select(page.id)}

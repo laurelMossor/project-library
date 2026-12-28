@@ -229,10 +229,7 @@ export function MessagesPageView() {
 				renderLeftTab={(tab) => {
 					const meta = tab as ActiveEntityMeta;
 					return (
-						<RailProfileTag
-							entity={meta.entity}
-							role={meta.entityType === "page" ? (meta.entity as CardPageWithRole).role : undefined}
-						/>
+						<RailProfileTag entity={meta.entity} />
 					);
 				}}
 				renderContent={renderContent}

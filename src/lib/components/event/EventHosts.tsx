@@ -12,12 +12,14 @@ import { useAction } from "@/lib/hooks/useAction";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
 import { identityKey } from "@/lib/const/messaging";
 import { searchResultUser } from "@/lib/types/search";
-import type { CardEntity, CardUser } from "@/lib/types/card";
+import { isCardPage, type CardPage, type CardUser } from "@/lib/types/card";
 import type { EventHostList } from "@/lib/types/event";
 
 type Props = {
 	eventId: string;
 	hosts: EventHostList;
+	/** Who the event is posted as (`contentIdentity`): its page, or the person. */
+	voice: CardUser | CardPage;
 	/** Add and remove controls. The event page passes this only in edit mode. */
 	canEdit: boolean;
 	/** The page the event sits on, shown as "› page" after the posted-as host. */
@@ -38,27 +40,8 @@ export function hostAccessNote({ isDraft = false, lockedTierLabel = null }: { is
 	return base;
 }
 
-function postedAsEntity(postedAs: EventHostList["postedAs"]): CardEntity {
-	if (postedAs.type === "PAGE") {
-		return {
-			id: postedAs.id,
-			name: postedAs.name,
-			handle: postedAs.handle,
-			avatarImageId: postedAs.avatarImageId,
-			avatarImage: postedAs.avatarImage,
-		};
-	}
-	return {
-		id: postedAs.id,
-		handle: postedAs.handle,
-		displayName: postedAs.name,
-		avatarImageId: postedAs.avatarImageId,
-		avatarImage: postedAs.avatarImage,
-	};
-}
-
 /** The event's hosts, in the author's place under the time. */
-export function EventHosts({ eventId, hosts, canEdit, placedIn = null, hidePostedAs = false, isDraft = false, lockedTierLabel = null }: Props) {
+export function EventHosts({ eventId, hosts, voice, canEdit, placedIn = null, hidePostedAs = false, isDraft = false, lockedTierLabel = null }: Props) {
 	const { currentUser } = useActiveProfile();
 	const { run: addHost, pending: adding, error: addError, clearError: clearAddError } = useAction(addEventHostAction);
 	const { run: removeHost, pending: removing, error: removeError, clearError: clearRemoveError } = useAction(removeEventHostAction);
@@ -66,9 +49,9 @@ export function EventHosts({ eventId, hosts, canEdit, placedIn = null, hidePoste
 
 	const excludeKeys = useMemo(() => {
 		const keys = hosts.hosts.map((h) => identityKey({ type: "user", id: h.userId }));
-		if (hosts.postedAs.type === "USER") keys.push(identityKey({ type: "user", id: hosts.postedAs.id }));
+		if (!isCardPage(voice)) keys.push(identityKey({ type: "user", id: voice.id }));
 		return new Set(keys);
-	}, [hosts]);
+	}, [hosts, voice]);
 
 	// Only the latest action's message shows: an add clears an old remove refusal, and back.
 	async function onAdd(user: CardUser) {
@@ -102,16 +85,16 @@ export function EventHosts({ eventId, hosts, canEdit, placedIn = null, hidePoste
 				{!hidePostedAs && (
 					<li>
 						<ProfileTag
-							entity={postedAsEntity(hosts.postedAs)}
+							entity={voice}
 							size="md"
 							asLink
-							badge={hosts.postedAs.type === "PAGE" ? "Page" : undefined}
+							badge={isCardPage(voice) ? "Page" : undefined}
 							trailing={placedIn ? (
 								<Link href={PUBLIC_PROFILE(placedIn.handle)} className="text-dusty-grey font-normal">
 									{" › "}{placedIn.name}
 								</Link>
 							) : undefined}
-							actions={hosts.postedAs.type === "USER" ? removeButton(hosts.postedAs.id) : undefined}
+							actions={isCardPage(voice) ? undefined : removeButton(voice.id)}
 						/>
 					</li>
 				)}

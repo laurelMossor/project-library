@@ -18,6 +18,11 @@ export function speakerRef(userId: string, asPageId: string | null): EntityRef {
 	return asPageId ? { type: "PAGE", id: asPageId } : { type: "USER", id: userId };
 }
 
+/** The profile a post or event is posted to: its page, or the author's own profile. Its Content Visibility is the setting it takes. */
+export function profilePostedOn(item: { userId: string; pageId: string | null }): EntityRef {
+	return item.pageId ? { type: "PAGE", id: item.pageId } : { type: "USER", id: item.userId };
+}
+
 /** Caller/client-fixable placement problem. Routes map this to a 400. */
 export class PlacementError extends DomainError {}
 
@@ -67,6 +72,7 @@ function placementFor(input: PlacementInput): ContentPlacement {
 /**
  * Why this person may not post there now, or null when they may. As a page needs ADMIN/EDITOR; to
  * a page needs a role the page lets post (R8). Pages call it to say so before a publish is tried.
+ * Not `postedOnProfileFor` (visibility.ts): that asks whether the visibility picker shows at all.
  */
 export async function postingRefusal(userId: string, placement: ContentPlacement): Promise<string | null> {
 	if (placement.asPageId) {

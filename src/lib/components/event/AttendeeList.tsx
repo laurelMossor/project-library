@@ -34,8 +34,8 @@ export function AttendeeList({ rsvps }: { rsvps: RsvpItem[] }) {
 	const waitlist = rsvps
 		.filter((r) => r.status === "WAITLIST")
 		.sort((a, b) => {
-			const aAt = new Date(a.statusChangedAt ?? a.createdAt).getTime();
-			const bAt = new Date(b.statusChangedAt ?? b.createdAt).getTime();
+			const aAt = new Date(a.statusChangedAt).getTime();
+			const bAt = new Date(b.statusChangedAt).getTime();
 			return aAt - bAt;
 		});
 	const others = rsvps.filter((r) => r.status !== "WAITLIST");

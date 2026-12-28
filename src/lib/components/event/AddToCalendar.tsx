@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { API_EVENT_CALENDAR, EVENT_DETAIL } from "@/lib/const/routes";
-import { googleCalendarUrl } from "@/lib/utils/event-calendar";
+import { eventCalendarFields, googleCalendarUrl } from "@/lib/utils/event-calendar";
 import { DropdownMenu } from "@/lib/components/ui/DropdownMenu";
 
 type AddToCalendarProps = {
@@ -27,14 +27,7 @@ export function AddToCalendar({ event }: AddToCalendarProps) {
 	const [open, setOpen] = useState(false);
 
 	const openGoogle = () => {
-		const href = googleCalendarUrl({
-			title: event.title || "Event",
-			description: event.content || undefined,
-			location: event.location || undefined,
-			start: event.eventDateTime,
-			end: event.eventEndDateTime,
-			url: `${window.location.origin}${EVENT_DETAIL(event.id)}`,
-		});
+		const href = googleCalendarUrl(eventCalendarFields(event, `${window.location.origin}${EVENT_DETAIL(event.id)}`));
 		window.open(href, "_blank", "noopener,noreferrer");
 		setOpen(false);
 	};
@@ -42,7 +35,7 @@ export function AddToCalendar({ event }: AddToCalendarProps) {
 	return (
 		<DropdownMenu
 			isOpen={open}
-			onClose={() => setOpen((value) => !value)}
+			onToggle={() => setOpen((value) => !value)}
 			trigger="Add to calendar"
 			triggerAriaLabel="Add to calendar"
 			triggerClassName="px-3 py-1 text-sm font-medium border border-soft-grey rounded-full hover:bg-grey-white transition-colors"

@@ -70,7 +70,7 @@ export function HamburgerMenu({ session: sessionProp }: HamburgerMenuProps) {
 		<nav className="relative flex items-center">
 			<DropdownMenu
 				isOpen={isOpen}
-				onClose={() => setIsOpen((o) => !o)}
+				onToggle={() => setIsOpen((o) => !o)}
 				trigger={
 				unreadCount > 0 ? (
 					<NotificationDot label="Unread messages">

@@ -10,9 +10,10 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import type { ImageBytes } from "./storage";
 import { safeFetch } from "./safe-fetch";
-import { cleanSocialDescription, withDisclaimer, withSourceLine } from "../text";
+import { withDisclaimer, withSourceLine } from "../text";
+import { linkTextFromHtml, NO_OPEN_GRAPH, parseOpenGraph } from "../open-graph";
 import { parseFutureEventDate } from "../event-date";
-import { extensionOf, imageTypeFromExtension, resolveImageType } from "../image-type";
+import { extensionForImageType, extensionOf, imageTypeFromExtension, resolveImageType } from "../image-type";
 
 // Vision-capable model, routed through the Vercel AI Gateway (AI_GATEWAY_API_KEY).
 // Gemini Flash Lite is cheaper than gpt-4o-mini with stronger poster OCR; override
@@ -83,51 +84,6 @@ const BROWSER_UA =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
 const CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
 
-/** Resolve a possibly-relative URL against a base; return null if it can't be parsed. */
-function absolutize(url: string, base: string): string | null {
-	try {
-		return new URL(url, base).toString();
-	} catch {
-		return null;
-	}
-}
-
-/** Decode the handful of HTML entities that commonly appear in og:description caption text. */
-function decodeEntities(s: string): string {
-	return s
-		.replace(/&amp;/g, "&")
-		.replace(/&quot;/g, '"')
-		.replace(/&#0?39;/g, "'")
-		.replace(/&#x27;/gi, "'")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&nbsp;/g, " ");
-}
-
-/** First `<meta>` content whose property/name matches one of `keys` (order-agnostic on attributes). */
-function metaContent(html: string, keys: string[]): string | null {
-	const group = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-	const patterns = [
-		new RegExp(`<meta[^>]+(?:property|name)=["'](?:${group})["'][^>]+content=["']([^"']*)["']`, "i"),
-		new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["'](?:${group})["']`, "i"),
-	];
-	for (const p of patterns) {
-		const m = html.match(p);
-		if (m?.[1]) return decodeEntities(m[1]);
-	}
-	return null;
-}
-
-/** Parse the Open Graph fields we care about out of raw HTML. */
-function parseOpenGraph(html: string, baseUrl: string): { ogImage: string | null; ogTitle: string | null; ogDescription: string | null } {
-	const rawImage = metaContent(html, ["og:image", "og:image:url", "twitter:image", "twitter:image:src"]);
-	return {
-		ogImage: rawImage ? absolutize(rawImage, baseUrl) : null,
-		ogTitle: metaContent(html, ["og:title", "twitter:title"]),
-		ogDescription: metaContent(html, ["og:description", "twitter:description"]),
-	};
-}
-
 async function fetchHtml(url: string, ua: string): Promise<string | null> {
 	try {
 		// SSRF-guarded: the url originates from a user-forwarded link.
@@ -150,7 +106,7 @@ async function fetchHtml(url: string, ua: string): Promise<string | null> {
  */
 export async function fetchLinkMeta(url: string): Promise<LinkMeta> {
 	let html = await fetchHtml(url, BROWSER_UA);
-	let og = html ? parseOpenGraph(html, url) : { ogImage: null, ogTitle: null, ogDescription: null };
+	let og = html ? parseOpenGraph(html, url) : NO_OPEN_GRAPH;
 
 	// Instagram (and similar) hand social crawlers the OG tags a browser UA may not get.
 	if (!og.ogDescription && !og.ogTitle && /(?:instagram\.com|facebook\.com|fb\.watch)/i.test(url)) {
@@ -162,22 +118,7 @@ export async function fetchLinkMeta(url: string): Promise<LinkMeta> {
 	}
 
 	if (!html) return NO_LINK;
-
-	// Clean the caption, but fall back to the raw description if cleaning nuked it — never lose content.
-	const cleaned = og.ogDescription ? cleanSocialDescription(og.ogDescription) : null;
-	const caption = cleaned && cleaned.length >= 10 ? cleaned : og.ogDescription;
-	const ogText = [og.ogTitle, caption].filter(Boolean).join("\n\n");
-	// Crude tag strip of the body — enough for context, not a parser.
-	const bodyText = html
-		.replace(/<script[\s\S]*?<\/script>/gi, " ")
-		.replace(/<style[\s\S]*?<\/style>/gi, " ")
-		.replace(/<[^>]+>/g, " ")
-		.replace(/\s+/g, " ")
-		.trim();
-
-	// Lead with the OG caption (high-signal) then the body; the strict prompt filters noise.
-	const text = [ogText, bodyText].filter(Boolean).join("\n\n").slice(0, 4000) || null;
-	return { text, ogImage: og.ogImage };
+	return { text: linkTextFromHtml(html, og), ogImage: og.ogImage };
 }
 
 /** Download a remote image into bytes. Returns null on failure / non-image content. */
@@ -191,11 +132,19 @@ export async function downloadImage(url: string): Promise<ImageBytes | null> {
 		if (!contentType) return null;
 		const buffer = Buffer.from(await res.arrayBuffer());
 		if (buffer.length === 0) return null;
-		const extension = contentType.split("/")[1].replace("jpeg", "jpg");
-		return { buffer, contentType, extension };
+		return { buffer, contentType, extension: extensionForImageType(contentType) };
 	} catch {
 		return null;
 	}
+}
+
+/** The bytes of an extraction image: a URL is downloaded, bytes pass through. Null when there are none. */
+export async function imageBuffer(
+	image: ExtractionInput["image"],
+	download: (url: string) => Promise<{ buffer: Buffer } | null> = downloadImage,
+): Promise<Buffer | null> {
+	if (!image) return null;
+	return image instanceof URL ? ((await download(image.href))?.buffer ?? null) : image.buffer;
 }
 
 /** Is the image URL absolute (fetchable by the hosted model)? Dev's relative /uploads/ paths aren't. */

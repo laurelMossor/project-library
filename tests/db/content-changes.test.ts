@@ -216,3 +216,15 @@ describe("content changes", () => {
 		expect(stored.pinnedAt).not.toBeNull();
 	});
 });
+
+describe("createEvent coordinates", () => {
+	test("a blank pin is stored as no pin, not 0, 0", async () => {
+		const author = await makeUser();
+		const eventId = await createEvent(author.id, {
+			title: "Meet", content: "Come", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles", location: "Hall",
+			latitude: "" as unknown as number, longitude: "" as unknown as number,
+		});
+		const stored = await prisma.event.findUniqueOrThrow({ where: { id: eventId }, select: { latitude: true, longitude: true } });
+		expect(stored).toEqual({ latitude: null, longitude: null });
+	});
+});

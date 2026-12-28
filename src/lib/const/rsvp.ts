@@ -6,6 +6,9 @@ import type { RsvpStatus } from "@prisma/client";
 /** Going, Maybe, and (later) Waitlist — people who still care about the event. */
 export const ATTENDEE_STATUSES = ["GOING", "MAYBE", "WAITLIST"] as const satisfies readonly RsvpStatus[];
 
+/** The answers a person gives on the RSVP form. Waitlist is never chosen: a full event assigns it. */
+export const ANSWER_STATUSES = ["GOING", "MAYBE", "CANT_MAKE_IT"] as const satisfies readonly RsvpStatus[];
+
 export const RSVP_STATUS_LABELS: Record<RsvpStatus, string> = {
 	GOING: "Going",
 	MAYBE: "Maybe",

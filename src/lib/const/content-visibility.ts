@@ -88,7 +88,7 @@ export function draftTierField(
 	chosen: ContentVisibility | undefined,
 	postedOn: { contentSetting: ContentVisibility } | null | undefined,
 ): { contentVisibility?: ContentVisibility } {
-	if (!postedOn || content.status !== "DRAFT" || content.parentPostId || content.eventId) return {};
+	if (!postedOn || !isTopLevelDraft(content)) return {};
 	const speaker = whoIsSpeaking({ pageId: content.pageId, asPageId: content.asPageId ?? null });
 	return { contentVisibility: limitTier(chosen ?? content.contentVisibility, speaker, postedOn.contentSetting) };
 }
@@ -110,3 +110,44 @@ const TIER_DESCRIPTIONS = {
 
 export const tierDescription = (tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) =>
 	TIER_DESCRIPTIONS[tier][postedOn.type](postedOn.name || "this page");
+
+/** A profile as it's posted to: who, by name, and its Content Visibility. Null where there is nothing to choose. */
+export type PostedOnProfile = { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility };
+
+/** One visibility as a picker option, worded for where it's posted. */
+export function tierOption(tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) {
+	return {
+		value: tier,
+		label: CONTENT_TIERS[tier].label,
+		description: tierDescription(tier, postedOn),
+		group: CONTENT_TIERS[tier].group === "PRIVATE" ? ("Private" as const) : ("Public" as const),
+	};
+}
+
+// ── A profile's two visibility fields ────────────────────────────
+/** What a new user or page starts with. */
+export const NEW_PROFILE_VISIBILITY = {
+	profileVisibility: "PUBLIC",
+	contentVisibility: "LISTED",
+} as const satisfies { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility };
+
+/** The two visibility fields as a request sent them. */
+export type SentVisibility = { profileVisibility?: ProfileVisibility | null; contentVisibility?: ContentVisibility | null };
+
+/**
+ * The Content Visibility to store. `stored` is what's saved now; `sent` is this request.
+ * Either field being sent can change the Content Visibility (a private profile can't be Listed).
+ * The settings form shows the same answer (`shownVisibilityFields`).
+ */
+export function contentVisibilityToSave(
+	stored: { profileVisibility: ProfileVisibility; contentVisibility: ContentVisibility },
+	sent: SentVisibility,
+): ContentVisibility {
+	const profile = sent.profileVisibility ?? stored.profileVisibility;
+	const content = sent.contentVisibility ?? stored.contentVisibility;
+	return allowedContentSetting(profile, content);
+}
+
+/** A top-level draft: the only content that chooses its own visibility (R9). Updates and replies follow their parent. */
+export const isTopLevelDraft = (c: { status: string; parentPostId?: string | null; eventId?: string | null }) =>
+	c.status === "DRAFT" && !c.parentPostId && !c.eventId;

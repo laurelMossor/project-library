@@ -7,6 +7,7 @@ import { profileElementFields } from "./profile-element";
 import { assertCanManagePage, grantPermission, lockAdminChanges, revokeAllForResource } from "./permission";
 import { removeStoragePaths } from "./storage";
 import { upsertFollow } from "./requests";
+import { NEW_PROFILE_VISIBILITY } from "@/lib/const/content-visibility";
 import { collectOrphanedImages, detachAllForTargets, avatarAssignmentError, AvatarNotAllowed } from "./image-attachment";
 
 export const publicPageFields = {
@@ -156,7 +157,7 @@ export async function createPage(
         allowMemberPosts,
         // New pages default to open distribution; explicit since the column no longer
         // carries a DB default.
-        contentVisibility: data.contentVisibility ?? "LISTED",
+        contentVisibility: data.contentVisibility ?? NEW_PROFILE_VISIBILITY.contentVisibility,
         ...(data.profileVisibility ? { profileVisibility: data.profileVisibility } : {}),
         addressLine1: data.addressLine1?.trim() || null,
         addressLine2: data.addressLine2?.trim() || null,
