@@ -11,6 +11,9 @@
 > Reviewed `netwerk-3` and landed the fixes. Closed three silent data-loss bugs (avatar save, cover edits, page visibility) by converging the profile-update routes onto one shared executor. Visibility is now a reusable component and the email module is guarded against client import. Added a regression test per bug and verified all three fixed live in the app. (Notice I am only mentioning things I worked on and completed, not what I think is next or upcoming, and NOT listing unit test count.)
 
 
+#### Entry: Mon 12/28/2026 14:55 PST
+Ran a DRY/SOLID pass over develop (PR #75) and gave each duplicated rule, write and control one owner. Pure rules like event times, visibility tiers and validation moved out of server files so scripts and tests can import them. The unused `/api/me` and `/api/topics` routes are gone. The collection filters and the RSVP rules each have one owner now. The guidelines name the four causes of past duplicates, with a rule for each. A duplicate-helpers check runs in CI and on every edit, and lint blocks Prisma outside the server layer.
+
 #### Entry: Sun 12/27/2026 12:46 PST
 Fixed every failed QA row on the events-release tickets, plus Laurel's list of layout fixes. Anyone who RSVPed now keeps an event even after it narrows, documented as rule 10 in the visibility rules. Fixed the DST bug in event times, and guests can remove their own RSVP from the email link. Retested all 11 tickets live as alice and sam, and every one is now Done. The co-host draft view goes to the child branch.
 
