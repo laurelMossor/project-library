@@ -6,7 +6,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
-import { addEventHost, createEvent, createEventUpdate, removeEventHost } from "@/lib/utils/server/event";
+import { addEventHost, cancelEvent, createEvent, createEventUpdate, removeEventHost, updateEvent } from "@/lib/utils/server/event";
+import { emitActivity } from "@/lib/utils/server/activity";
 import { deleteAccount } from "@/lib/utils/server/user";
 import { personalViewer } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
@@ -156,6 +157,54 @@ describe("handing an event on", () => {
 		expect(update).toEqual({ content: "outside", userId: outsider.id, asPageId: null, deletedAs: null });
 		const row = await prisma.post.findFirstOrThrow({ where: { eventId: id }, select: { pageId: true } });
 		expect(row.pageId).toBe(page.id);
+	});
+});
+
+// §5.3: a notice names the person who acted. It names a page only when the event speaks as that
+// page and they may speak for it, never because the profile switcher is on some page.
+describe("who an event notice names", () => {
+	async function makePage(adminId: string) {
+		const page = await prisma.page.create({
+			data: { createdByUserId: adminId, name: `Voice ${n}`, handle: `voice${n}`, contentVisibility: "LISTED" },
+			select: { id: true },
+		});
+		await prisma.permission.create({ data: { userId: adminId, resourceId: page.id, resourceType: "PAGE", role: "ADMIN" } });
+		return page;
+	}
+	const actorFor = (action: string) => vi.mocked(emitActivity).mock.calls.find((call) => call[0] === action)?.[1];
+
+	test("switched to a page, changing and cancelling your personal event names you", async () => {
+		const alice = await makeUser();
+		const guild = await makePage(alice.id);
+		const id = await publishedEvent(alice.id);
+		const asGuild = { ...(await viewer(alice.id)), actingPageId: guild.id };
+		vi.mocked(emitActivity).mockClear();
+
+		await updateEvent(asGuild, id, { location: "Somewhere else" });
+		await cancelEvent(asGuild, id);
+
+		expect(actorFor("event.changed")).toEqual({ type: "USER", id: alice.id });
+		expect(actorFor("event.cancelled")).toEqual({ type: "USER", id: alice.id });
+	});
+
+	test("an editor cancelling an event posted as their page names the page; a host who isn't one is named as themselves", async () => {
+		const [admin, outsider] = await Promise.all([makeUser(), makeUser()]);
+		const guild = await makePage(admin.id);
+		const create = () => createEvent(admin.id, {
+			title: "As the page", content: "Come", eventDateTime: WHEN, eventTimezone: "America/Los_Angeles",
+			location: "Hall", isDraft: false, pageId: guild.id, asPageId: guild.id,
+		});
+		const byEditor = await create();
+		const byHost = await create();
+		await addEventHost(await viewer(admin.id), byHost, outsider.id);
+		vi.mocked(emitActivity).mockClear();
+
+		await cancelEvent(await viewer(admin.id), byEditor);
+		expect(actorFor("event.cancelled")).toEqual({ type: "PAGE", id: guild.id });
+
+		vi.mocked(emitActivity).mockClear();
+		await cancelEvent(await viewer(outsider.id), byHost);
+		expect(actorFor("event.cancelled")).toEqual({ type: "USER", id: outsider.id });
 	});
 });
 

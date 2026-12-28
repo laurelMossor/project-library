@@ -50,8 +50,8 @@ describe("createEventUpdate", () => {
 		expect(notifyEventAttendees).toHaveBeenCalledWith(
 			"event.update",
 			"ev1",
-			{ type: "USER", id: "outside-host" },
-			{ authorUserId: "outside-host", body: "Doors at 7" },
+			"outside-host",
+			{ body: "Doors at 7" },
 		);
 	});
 

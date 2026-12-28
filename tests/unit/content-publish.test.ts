@@ -74,6 +74,12 @@ describe("notifyPageActivity", () => {
 		);
 	});
 
+	test("a co-host publishing someone else's member draft is named, not the draft's author", async () => {
+		await notifyPageActivity("EVENT", content, "sam");
+		expect(emit.mock.calls[0][1]).toEqual({ type: "USER", id: "sam" });
+		expect(emit.mock.calls[0][4]).toEqual({ authorUserId: "sam" });
+	});
+
 	test("content not in a page, or an update, tells nobody", async () => {
 		await notifyPageActivity("POST", { ...content, pageId: null }, "alice");
 		await notifyPageActivity("POST", { ...content, isUpdateOrReply: true }, "alice");

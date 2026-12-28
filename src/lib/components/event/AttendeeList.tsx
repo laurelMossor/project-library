@@ -1,15 +1,9 @@
 import { LocalDate } from "@/lib/components/ui/LocalDate";
 import { RsvpIdentityChip } from "@/lib/components/event/RsvpIdentityChip";
 import type { RsvpItem } from "@/lib/types/rsvp";
+import { RSVP_STATUS_LABELS } from "@/lib/const/rsvp";
 
-const STATUS_LABELS: Record<string, string> = {
-	GOING: "Going",
-	MAYBE: "Maybe",
-	CANT_MAKE_IT: "Can't make it",
-	WAITLIST: "Waitlist",
-};
-
-function StatusBadge({ status }: { status: string }) {
+function StatusBadge({ status }: { status: RsvpItem["status"] }) {
 	return (
 		<span
 			className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
@@ -22,7 +16,7 @@ function StatusBadge({ status }: { status: string }) {
 					: "bg-gray-100 text-gray-600"
 			}`}
 		>
-			{STATUS_LABELS[status] || status}
+			{RSVP_STATUS_LABELS[status]}
 		</span>
 	);
 }

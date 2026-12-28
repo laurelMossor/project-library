@@ -5,7 +5,7 @@ import { AttachmentTarget, NotificationObject, PermissionRole, ResourceType } fr
 import { assertStatusTransition } from "./content-status";
 import { notifyPageActivity } from "./content-activity";
 import { prisma } from "./prisma";
-import { EventItem, type EventCreateData, type EventHostList, type EventInviteItem } from "../../types/event";
+import { EventItem, type EventCreateData, type EventHostList, type EventInviteItem, type MyEvents } from "../../types/event";
 import { DomainError } from "./domain-error";
 import {
 	canEditContent,
@@ -21,31 +21,33 @@ import {
 } from "./permission";
 import { canPostToPage } from "@/lib/const/roles";
 import { inviteLink } from "./rsvp-access";
-import { resolveContentPlacement, speakerRef } from "./content-placement";
+import { resolveContentPlacement } from "./content-placement";
 import { LIVE_EVENT_INVITE } from "./fields";
 import { createPost } from "./post";
 import { lockEventRsvps } from "./rsvp";
-import { notifyEventAttendees } from "./event-news";
-import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { notifyEventAttendees, notifyEventPeople } from "./event-news";
+import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 import { absoluteUrl } from "./url";
 import { after } from "next/server";
 import { sendEventInviteEmails } from "./email/emails";
 import { EMAIL_INVITE_DAILY_CAP } from "@/lib/const/email-invites";
 import { getUserDisplayName } from "@/lib/types/user";
 import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
+import { eventHasContent } from "@/lib/utils/content";
+import { sortCollectionItemsByDate } from "@/lib/utils/collection";
 import { isDeepStrictEqual } from "node:util";
 import { removeStoragePaths } from "./storage";
 import { isValidCoordinate, isValidTimezone, normalizeEmail, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
 import { logAction } from "./log";
-import { eventWithUserFields, eventCollectionFields, EventFromQuery, publicPageEmbedFields, toCollectionMeta } from "./fields";
+import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery, publicPageEmbedFields, toCollectionMeta } from "./fields";
 import { publicUserEmbedFields } from "./user";
 import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
+import { collectionOf, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
 import { decideContentChange, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type EventText } from "./content-changes";
-import { emitActivity, type EntityRef } from "./activity";
+import type { EntityRef } from "./activity";
 import { withCanPin } from "./pin";
 import type { Prisma } from "@prisma/client";
 import type { CardUser } from "@/lib/types/card";
@@ -57,6 +59,15 @@ function toEventItem(event: EventFromQuery, images: ImageItem[]): EventItem {
 		type: COLLECTION_TYPES.EVENT,
 		images,
 	};
+}
+
+/** Rows from an `eventCollectionFields` query as cards: images, update and comment counts. */
+export async function toCollectionEvents(rows: EventCollectionRow[]): Promise<EventItem[]> {
+	const imagesMap = await getImagesForTargetsBatch("EVENT", rows.map((row) => row.id));
+	return rows.map(({ _count, updates, ...event }) => ({
+		...toEventItem(event, imagesMap.get(event.id) || []),
+		...toCollectionMeta({ _count, updates }),
+	}));
 }
 
 /** One event, already gated, with its images. Null when it's missing or this viewer can't open it. */
@@ -77,13 +88,73 @@ export async function getEvents(profile: EntityRef, viewer: ViewerContext): Prom
 		select: eventCollectionFields,
 		orderBy: { createdAt: "desc" },
 	});
-	const eventIds = events.map(e => e.id);
-	const imagesMap = await getImagesForTargetsBatch("EVENT", eventIds);
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(events.map(({ _count, updates, ...e }) => ({
-		...toEventItem(e, imagesMap.get(e.id) || []),
-		...toCollectionMeta({ _count, updates }),
-	})), viewer.userId, scope, viewer);
+	return withCanPin(await toCollectionEvents(events), viewer.userId, scope, viewer);
+}
+
+/**
+ * The profile's own events: what it hosts, is invited to, and is going to. Upcoming only, except
+ * drafts it hosts. Not `collectionOf`: that is scoped to the profile's own content, so it misses
+ * events it co-hosts or attends. Who's invited comes from `liveInvitesFor` (§5.2); a signed-out
+ * RSVP made with the account's email counts as theirs, as it does on the event page.
+ */
+export async function getMyEvents(viewer: ViewerContext, now = new Date()): Promise<MyEvents> {
+	const me = viewer.ownUserIds; // Empty while acting as a page: pages don't RSVP or get invited.
+	const hostedBy = viewer.actingPageId
+		? { asPageId: viewer.actingPageId }
+		: { id: { in: viewer.hostedEventIds } };
+	const upcoming = notEndedWhere(now);
+	const guestOf = (relation: Prisma.EventWhereInput): Prisma.EventWhereInput =>
+		({ status: "PUBLISHED", ...relation, AND: [upcoming, { NOT: hostedBy }] });
+	const orderBy = { eventDateTime: "asc" as const };
+	const invitedBy = liveInvitesFor(viewer);
+	const account = me.length > 0 && viewer.userId
+		? await prisma.user.findUnique({ where: { id: viewer.userId }, select: { email: true } })
+		: null;
+	const mine: Prisma.RsvpWhereInput = {
+		OR: [
+			{ userId: { in: me } },
+			...(account?.email ? [{ userId: null, email: normalizeEmail(account.email) }] : []),
+		],
+	};
+	const answered: Prisma.RsvpWhereInput = { ...mine, status: { in: [...ATTENDEE_STATUSES] } };
+
+	const [hosting, going, invited] = await Promise.all([
+		prisma.event.findMany({
+			where: whereVisibleTo(viewer, { AND: [hostedBy, { OR: [{ status: "DRAFT" as const }, upcoming] }] }, "event"),
+			select: eventCollectionFields,
+		}),
+		me.length === 0 ? [] : prisma.event.findMany({
+			where: whereVisibleTo(viewer, guestOf({ rsvps: { some: answered } }), "event"),
+			select: { ...eventCollectionFields, rsvps: { where: answered, select: { status: true }, take: 1 } },
+			orderBy,
+		}),
+		me.length === 0 || !invitedBy ? [] : prisma.event.findMany({
+			where: whereVisibleTo(viewer, guestOf({ cancelledAt: null, invites: { some: invitedBy }, rsvps: { none: mine } }), "event"),
+			select: eventCollectionFields,
+			orderBy,
+		}),
+	]);
+
+	const [hostingCards, goingCards, invitedCards] = await Promise.all([
+		toCollectionEvents(hosting),
+		toCollectionEvents(going.map(({ rsvps: _rsvps, ...event }) => event)),
+		toCollectionEvents(invited),
+	]);
+	// An empty draft is one you abandoned: it has nothing to show. The rest go in the Events order:
+	// upcoming soonest first, then past (an old draft) last.
+	const hostingShown = hostingCards.filter((event) => event.status !== "DRAFT" || eventHasContent({
+		title: event.title,
+		content: event.content,
+		location: event.location,
+		imageCount: event.images?.length ?? 0,
+	}));
+	return {
+		// Hosting it means being able to edit it, which is what shows the card's Unlisted label.
+		hosting: sortCollectionItemsByDate(hostingShown, "newest", "event").map((event) => ({ ...event, canEdit: true })),
+		going: goingCards.map((event, i) => ({ ...event, viewerRsvp: going[i].rsvps[0]?.status })),
+		invited: invitedCards,
+	};
 }
 
 function parseNumber(value: unknown): number | null {
@@ -257,7 +328,7 @@ export async function updateEvent(viewer: ViewerContext & { userId: string }, id
 		{ eventDateTime: start, location: current.text.location ?? "" },
 		{ eventDateTime: nextStart ?? start, location: next.text.location ?? "" },
 	)) {
-		await notifyEventAttendees("event.changed", id, speakerRef(viewer.userId, viewer.actingPageId), { authorUserId: viewer.userId });
+		await notifyEventAttendees("event.changed", id, viewer.userId);
 	}
 }
 
@@ -275,12 +346,7 @@ export async function createEventUpdate(
 	const content = input.content?.trim() ?? "";
 	if (!content) throw new DomainError("Content is required and cannot be empty");
 	const post = await createPost(viewer.userId, { eventId, content, title: input.title });
-	await notifyEventAttendees(
-		"event.update",
-		eventId,
-		speakerRef(viewer.userId, null),
-		{ authorUserId: viewer.userId, body: content },
-	);
+	await notifyEventAttendees("event.update", eventId, viewer.userId, { body: content });
 	return post;
 }
 
@@ -304,12 +370,7 @@ export async function cancelEvent(viewer: ViewerContext & { userId: string }, id
 		if (hasEnded(row.eventDateTime, row.eventEndDateTime)) throw new DomainError("This event has ended");
 		await tx.event.update({ where: { id }, data: { cancelledAt: new Date() } });
 	});
-	await notifyEventAttendees(
-		"event.cancelled",
-		id,
-		speakerRef(viewer.userId, viewer.actingPageId),
-		{ authorUserId: viewer.userId },
-	);
+	await notifyEventAttendees("event.cancelled", id, viewer.userId);
 	logAction("event.cancelled", viewer.userId, { eventId: id });
 }
 
@@ -444,12 +505,7 @@ export async function addEventHost(
 	});
 	if (existing) throw new DomainError("That person already hosts this event");
 	await grantPermission(userId, eventId, ResourceType.EVENT, PermissionRole.HOST);
-	await emitActivity(
-		"event.host_added",
-		{ type: "USER", id: viewer.userId },
-		{ type: "USER", id: userId },
-		{ type: NotificationObject.EVENT, id: eventId },
-	);
+	await notifyEventPeople("event.host_added", eventId, [{ actorUserId: viewer.userId, recipientUserId: userId }]);
 	logAction("event.host_added", viewer.userId, { eventId, userId });
 }
 
@@ -652,17 +708,12 @@ async function sendEventInvites(eventId: string, rows: InviteToSend[]): Promise<
 			where: { eventId, ...LIVE_EVENT_INVITE, userId: { in: claimedIds } },
 			select: { userId: true },
 		})).map((row) => row.userId));
-	for (const row of rows) {
+	const sends = rows.flatMap((row) => {
 		const recipient = row.userId
 			?? (row.claimedUserId && !withProfileInvite.has(row.claimedUserId) ? row.claimedUserId : null);
-		if (!recipient) continue;
-		await emitActivity(
-			"event.invited",
-			{ type: "USER", id: row.invitedByUserId },
-			{ type: "USER", id: recipient },
-			{ type: NotificationObject.EVENT, id: eventId },
-		);
-	}
+		return recipient ? [{ actorUserId: row.invitedByUserId, recipientUserId: recipient }] : [];
+	});
+	await notifyEventPeople("event.invited", eventId, sends);
 
 	const emailRows = rows.filter((row): row is InviteToSend & { email: string } => !!row.email);
 	if (emailRows.length === 0) return;

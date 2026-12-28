@@ -339,7 +339,12 @@ export type ContentQuestion = "open" | "list" | "notify";
  * profile, or an address claimed for the account), or by the emailed link's cookie
  * (`linkedInviteIds`). Never listed.
  */
-function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+/**
+ * The live invites that are this viewer's: to their profile, to an address claimed for them, or
+ * opened by link in this browser. Null when none can be. The one definition of "invited" (§5.2):
+ * the invited tier and the Invited tab on /events both read it.
+ */
+export function liveInvitesFor(viewer: ViewerContext): Prisma.EventInviteWhereInput | null {
   const linked = viewer.linkedInviteIds ?? [];
   const who: Prisma.EventInviteWhereInput[] = [
     ...(viewer.ownUserIds.length > 0
@@ -347,8 +352,13 @@ function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWher
       : []),
     ...(linked.length > 0 ? [{ id: { in: linked } }] : []),
   ];
-  if (who.length === 0) return null;
-  const eventWhere: ContentWhere = { invites: { some: { ...LIVE_EVENT_INVITE, OR: who } } };
+  return who.length === 0 ? null : { ...LIVE_EVENT_INVITE, OR: who };
+}
+
+function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
+  const invites = liveInvitesFor(viewer);
+  if (!invites) return null;
+  const eventWhere: ContentWhere = { invites: { some: invites } };
   return { status: "PUBLISHED", ...(table === "event" ? eventWhere : { event: eventWhere }) };
 }
 

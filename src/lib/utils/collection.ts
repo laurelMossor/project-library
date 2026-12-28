@@ -45,11 +45,11 @@ export function getCollectionItemKey(item: CollectionItem): string {
  * - "all" / "post" tabs: sort by createdAt so events intermix with posts by post date.
  * - "event" tab: upcoming events first (soonest → furthest), then past events (most recent → oldest).
  */
-export function sortCollectionItemsByDate(
-	items: CollectionItem[],
+export function sortCollectionItemsByDate<T extends CollectionItem>(
+	items: T[],
 	direction: "newest" | "oldest",
 	filterType: FilterCollectionType = "all"
-): CollectionItem[] {
+): T[] {
 	if (filterType === "event") {
 		return sortEventsForExploration(items);
 	}
@@ -66,9 +66,9 @@ export function sortCollectionItemsByDate(
 	return sorted;
 }
 
-function sortEventsForExploration(items: CollectionItem[]): CollectionItem[] {
-	const upcoming: CollectionItem[] = [];
-	const past: CollectionItem[] = [];
+function sortEventsForExploration<T extends CollectionItem>(items: T[]): T[] {
+	const upcoming: T[] = [];
+	const past: T[] = [];
 
 	for (const item of items) {
 		if (isPastEvent(item)) {

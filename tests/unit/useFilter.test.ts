@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useFilter } from "@/lib/hooks/useFilter";
 import type { EventItem } from "@/lib/types/event";
@@ -148,5 +148,26 @@ describe("useFilter", () => {
   test("initialValues.collectionType is applied on first render", () => {
     const { result } = renderHook(() => useFilter(ITEMS, { collectionType: "post" }));
     expect(result.current.filteredItems.every((i) => i.type === "post")).toBe(true);
+  });
+});
+
+// Explore and Events: the URL owns the filters, so the hook keeps no copy of its own.
+describe("useFilter, controlled", () => {
+  const state = { collectionType: "post" as const, sort: "newest" as const, view: "list" as const, tags: [] as string[] };
+
+  test("shows the state it's given", () => {
+    const { result } = renderHook(() => useFilter(ITEMS, undefined, { state, set: vi.fn() }));
+    expect(result.current.view).toBe("list");
+    expect(result.current.filteredItems.every((i) => i.type === "post")).toBe(true);
+  });
+
+  test("its setters hand the change to the owner instead of changing it", () => {
+    const set = vi.fn();
+    const { result } = renderHook(() => useFilter(ITEMS, undefined, { state, set }));
+    act(() => result.current.setView("grid"));
+    act(() => result.current.setSelectedTags(["tech"]));
+    expect(set).toHaveBeenNthCalledWith(1, { view: "grid" });
+    expect(set).toHaveBeenNthCalledWith(2, { tags: ["tech"] });
+    expect(result.current.view).toBe("list");
   });
 });

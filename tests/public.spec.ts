@@ -17,6 +17,12 @@ test.describe("Public pages — unauthenticated renders", () => {
     await expect(page.getByRole("heading", { name: "Explore", level: 1 })).toBeVisible();
   });
 
+  test("/events renders the Events home with Find events", async ({ page }) => {
+    await page.goto("/events");
+    await expect(page.getByRole("heading", { name: "Events", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Find events" })).toBeVisible();
+  });
+
   test("/about renders", async ({ page }) => {
     await page.goto("/about");
     await expect(page.getByRole("heading", { name: "About", level: 1 })).toBeVisible();

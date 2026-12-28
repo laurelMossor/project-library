@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { TabbedPanel, TabDef } from "@/lib/components/layout/TabbedPanel";
 import { ProfileTag } from "./ProfileTag";
+import { RailProfileTag } from "./RailProfileTag";
 import { RoleSelector } from "./RoleSelector";
 import { EmailInviteTag } from "./EmailInviteTag";
 import { EmailInviteModal } from "./EmailInviteModal";
@@ -557,16 +558,7 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 			leftTabs={leftTabs}
 			collapseLeftOnMobile
 			getCount={getCount}
-			renderLeftTab={() => (
-				<ProfileTag
-					entity={entity}
-					badge={isPage ? (role ? formatRole(role) : undefined) : "Me"}
-					asLink={false}
-					variant="compact"
-					align="right"
-					className="!border-0 !bg-transparent hover:!bg-transparent w-full"
-				/>
-			)}
+			renderLeftTab={() => <RailProfileTag entity={entity} role={role} />}
 			renderContent={renderContent}
 			defaultLeft={entity.id}
 		/>

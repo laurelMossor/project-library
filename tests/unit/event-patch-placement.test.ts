@@ -24,13 +24,14 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 		user: { findUnique: vi.fn().mockResolvedValue({ contentVisibility: "LISTED" }) },
 	},
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+	contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
+	eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
 	canPostAsPage: vi.fn().mockResolvedValue(true),
 	getUserPermission: vi.fn().mockResolvedValue("ADMIN"),
 	canEditContent: vi.fn().mockResolvedValue(true),
 	canPlaceContent: vi.fn().mockResolvedValue(true),
 	canModerateContent: vi.fn(),
-	contentAuthority: (row: unknown) => row,
 	grantPermission: vi.fn(),
 	revokePermission: vi.fn(),
 }));

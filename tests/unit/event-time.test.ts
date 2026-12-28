@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, formatEventWhen, hasEnded, needsCancelBeforeDelete, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, formatEventWhen, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 
 const START = new Date("2026-12-13T03:00:00.000Z"); // Sat, Dec 12 · 7 PM PST
 const END = new Date("2026-12-13T05:00:00.000Z"); // 9 PM PST
@@ -29,6 +29,32 @@ describe("hasEnded", () => {
 	test("uses the explicit end", () => {
 		expect(hasEnded(START, END, new Date("2026-12-13T04:00:00.000Z"))).toBe(false);
 		expect(hasEnded(START, END, new Date("2026-12-13T05:00:01.000Z"))).toBe(true);
+	});
+});
+
+describe("notEndedWhere", () => {
+	// The query must flip at the same instant `hasEnded` does.
+	const boundaries = (now: Date) => {
+		const [withEnd, withoutEnd] = notEndedWhere(now).OR;
+		return {
+			endFrom: (withEnd.eventEndDateTime as { gte: Date }).gte,
+			startFrom: (withoutEnd.eventDateTime as { gte: Date }).gte,
+		};
+	};
+
+	test("with an end, the earliest end kept is the last one not ended", () => {
+		const now = END;
+		const { endFrom } = boundaries(now);
+		expect(hasEnded(START, endFrom, now)).toBe(false);
+		expect(hasEnded(START, new Date(endFrom.getTime() - 1), now)).toBe(true);
+	});
+
+	test("without an end, the earliest start kept is two hours back", () => {
+		const now = END;
+		const { startFrom } = boundaries(now);
+		expect(startFrom.getTime()).toBe(now.getTime() - DEFAULT_EVENT_DURATION_MS);
+		expect(hasEnded(startFrom, null, now)).toBe(false);
+		expect(hasEnded(new Date(startFrom.getTime() - 1), null, now)).toBe(true);
 	});
 });
 

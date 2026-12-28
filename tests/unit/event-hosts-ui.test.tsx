@@ -3,9 +3,9 @@
  * Posted-as PAGE has no button — page admins host through the page.
  */
 import { describe, test, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { EventHosts } from "@/lib/components/event/EventHosts";
+import { EventHosts, hostAccessNote } from "@/lib/components/event/EventHosts";
 import { rowActionClass } from "@/lib/components/profile/ActionButtons";
 import type { EventHostList } from "@/lib/types/event";
 
@@ -83,6 +83,22 @@ describe("EventHosts copy", () => {
 		expect(screen.queryByRole("button", { name: "Remove me as a host" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		expect(screen.queryByRole("button", { name: /Add a host/ })).toBeNull();
+	});
+
+	test("the add box says what a new host gets, and that they see a draft", () => {
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit isDraft />);
+		fireEvent.click(screen.getByRole("button", { name: /Add a host/ }));
+		expect(screen.getByText("Hosts can see and edit this event, invite people and post updates. They'll see it even though it's a draft.")).toBeTruthy();
+	});
+});
+
+describe("hostAccessNote", () => {
+	test("names what hosts can do", () => {
+		expect(hostAccessNote({})).toBe("Hosts can see and edit this event, invite people and post updates.");
+	});
+
+	test("adds that they see a Followers only event", () => {
+		expect(hostAccessNote({ lockedTierLabel: "Followers only" })).toBe("Hosts can see and edit this event, invite people and post updates. They'll see it even though it's Followers only.");
 	});
 });
 

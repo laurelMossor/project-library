@@ -254,6 +254,7 @@ Each invariant says where a rule is enforced.
 | an event the viewer can't open | `getLockedEventStub(id)` → `LockedEventStub` — attribution only, for a published Followers-only or Invite-only event; null means 404 (§5.3) |
 | any other post or event query | `whereVisibleTo(viewer, where)` — Open by default. Pass a `ContentQuestion` (`open` / `list` / `notify`) as the fourth argument |
 | a host, an invitee, someone who RSVPed | nothing to call: `whereVisibleTo` adds them (§5.2) |
+| the invites that are this viewer's (the Invited tab on /events) | `liveInvitesFor(viewer)` — the same rule `invitedContent` uses; null when there can be none (§5.2) |
 | a profile's collection | `collectionOf(profile, viewer, where)` — asks `list` |
 | Explore | `postsOnExplore()` / `eventsOnExplore()` |
 | who may be told | `recipientsWhoCanOpen(object, recipients, "notify")` — keys from `viewerKey` |
@@ -267,6 +268,8 @@ Each invariant says where a rule is enforced.
 
 The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pageViewer`. Don't assemble the lists by hand.
 
+**`viewer.actingPageId` is a voice only inside a `speakingAction` handler**, where it was checked against the tab's `as`. Anywhere else (`authedAction`, a server page) it is only the profile the switcher is on: use it to choose what to show, never to record or announce who acted. Event notices take the acting person's id and work out the voice themselves (§5.3, "Who an event notice names").
+
 ---
 
 ## 3. Checklist for adding or changing a data route
@@ -279,7 +282,7 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the tier its form shows; the server saves that tier or refuses. An update or reply keeps its parent's. A move carries the tier over.
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.
-- [ ] **Events:** Event rules differ (§5). Attendee names and emails only for those who can do host things (§5.8). Guest cookies are read only through `getViewerContext` (§5.2). Who gets told asks `notify`, never `open` (§5.3). Event permission checks go through `eventAuthority` (§5.4).
+- [ ] **Events:** Event rules differ (§5). Attendee names and emails only for hosts and the page's admins and editors (§5.8). Guest cookies are read only through `getViewerContext` (§5.2). Who gets told asks `notify`, never `open` (§5.3). Event permission checks go through `eventAuthority`, and a post's through `contentAuthority` (§5.4). Event notices go through `event-news.ts` with the acting person's id, never an actor (§5.3).
 - [ ] **Messaging:** page access via `getManagedPageIds`/`canPostAsPage`; `asPageId` verified on every method.
 - [ ] **Conversations (DM or group):** participant check → 404 otherwise; messages floored at join time;
       a page message's human sender only for that page's managers; page leave is ADMIN-only.
@@ -323,14 +326,14 @@ Three kinds of people get more than an event's tier gives them:
 | Who | Open | Listed for them | Told about it | Enforced by |
 |-----|------|-----------------|---------------|-------------|
 | A host (§5.4) | on any tier | yes | yes | `hostedEventIds` on the viewer → `hostedContent` |
-| An invitee, while the invite is live | on any tier | no | yes | `invitedContent` — by account (`userId`), by a claimed address (`claimedUserId`), or by the signed link (`linkedInviteIds`) |
+| An invitee, while the invite is live | on any tier | no | yes | `invitedContent` — by account (`userId`), by a claimed address (`claimedUserId`), or by the signed link (`linkedInviteIds`), through `liveInvitesFor` |
 | Someone who RSVPed, with any answer | on any tier, even after the event is narrowed | no | by answer (§5.8) | `rsvpedContent` |
 
 - A member gets these on their personal profile only (`ownUserIds`), not while acting as a page.
 - A signed-in invitee is recognized by their account, or by an address invite their account claimed (at signup, `claimEventEmailInvites`, or when the host typed an address that already had an account). A guest without an account is recognized by a signed cookie that an emailed link sets. The cookie is sent only on `/events/{id}` paths. That's why a guest sees an event's updates on the event page, not on `/posts/{id}`.
   - **An RSVP:** the link in the RSVP email (`guestRsvpIds`), read only by `getViewerContext`.
   - **An invite:** the link in the invite email (`/events/{id}/invite?t=`, signed with its own purpose in `signed-token.ts`) sets the invite cookie. `withLinkedInvites` reads it into `linkedInviteIds` for both `getViewerContext` and `viewerContextFor`, signed in or out, so someone invited at another address can open, comment and RSVP.
-- Never build these lists by hand.
+- Never build these lists by hand. The Invited tab on /events reads `liveInvitesFor`, so a removed invite or a cancelled event leaves it. Its Going tab also counts an RSVP made signed out with the account's email, the same match the event page makes (`getRsvpByEmail`); accepted risk: anyone can type an address, but it only lists events the person can already open.
 - A signed link works for whoever holds it, the same as the RSVP link. An invite's link stops working once the invite is removed (§5.7).
 
 ### 5.3 Tiers on events
@@ -354,22 +357,37 @@ Three kinds of people get more than an event's tier gives them:
 - Anything that decides who gets told asks `notify`, never `open`: `whereVisibleTo(…, "notify")`, `recipientsWhoCanOpen(object, recipients, "notify")`, and `viewGated` in `NOTIFICATION_POLICY` (`activity.ts`), `PAGE_ACTIVITY` included.
 - A cancelled event never shows on Explore (`eventsOnExplore`).
 
+**Who an event notice names.** A notice names the person who acted, by their id, never the profile switcher's page (§2). `event-news.ts` works out the voice from the event row, one rule for every event notice (`NEWS` and `PERSON_NEWS` voices, `eventActor`):
+- **Changes, cancelling, adding a host, inviting** (`"event"`): the page, when the event is posted as that page and the person may speak for it (`canPostAsPage`). Otherwise the person, so a host who isn't an editor of the page is named as themselves.
+- **Updates** (`"author"`): always the author (§5.5).
+- **Reminders** (`"none"`): no one.
+- The person who acted is never told of their own act. Publishing on a page names the publisher, in the voice they published in (`notifyPageActivity`; R8 already checked they may use it).
+
 ### 5.4 Hosts
 
 - **Hosting is its own permission, not a page role.** Admins, editors and members belong to pages. An event has hosts: a Permission row with role HOST, the only role an event takes (DB CHECK `permissions_host_only_on_events`, `MANAGING_ROLE` in `permission.ts`). One check reads it, `isEventHost`, inside `canEditContent`.
 - Anyone can host: a page member or not, a follower or not. Adding a host never changes the page, its settings, or its visibility.
-- **Hosts can:**
+- **Hosts are hosts.** There is no main host or co-host: every host has the same power over the event. **Hosts can:**
   - edit the event's words, time, place and capacity (`canEditContent`)
   - post updates (§5.5)
   - invite people and remove invites (`inviteToEvent`, `removeEventInvite`)
-  - see attendees' names and emails
-  - add and remove hosts (`addEventHost`, `removeEventHost`)
-  - cancel and delete the event, and delete any update on it (`canModerateContent`)
+  - see attendees' names and emails, and the invite list
+  - add and remove any host (`addEventHost`, `removeEventHost`)
+  - cancel and delete the event, and delete any update or comment on it (`canModerateContent`)
+- Only an update's author edits its words, a host included (§5.5): `canEditContent` skips the host clause for an update (`isEventUpdate`), and `canModerateContent` lets hosts delete it.
 - **Hosts can't:** change Post to or Posting as (`canPlaceContent` has no host clause), change the page or its settings, or see more of the page than their own roles allow. A host who is also a page member keeps their member rights. Hosting adds none.
-- On an event posted as a page, the page's admins and editors can also do everything hosts can, because they speak for the page (`canPlaceContent`). On a member's event on a page, they can moderate, cancel and delete it (§5.1), but they aren't hosts: they don't see attendees' details or edit it.
+- On an event posted as a page, the page's admins and editors can also do everything hosts can, because they speak for the page (`canPlaceContent`).
+- On a member's event on a page, the page's admins and editors see the whole event, attendees and invites included, and can cancel and delete it and its updates and comments (`canModerateContent`, §5.1). They aren't hosts: they can't edit it, invite, or add or remove hosts.
+
+| | Host | Admin/editor of the page it's **posted as** | Admin/editor of the page a **member's** event is on |
+|---|---|---|---|
+| See it, attendees and invites included | yes | yes | yes |
+| Edit, invite, post updates, add or remove hosts | yes | yes | no |
+| Cancel, delete, delete updates and comments | yes | yes | yes |
+| Edit an update's words | their own | their own | no |
 - Every permission check on an event goes through `eventAuthority(event)`, so the host clause can't be left out.
 - A personal event's creator is its first host (`createEvent`). A personal event always keeps at least one host (`wouldRemoveLastAdmin`). An event posted as a page may have no hosts, since the page speaks for it.
-- A hosted event shows in the host's events home (built on a separate branch).
+- A hosted event shows in the host's Hosting tab on `/events` (`getMyEvents`).
 
 ### 5.5 Updates: the author is always the author
 
@@ -377,6 +395,7 @@ Three kinds of people get more than an event's tier gives them:
 - An update lives where its event lives and copies its tier (`copyToUpdates` copies only `pageId` and `contentVisibility`, R5). Its audience is matched on its event (`reachOf`), so it reaches exactly the event's audience, whoever wrote it.
 - Hosting is enough to post an update: an event update skips the page's posting check (`resolveContentPlacement`), which still applies to replies.
 - Only the author edits an update's words. Hosts, and on a page event the page's admins and editors, can delete it.
+- Leaving an empty draft discards it only for the person who started it, or an editor of the page it's posted as (`canPlaceContent`). Another host leaving it never does. Any host can still delete it.
 - No updates on a draft or a cancelled event (`parentOf`).
 - **Nothing rewrites an update's author:** not handing the event on, not a host leaving. When an author deletes their account, their update becomes a tombstone (`deletedAs` USER, author null, words removed; DB CHECK `posts_author_or_tombstone`), the way messages and comments do (invariant 9). It shows as "Deleted user" (`DeletedUpdate`) and hosts can still delete it.
 
@@ -404,7 +423,7 @@ Three kinds of people get more than an event's tier gives them:
 - **A change attendees are told about** is a moved start, a changed place, or a cleared place (`eventNoticeWorthyChange`). Changing or removing the end time never notifies.
 - Guest emails are not view-gated: the guest gave that address when they RSVPed.
 - RSVP confirmation emails are capped at 5 per address per day (`queueRsvpConfirmation` in `rsvp.ts`), so no one can make the site flood an address. The RSVP itself is never refused for this.
-- Attendee names and emails are only for those who can do host things (§5.4).
+- Attendee names and emails are for hosts and for the admins and editors of the page the event is on (`canModerateContent`, §5.4).
 
 ### 5.9 Cancelling and deleting
 

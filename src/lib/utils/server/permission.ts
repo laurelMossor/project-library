@@ -52,8 +52,13 @@ export type ContentAuthority = {
   userId: string | null;
   asPageId?: string | null;
   pageId?: string | null;
-  /** The event itself, or the event an update belongs to. Hosts pass `canEditContent`. */
+  /** The event itself, or the event an update belongs to. */
   eventId?: string | null;
+  /**
+   * True for an update on an event. Its hosts may delete it, but only its author edits its words
+   * (§5.5). Required, so every check goes through `contentAuthority` or `eventAuthority`.
+   */
+  isEventUpdate: boolean;
 };
 
 /** Build the authority a permission check needs for a post (an update carries its `eventId`). */
@@ -68,6 +73,7 @@ export function contentAuthority(row: {
     asPageId: row.asPageId ?? null,
     pageId: row.pageId ?? null,
     eventId: row.eventId ?? null,
+    isEventUpdate: row.eventId != null,
   };
 }
 
@@ -78,7 +84,7 @@ export function eventAuthority(event: {
   asPageId?: string | null;
   pageId?: string | null;
 }): ContentAuthority {
-  return contentAuthority({ ...event, eventId: event.id });
+  return { ...contentAuthority({ ...event, eventId: event.id }), isEventUpdate: false };
 }
 
 /** Does this person host the event? Hosting is its own permission, not a page role. */
@@ -94,22 +100,23 @@ export async function canPlaceContent(userId: string, content: ContentAuthority)
 
 /**
  * May this user edit the content's words?
- * A host of the event passes. Page-spoken content (`asPageId` set) requires a current
- * ADMIN/EDITOR of that page. Personal posts stay with the author. A page editor cannot edit a
- * member's post to the page.
+ * A host of an event passes for the event itself, never for an update on it: only an update's
+ * author edits it (§5.5). Page-spoken content (`asPageId` set) requires a current ADMIN/EDITOR of
+ * that page. Personal posts stay with the author. A page editor cannot edit a member's post.
  */
 export async function canEditContent(userId: string, content: ContentAuthority): Promise<boolean> {
-  if (content.eventId && await isEventHost(userId, content.eventId)) return true;
+  if (content.eventId && !content.isEventUpdate && await isEventHost(userId, content.eventId)) return true;
   return canPlaceContent(userId, content);
 }
 
 /**
- * May this user delete the content or its comments? Editors, plus a manager of
- * the page the content lives on — so a page can remove a member's post without
- * being able to rewrite it.
+ * May this user delete the content or its comments? Editors; the event's hosts, for an update on
+ * it (tombstones included); and a manager of the page the content lives on — so a page can remove
+ * a member's post without being able to rewrite it.
  */
 export async function canModerateContent(userId: string, content: ContentAuthority): Promise<boolean> {
   if (await canEditContent(userId, content)) return true;
+  if (content.isEventUpdate && content.eventId && await isEventHost(userId, content.eventId)) return true;
   if (content.pageId) return canPostAsPage(userId, content.pageId);
   return false;
 }

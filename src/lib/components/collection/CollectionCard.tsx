@@ -19,6 +19,7 @@ import { resolveCardIdentity } from "@/lib/types/card";
 import { contentIdentity } from "@/lib/utils/content-identity";
 import { AtSignIcon, PinIcon } from "../icons/icons";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
+import { RSVP_STATUS_LABELS } from "@/lib/const/rsvp";
 
 export type PinConfig = {
 	pinnedCount: number;
@@ -30,6 +31,14 @@ type CollectionCardProps = {
 	showCaptions?: boolean;
 	pinConfig?: PinConfig;
 };
+
+function StatusChip({ label }: { label: string }) {
+	return (
+		<span className="flex-shrink-0 text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">
+			{label}
+		</span>
+	);
+}
 
 // TODO: rethink about card treatment
 function AboutCard({ item }: { item: AboutCollectionItem }) {
@@ -94,11 +103,9 @@ export function CollectionCard({ item, truncate = true, showCaptions = false, pi
 						{ri.title && <h2 className="text-xl font-semibold mb-2">{ri.title}</h2>}
 					</div>
 					<TierLabel tier={ri.contentVisibility} canEdit={ri.canEdit} />
-					{isDraft && (
-						<span className="flex-shrink-0 text-xs font-medium uppercase tracking-wide text-dusty-grey border border-dusty-grey rounded px-1.5 py-0.5">
-							Draft
-						</span>
-					)}
+					{isDraft && <StatusChip label="Draft" />}
+					{/* Going needs no chip: the list it's in already says so. */}
+					{ev?.viewerRsvp && ev.viewerRsvp !== "GOING" && <StatusChip label={RSVP_STATUS_LABELS[ev.viewerRsvp]} />}
 					{canPin && (
 						<button
 							onClick={(e) => { e.stopPropagation(); handleTogglePin(); }}

@@ -209,7 +209,7 @@ describe("@-mentions", () => {
 });
 
 describe("canModerateComment", () => {
-  const parent = { userId: "owner", pageId: null };
+  const parent = { userId: "owner", pageId: null, isEventUpdate: false };
 
   test("the comment author may delete their own comment", async () => {
     const ok = await canModerateComment({ authorId: "u1" }, parent, viewer("u1"));
@@ -226,7 +226,7 @@ describe("canModerateComment", () => {
 
   test("a page manager may delete a member post's comment without being able to edit the post", async () => {
     vi.mocked(canModerateContent).mockResolvedValue(true);
-    const memberPost = { userId: "alice", pageId: "page-1", asPageId: null };
+    const memberPost = { userId: "alice", pageId: "page-1", asPageId: null, isEventUpdate: false };
     expect(await canModerateComment({ authorId: "someone" }, memberPost, viewer("editor"))).toBe(true);
   });
 

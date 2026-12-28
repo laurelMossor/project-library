@@ -21,7 +21,9 @@ vi.mock("@/lib/utils/server/prisma", () => ({
     imageAttachment: { count: vi.fn().mockResolvedValue(0) },
   },
 }));
-vi.mock("@/lib/utils/server/permission", () => ({
+vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
+  contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
+  eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
   canPostAsPage: vi.fn().mockResolvedValue(true),
   getUserPermission: vi.fn().mockResolvedValue("ADMIN"),
   canEditContent: vi.fn().mockResolvedValue(true),

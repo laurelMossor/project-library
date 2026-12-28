@@ -23,6 +23,7 @@ vi.mock("@/lib/utils/server/visibility", () => ({
 }));
 vi.mock("@/lib/utils/server/permission", async (importOriginal) => ({
   eventAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).eventAuthority,
+  contentAuthority: (await importOriginal<typeof import("@/lib/utils/server/permission")>()).contentAuthority,
   canPostAsPage: vi.fn(),
   getUserPermission: vi.fn(),
   canEditContent: vi.fn().mockResolvedValue(true),
@@ -105,6 +106,17 @@ describe("createPost guards", () => {
     );
     expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "e1", userId: "someone-else" }));
     expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("a co-host may post an update: edit rights are checked against the event itself", async () => {
+    // A co-host isn't the author, so the host row on this event is their only way in.
+    vi.mocked(canEditContent).mockImplementation(async (_userId, content) => content.eventId === "e1");
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "e1", userId: "someone-else", pageId: null, asPageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
+    } as never);
+    await createPost("co-host", { content: "x", eventId: "e1" });
+    expect(prisma.post.create).toHaveBeenCalled();
   });
 
   test("an event update lives where the event does and copies its visibility, ignoring the client page", async () => {

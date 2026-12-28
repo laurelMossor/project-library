@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { TabbedPanel, TabDef } from "@/lib/components/layout/TabbedPanel";
-import { ProfileTag } from "@/lib/components/profile/ProfileTag";
+import { RailProfileTag } from "@/lib/components/profile/RailProfileTag";
 import { Button } from "@/lib/components/ui/Button";
 import { LocalDate } from "@/lib/components/ui/LocalDate";
 import { ConversationThread } from "./ConversationThread";
@@ -15,7 +15,6 @@ import { CardUser, CardPageWithRole, getCardUserDisplayName } from "@/lib/types/
 import type { ConversationSummary, ConversationThreadData } from "@/lib/types/message";
 import { truncateText } from "@/lib/utils/text";
 import { API_MESSAGES_INBOX } from "@/lib/const/routes";
-import { formatRole } from "@/lib/const/roles";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -230,15 +229,9 @@ export function MessagesPageView() {
 				renderLeftTab={(tab) => {
 					const meta = tab as ActiveEntityMeta;
 					return (
-						<ProfileTag
-							entity={meta.entity as CardUser | CardPageWithRole}
-							badge={meta.entityType === "page"
-								? ((meta.entity as CardPageWithRole).role ? formatRole((meta.entity as CardPageWithRole).role) : undefined)
-								: "Me"}
-							asLink={false}
-							variant="compact"
-							align="right"
-							className="!border-0 !bg-transparent hover:!bg-transparent w-full"
+						<RailProfileTag
+							entity={meta.entity}
+							role={meta.entityType === "page" ? (meta.entity as CardPageWithRole).role : undefined}
 						/>
 					);
 				}}

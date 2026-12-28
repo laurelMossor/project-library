@@ -17,7 +17,8 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ## Unreleased — Event hosts
 
-- **Co-hosts** — add people who can edit one event. A personal event's last host can't leave; deleting an account passes it to another host when there is one. Page-posted events keep the page.
+- **Co-hosts** — add people who host one event. Every host can edit it, invite, see attendees, add or remove hosts, and cancel or delete it; only an update's author edits that update. A personal event's last host can't leave; deleting an account passes it to another host when there is one. Page-posted events keep the page.
+- **Page managers on members' events** — the admins and editors of a page see the whole of a member's event on it, attendees and invites included, and can cancel or delete it. They don't edit it or manage its hosts.
 
 ## Unreleased — Event reminders
 

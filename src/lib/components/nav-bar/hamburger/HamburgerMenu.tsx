@@ -18,7 +18,7 @@ import {
 	CONNECTIONS,
 	LOGIN_WITH_CALLBACK,
 	EXPLORE_PAGE,
-	EXPLORE_EVENTS,
+	EVENTS,
 	SEARCH,
 } from "@/lib/const/routes";
 import { useUnreadCount } from "@/lib/contexts/UnreadCountContext";
@@ -94,8 +94,8 @@ export function HamburgerMenu({ session: sessionProp }: HamburgerMenuProps) {
 				<MenuItem
 					icon={<CalendarIcon className={iconClass} />}
 					label="Events"
-					caption="Browse upcoming events"
-					href={EXPLORE_EVENTS}
+					caption="Your events and what's coming up"
+					href={EVENTS}
 					closeMenu={closeMenu}
 				/>
 

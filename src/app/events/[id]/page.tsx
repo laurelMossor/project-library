@@ -15,8 +15,9 @@ import { EventPageClient } from "@/lib/components/event/EventPageClient";
 import { getUserDisplayName } from "@/lib/types/user";
 import type { RsvpStatus } from "@/lib/types/rsvp";
 import type { CardUser } from "@/lib/types/card";
-import { getLockedEventStub, getViewerContext, isContentOwner, postedOnProfileFor, UNAUTHED_VIEWER, voicesThatCanView, type ViewerContext } from "@/lib/utils/server/visibility";
-import { canEditContent, canModerateContent, eventAuthority } from "@/lib/utils/server/permission";
+import { getLockedEventStub, getViewerContext, postedOnProfileFor, UNAUTHED_VIEWER, voicesThatCanView, type ViewerContext } from "@/lib/utils/server/visibility";
+import { canEditContent, canModerateContent, canPlaceContent, eventAuthority } from "@/lib/utils/server/permission";
+import { postingRefusal } from "@/lib/utils/server/content-placement";
 import { getPageByHandle } from "@/lib/utils/server/page";
 import { followStateFor } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
@@ -106,11 +107,13 @@ export default async function EventDetailPage({ params }: Props) {
 
 	// Once it's visible, the edit controls come from the person's roles.
 	const authority = eventAuthority(event);
-	const [canEdit, canModerate, isOrganizer] = session?.user?.id
+	// canPlace: started the draft, or edits the page it speaks as. Only they discard it by leaving
+	// and choose where it posts; every host edits it (§5.4).
+	const [canEdit, canModerate, canPlace] = session?.user?.id
 		? await Promise.all([
 			canEditContent(session.user.id, authority),
 			canModerateContent(session.user.id, authority),
-			isContentOwner(viewer, authority),
+			canPlaceContent(session.user.id, authority),
 		])
 		: [false, false, false];
 
@@ -160,25 +163,29 @@ export default async function EventDetailPage({ params }: Props) {
 	}
 
 	// Published events carry a comment thread and RSVPs; drafts can't be commented on or RSVPed to yet.
-	// The attendee list (names + emails) is the organizer's view, seen from a profile that may edit the
-	// event: yourself with your roles, or the page that speaks it — not some other page you act as.
+	// Attendees and invites are for everyone who can moderate the event: its hosts, and the admins
+	// and editors of the page it's on (§5.4, §5.8). Only those who can edit it change the invites.
 	const isPublished = event.status === "PUBLISHED";
 	const draft = canEdit && event.status === "DRAFT";
 	// Computed here so the server and browser renders agree on whether the event is over.
 	const ended = isPublished && hasEnded(event.eventDateTime, event.eventEndDateTime);
-	const [comments, rsvpCounts, rsvps, commentVoices, postedOn, hosts, invites, cancelAudience, updates] = await Promise.all([
+	const [comments, rsvpCounts, rsvps, commentVoices, postedOn, hosts, invites, cancelAudience, updates, publishRefusal] = await Promise.all([
 		isPublished ? getEventComments(id) : [],
 		isPublished ? getRsvpCounts(id) : null,
-		isPublished && isOrganizer ? getRsvpsByEvent(id) : null,
+		isPublished && canModerate ? getRsvpsByEvent(id) : null,
 		isPublished && session?.user?.id ? voicesThatCanView(session.user.id, { type: "EVENT", id }) : Promise.resolve([]),
 		draft ? postedOnProfileFor(event, viewer) : Promise.resolve(null),
 		listEventHosts(id),
-		canEdit ? listEventInvites(id) : Promise.resolve([]),
+		canModerate ? listEventInvites(id) : Promise.resolve([]),
 		// Who a cancellation would tell — the confirm shows this count.
 		canModerate && session?.user?.id && isPublished && !event.cancelledAt && !ended
 			? countCancellationAudience(id, session.user.id)
 			: Promise.resolve(null),
 		isPublished ? getUpdates({ type: "EVENT", id }, viewer).then((u) => u ?? []) : Promise.resolve([]),
+		// A host may not be allowed to post where a member's draft lives; say so before they try (R8).
+		draft && session?.user?.id
+			? postingRefusal(session.user.id, { pageId: event.pageId, asPageId: event.asPageId ?? null, showOnAuthorProfile: event.showOnAuthorProfile })
+			: Promise.resolve(null),
 	]);
 
 	return (
@@ -187,6 +194,8 @@ export default async function EventDetailPage({ params }: Props) {
 			comments={comments}
 			canEdit={canEdit}
 			canModerate={canModerate}
+			canPlace={canPlace}
+			mayPublishHere={publishRefusal === null}
 			isLoggedIn={!!session?.user}
 			initialName={initialName}
 			initialEmail={initialEmail}
