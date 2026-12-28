@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { assignGoingStatus, choosePromotions, fitsAtCapacity, partySize } from "@/lib/utils/waitlist";
+import { assignGoingStatus, choosePromotions, fitsAtCapacity, partySize, plusOneBlocked } from "@/lib/utils/waitlist";
 
 describe("partySize / fitsAtCapacity", () => {
 	test("a party is the person plus their plus-ones", () => {
@@ -76,5 +76,19 @@ describe("choosePromotions — first in line who fits", () => {
 
 	test("promotes nobody when the event is still full", () => {
 		expect(choosePromotions([{ id: "a", party: 1 }], 2, 2)).toEqual([]);
+	});
+});
+
+describe("plusOneBlocked", () => {
+	test("one spot left: someone not yet Going can't bring a +1", () => {
+		expect(plusOneBlocked(null, 1)).toBe(true);
+		expect(plusOneBlocked("MAYBE", 1)).toBe(true);
+	});
+
+	test("already Going, room for two, no limit, or full (they'll wait): not blocked", () => {
+		expect(plusOneBlocked("GOING", 1)).toBe(false);
+		expect(plusOneBlocked(null, 2)).toBe(false);
+		expect(plusOneBlocked(null, null)).toBe(false);
+		expect(plusOneBlocked(null, 0)).toBe(false);
 	});
 });

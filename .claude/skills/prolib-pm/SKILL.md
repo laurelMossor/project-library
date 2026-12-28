@@ -150,6 +150,8 @@ or "Your job is…", it's probably prescribing — rewrite it as the problem.
 - **Decided** — *only what Laurel actually decided*, so the agent doesn't relitigate
   it. Never list your own assumptions here. If you had to assume something, either ask
   Laurel before shipping the brief or put it under Open.
+- **Reuse before you write** — one line pointing the agent at that section of
+  PROJECT_GUIDELINES, plus any existing helper you already know the work should call.
 - **Open — your call** — what you're deliberately leaving to the agent's judgment, and
   **stop and ask Laurel if…** (touches prod data, needs a product call, scope grows).
 - **Done looks like** — 3–6 checks written the way /prolib-qa runs them: *"As sam,

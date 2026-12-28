@@ -9,5 +9,5 @@ import { EVENT_DETAIL } from "@/lib/const/routes";
  * The event page IS the creation surface.
  */
 export default function NewEventPage() {
-	return <CreateDraftRedirect create={createDraftEventAction} detailHref={EVENT_DETAIL} noun="event" />;
+	return <CreateDraftRedirect create={createDraftEventAction} detailHref={EVENT_DETAIL} noun="event" sendBrowserTimezone />;
 }

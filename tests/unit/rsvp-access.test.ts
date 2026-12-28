@@ -11,8 +11,8 @@ process.env.UNSUBSCRIBE_SECRET = "test-unsub-secret";
 
 const { signRsvpToken, signInviteToken } = await import("@/lib/utils/server/signed-token");
 const {
-	rsvpCookieExpires, rsvpManageLink, getAnonymousRsvp, recognizeRsvpFromToken,
-	inviteLink, recognizeInviteFromToken, recognizedInviteId,
+	eventLinkCookieExpires, rsvpManageLink, getAnonymousRsvp, recognizeRsvpFromToken,
+	inviteLink, recognizeInviteFromToken, recognizedInviteId, setCookieFromLink,
 } = await import("@/lib/utils/server/rsvp-access");
 const { cookies } = await import("next/headers");
 const { prisma } = await import("@/lib/utils/server/prisma");
@@ -21,7 +21,7 @@ describe("rsvp-access", () => {
 	test("cookie expires 30 days after the event ends", () => {
 		const start = new Date("2026-01-01T18:00:00Z");
 		const end = new Date("2026-01-01T20:00:00Z");
-		expect(rsvpCookieExpires(start, end).getTime()).toBe(end.getTime() + 30 * 24 * 60 * 60 * 1000);
+		expect(eventLinkCookieExpires(start, end).getTime()).toBe(end.getTime() + 30 * 24 * 60 * 60 * 1000);
 	});
 
 	test("manage link carries a signed rsvp token", () => {
@@ -112,4 +112,38 @@ describe("invite links (§5.2)", () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+});
+
+describe("setCookieFromLink", () => {
+	const event = { eventDateTime: new Date("2099-01-01T18:00:00Z"), eventEndDateTime: null };
+
+	test("an RSVP link sets the rsvp cookie, scoped to the event", async () => {
+		const set = vi.fn();
+		vi.mocked(cookies).mockResolvedValue({ set } as never);
+		vi.mocked(prisma.rsvp.findFirst).mockResolvedValue({ id: "r1", event } as never);
+
+		await setCookieFromLink("rsvp", "evt-1", signRsvpToken("evt-1", "r1"));
+
+		expect(set).toHaveBeenCalledWith("rsvp", signRsvpToken("evt-1", "r1"), expect.objectContaining({ path: "/events/evt-1", httpOnly: true }));
+	});
+
+	test("an invite link sets the invite cookie", async () => {
+		const set = vi.fn();
+		vi.mocked(cookies).mockResolvedValue({ set } as never);
+		vi.mocked(prisma.eventInvite.findFirst).mockResolvedValue({ id: "inv-1", event } as never);
+
+		await setCookieFromLink("invite", "evt-1", signInviteToken("evt-1", "inv-1"));
+
+		expect(set).toHaveBeenCalledWith("invite", signInviteToken("evt-1", "inv-1"), expect.objectContaining({ path: "/events/evt-1" }));
+	});
+
+	test("a bad token sets nothing", async () => {
+		const set = vi.fn();
+		vi.mocked(cookies).mockResolvedValue({ set } as never);
+
+		await setCookieFromLink("rsvp", "evt-1", "forged.token");
+		await setCookieFromLink("invite", "evt-1", null);
+
+		expect(set).not.toHaveBeenCalled();
+	});
 });

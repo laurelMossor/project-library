@@ -26,7 +26,9 @@
  * additive; both call createSignupInvite().
  */
 import { createInterface } from "node:readline/promises";
-import { loadEnv } from "./lib/env";
+import { dbHost, isLocalHost, loadEnv } from "./lib/env";
+// Pure constants: safe to import before loadEnv.
+import { EMAIL_BATCH_PAUSE_MS } from "../src/lib/const/email";
 
 // CRITICAL: load env BEFORE importing any app code — src/lib/utils/server/prisma.ts
 // throws at module evaluation when DATABASE_URL is unset, so every app import
@@ -34,8 +36,6 @@ import { loadEnv } from "./lib/env";
 // This script always targets prod (production mode skips .env.local).
 loadEnv("production");
 
-// Resend free tier is ~2 req/sec — stay under it when sending a batch.
-const SEND_DELAY_MS = 600;
 
 function fail(message: string): never {
 	console.error(`\n✗ ${message}\n`);
@@ -44,15 +44,6 @@ function fail(message: string): never {
 
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
-}
-
-/** Host only — never the credentials embedded in DATABASE_URL. */
-function databaseHost(url: string): string {
-	try {
-		return new URL(url).host;
-	} catch {
-		return "(unparseable DATABASE_URL)";
-	}
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -73,7 +64,7 @@ async function main() {
 	const { getAppBaseUrl, absoluteUrl } = await import("@/lib/utils/server/url");
 	const baseUrl = getAppBaseUrl();
 	const baseHost = new URL(baseUrl).hostname;
-	if (baseHost === "localhost" || baseHost === "127.0.0.1") {
+	if (isLocalHost(baseHost)) {
 		fail(
 			`Link base URL resolves to ${baseUrl} — invitees would get a localhost link.\n` +
 				`  Set APP_BASE_URL="https://www.theprojectlibrary.com" in .env.production.`
@@ -125,7 +116,7 @@ async function main() {
 		console.log("\n────────────────────────────────────────────────");
 		console.log("  ⚠  PRODUCTION — this writes invites and sends real email");
 		console.log("────────────────────────────────────────────────");
-		console.log(`  Database : ${databaseHost(databaseUrl)}`);
+		console.log(`  Database : ${dbHost(databaseUrl) ?? "(unparseable DATABASE_URL)"}`);
 		console.log(`  From     : ${from}`);
 		console.log(`  Links    : ${baseUrl}`);
 		console.log(`  Expires  : ${SIGNUP_INVITE_TTL_DAYS} days`);
@@ -159,7 +150,7 @@ async function main() {
 
 		console.log("");
 		for (const [i, email] of valid.entries()) {
-			if (i > 0) await sleep(SEND_DELAY_MS);
+			if (i > 0) await sleep(EMAIL_BATCH_PAUSE_MS);
 
 			let rawToken: string;
 			try {

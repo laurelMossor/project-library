@@ -6,9 +6,7 @@ import { DropdownProfileSelector } from "@/lib/components/profile/DropdownProfil
 import { PostToSelector } from "@/lib/components/profile/PostToSelector";
 import { ContentVisibilityPicker } from "@/lib/components/visibility/ContentVisibilityPicker";
 import { useActiveProfile } from "@/lib/contexts/ActiveProfileContext";
-import { whoIsSpeaking } from "@/lib/const/content-visibility";
-
-type PostedOn = { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility };
+import { whoIsSpeaking, type PostedOnProfile } from "@/lib/const/content-visibility";
 
 type Props = {
 	content: { kind: "post" | "event"; id: string };
@@ -23,7 +21,7 @@ type Props = {
 	visibility: ContentVisibility;
 	onVisibilityChange: (tier: ContentVisibility) => void;
 	/** Where the draft will be posted. Absent means no visibility picker. */
-	postedOn?: PostedOn | null;
+	postedOn?: PostedOnProfile | null;
 };
 
 /**

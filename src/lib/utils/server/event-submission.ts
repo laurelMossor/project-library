@@ -3,9 +3,10 @@
 // superadmin review surface + the Telegram intake pipeline.
 
 import { prisma } from "./prisma";
-import { AttachmentTarget, type EventSubmission, type EventSubmissionStatus } from "@prisma/client";
+import { AttachmentTarget, type EventSubmission, type EventSubmissionStatus, type Image, type Prisma } from "@prisma/client";
 import { parseFutureEventDate } from "../event-date";
-import { attachImage } from "./image-attachment";
+import { attachImage, storeImage } from "./image-attachment";
+import type { ImageBytes } from "./storage";
 import { DomainError } from "./domain-error";
 import type { SubmissionEdits } from "@/lib/types/event-submission";
 
@@ -20,6 +21,21 @@ export type SubmissionCreateInput = {
 	rawImageId?: string | null;
 	errorNote?: string | null;
 };
+
+/**
+ * Store a poster as the Poster Catcher author's image, so the operator can attach it to an event
+ * later (attaching requires ownership). The author is checked before `getBytes` runs, so nothing
+ * is downloaded or cropped when it's unset. Null: `getBytes` had nothing.
+ */
+export async function storePosterImage(
+	getBytes: () => Promise<ImageBytes | null>,
+): Promise<{ image: Image } | { error: string } | { skipped: string } | null> {
+	const authorUserId = process.env.POSTER_CATCHER_AUTHOR_USER_ID;
+	if (!authorUserId) return { skipped: "POSTER_CATCHER_AUTHOR_USER_ID unset — poster not stored" };
+	const bytes = await getBytes();
+	if (!bytes) return null;
+	return storeImage(bytes, { folder: "poster-catcher", uploadedByUserId: authorUserId });
+}
 
 /** Stage a freshly captured submission (PENDING). The single write seam for intake. */
 export async function createSubmission(input: SubmissionCreateInput): Promise<{ id: string }> {
@@ -53,6 +69,19 @@ export async function getSubmissionById(id: string): Promise<SubmissionWithImage
 		where: { id },
 		include: { rawImage: { select: { url: true } } },
 	});
+}
+
+/** A submission as extraction reads it: with its poster's path too, to read a dev upload from disk. */
+export async function getSubmissionForExtraction(id: string) {
+	return prisma.eventSubmission.findUnique({
+		where: { id },
+		include: { rawImage: { select: { url: true, path: true } } },
+	});
+}
+
+/** Save what extraction found (or why it couldn't): status, fields, note, poster. */
+export async function saveExtractionOutcome(id: string, data: Prisma.EventSubmissionUncheckedUpdateInput): Promise<void> {
+	await prisma.eventSubmission.update({ where: { id }, data });
 }
 
 /** How many submissions captured since `since` are still waiting on extraction (PENDING). */

@@ -31,6 +31,22 @@ export const headingStyle: React.CSSProperties = {
 	margin: "0 0 12px",
 };
 
+/** Body copy. Each template adds its own margin (and pre-line, wordBreak) on top. */
+export const textStyle: React.CSSProperties = {
+	color: brand.richBrown,
+	fontSize: "15px",
+	lineHeight: "22px",
+};
+
+/** Small print: the fallback link line, why you got this. */
+export const mutedStyle: React.CSSProperties = {
+	color: brand.mistyForest,
+	fontSize: "13px",
+	lineHeight: "19px",
+};
+
+export const linkStyle: React.CSSProperties = { color: brand.mossGreen };
+
 interface LayoutProps {
 	/** Short inbox-preview snippet shown before the email is opened. */
 	preview: string;

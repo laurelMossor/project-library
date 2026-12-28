@@ -7,7 +7,7 @@ import { describe, test, expect, vi, afterEach } from "vitest";
 
 vi.mock("@/lib/utils/server/safe-fetch", () => ({ safeFetch: vi.fn() }));
 
-import { extensionOf, imageTypeFromExtension, resolveImageType } from "@/lib/utils/image-type";
+import { extensionForImageType, extensionOf, fileImageType, imageTypeFromExtension, resolveImageType } from "@/lib/utils/image-type";
 import { downloadFile, fetchPhotoBytes, parseTelegramMessage } from "@/lib/utils/server/telegram";
 import { downloadImage } from "@/lib/utils/server/poster-extract-run";
 import { safeFetch } from "@/lib/utils/server/safe-fetch";
@@ -83,5 +83,27 @@ describe("og:image download", () => {
 	test("something that isn't an image is still dropped", async () => {
 		vi.mocked(safeFetch).mockResolvedValue(bytes("text/html"));
 		expect(await downloadImage("https://cdn.example.com/page")).toBeNull();
+	});
+});
+
+describe("fileImageType", () => {
+	test("a known extension gives its type", () => {
+		expect(fileImageType("photos/file_1.PNG")).toEqual({ extension: "png", contentType: "image/png" });
+	});
+
+	test("no extension → stored as jpg", () => {
+		expect(fileImageType("blob")).toEqual({ extension: "jpg", contentType: "image/jpeg" });
+	});
+
+	test("an unknown extension keeps its name but is typed as jpeg", () => {
+		expect(fileImageType("scan.tiff")).toEqual({ extension: "tiff", contentType: "image/jpeg" });
+	});
+});
+
+describe("extensionForImageType", () => {
+	test("jpeg is stored as jpg; other subtypes as themselves", () => {
+		expect(extensionForImageType("image/jpeg")).toBe("jpg");
+		expect(extensionForImageType("image/webp")).toBe("webp");
+		expect(extensionForImageType("image/png; charset=binary")).toBe("png");
 	});
 });

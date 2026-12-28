@@ -1,5 +1,5 @@
 import { Heading, Link, Text } from "@react-email/components";
-import { Layout, brand, headingStyle } from "./Layout";
+import { Layout, headingStyle, linkStyle, textStyle } from "./Layout";
 
 // A one-off note to all members, sent by scripts/send-announcement.ts with the title and body
 // typed at send time. Not an email category, so it carries no unsubscribe link.
@@ -32,18 +32,13 @@ export function AnnouncementEmail({ title, paragraphs, siteUrl }: AnnouncementEm
 }
 
 const text: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "15px",
-	lineHeight: "22px",
+	...textStyle,
 	margin: "0 0 16px",
 	// Keeps single line breaks typed inside a paragraph.
 	whiteSpace: "pre-line",
 };
 
-const link: React.CSSProperties = {
-	color: brand.mossGreen,
-	textDecoration: "underline",
-};
+const link: React.CSSProperties = { ...linkStyle, textDecoration: "underline" };
 
 const signoff: React.CSSProperties = {
 	...text,

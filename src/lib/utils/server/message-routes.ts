@@ -4,10 +4,11 @@
 // Messaging writes are Server Actions; their guarded steps live in message-commands.ts.
 import { NextResponse } from "next/server";
 import { getSessionContext } from "./session";
-import { resolveMessagingIdentity, type MessagingIdentity } from "./message";
+import { resolveMessagingIdentity } from "./message";
+import type { MessagingIdentityRef } from "@/lib/const/messaging";
 import { unauthorized, badRequest } from "@/lib/utils/errors";
 
-export type MessagingRequest = { userId: string; identity: MessagingIdentity };
+export type MessagingRequest = { userId: string; identity: MessagingIdentityRef };
 
 export const isResponse = (v: unknown): v is NextResponse => v instanceof NextResponse;
 

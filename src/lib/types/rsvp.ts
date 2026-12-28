@@ -4,9 +4,7 @@
  */
 
 import type { CardUser } from "./card";
-import type { RsvpStatus as PrismaRsvpStatus } from "@prisma/client";
-
-export type RsvpStatus = PrismaRsvpStatus;
+import type { RsvpStatus } from "@prisma/client";
 
 export interface RsvpGuestItem {
 	id: string;
@@ -23,7 +21,8 @@ export interface RsvpItem {
 	guests: RsvpGuestItem[];
 	/** Present when userId is set — attribution-only embed for admin attendee list. */
 	user?: CardUser | null;
-	statusChangedAt?: Date;
+	/** When the status last changed: the waitlist's order. */
+	statusChangedAt: Date;
 	createdAt: Date;
 	updatedAt: Date;
 }
@@ -47,6 +46,26 @@ export interface RsvpCountSummary {
 	/** Capacity headcount: GOING hosts + their plus-ones. */
 	goingTotal: number;
 	waitlist: number;
+	/** RSVPs still coming (`ATTENDEE_STATUSES`: Going, Maybe, waitlisted). A cancellation tells them; delete waits for it. */
+	attendees: number;
 	capacity: number | null;
 	spotsLeft: number | null;
 }
+
+/**
+ * What the RSVP form starts from for this viewer (`getViewerRsvp`). A member always has
+ * `member` (their name and email prefill, even with no RSVP yet); a guest only when this
+ * browser's cookie names their RSVP, and then `recognizedName` is set.
+ */
+export type ViewerRsvp = {
+	name: string;
+	email: string;
+	/** Null until they've answered. */
+	status: RsvpStatus | null;
+	hasPlusOne: boolean;
+	guestName: string | null;
+	/** 1-based place when waitlisted. */
+	waitlistPosition: number | null;
+	member: CardUser | null;
+	recognizedName: string | null;
+};

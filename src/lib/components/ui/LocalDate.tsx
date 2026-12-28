@@ -11,7 +11,7 @@ type LocalDateProps = {
 };
 
 function toIso(value: Date | string): string {
-	const d = typeof value === "string" ? new Date(value) : value;
+	const d = new Date(value);
 	return d.toISOString();
 }
 

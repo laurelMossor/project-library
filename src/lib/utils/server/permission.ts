@@ -158,6 +158,16 @@ export async function getAdminCount(
   });
 }
 
+/** An event's hosts, longest-standing first. Pass `tx` to read inside the caller's transaction. */
+export async function getEventHostUserIds(eventId: string, tx: PermissionDb = prisma): Promise<string[]> {
+  const rows = await tx.permission.findMany({
+    where: { resourceId: eventId, resourceType: ResourceType.EVENT, role: MANAGING_ROLE[ResourceType.EVENT] },
+    orderBy: { createdAt: "asc" },
+    select: { userId: true },
+  });
+  return rows.map((row) => row.userId);
+}
+
 /**
  * Would removing OR demoting `targetUserId` leave the resource with nobody managing it?
  * Single source of truth for the last-admin guard — used by member remove,

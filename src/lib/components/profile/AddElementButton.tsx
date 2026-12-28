@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ElementDraft } from "@/lib/types/inline-edit";
-import type { ProfileElementKind } from "@/lib/types/profile-element";
+import type { ProfileElementKind } from "@prisma/client";
 import { DropdownMenu, dropdownMenuStyles } from "@/lib/components/ui/DropdownMenu";
 import { PROFILE_ABOUT } from "@/lib/const/routes";
 
@@ -44,7 +44,7 @@ export function AddElementButton({ onAdd, nextSortOrder, handle, hasAboutContent
 	return (
 		<DropdownMenu
 			isOpen={open}
-			onClose={() => setOpen((v) => !v)}
+			onToggle={() => setOpen((v) => !v)}
 			triggerClassName="w-full text-sm text-dusty-grey hover:text-moss-green border border-dashed border-soft-grey/60 rounded-lg px-3 py-2 transition-colors text-left cursor-pointer"
 			triggerAriaLabel="Add element"
 			trigger={<span>+ New element</span>}

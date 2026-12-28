@@ -1,21 +1,14 @@
 // ⚠️ SERVER-ONLY: Prisma + crypto
 
-import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "./prisma";
+import { generateRawToken, hashToken } from "./auth-tokens";
+import { NEW_PROFILE_VISIBILITY } from "@/lib/const/content-visibility";
 
 /** Default validity for new invites (script / future admin UI). */
 export const SIGNUP_INVITE_TTL_DAYS = 14;
 
-export function hashInviteToken(rawToken: string): string {
-	return createHash("sha256").update(rawToken, "utf8").digest("hex");
-}
-
-function generateRawToken(): string {
-	return randomBytes(32).toString("base64url");
-}
-
 /**
- * Create a pending invite. Returns the raw token once — store only hashInviteToken(rawToken) in DB.
+ * Create a pending invite. Returns the raw token once — store only hashToken(rawToken) in DB.
  */
 export async function createSignupInvite(
 	email: string,
@@ -23,7 +16,7 @@ export async function createSignupInvite(
 ): Promise<{ id: string; rawToken: string; expiresAt: Date }> {
 	const normalizedEmail = email.toLowerCase().trim();
 	const rawToken = generateRawToken();
-	const tokenHash = hashInviteToken(rawToken);
+	const tokenHash = hashToken(rawToken);
 	const days = options?.expiresInDays ?? SIGNUP_INVITE_TTL_DAYS;
 	const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
@@ -69,7 +62,7 @@ export async function consumeInviteAndCreateUser(args: {
 	rawInviteToken: string;
 	displayName?: string | null;
 }): Promise<ConsumeInviteResult> {
-	const tokenHash = hashInviteToken(args.rawInviteToken);
+	const tokenHash = hashToken(args.rawInviteToken);
 	// Handles are always stored lowercase (INV-7) — canonicalize here, not at the caller.
 	const handle = args.handle.toLowerCase();
 
@@ -117,7 +110,7 @@ export async function consumeInviteAndCreateUser(args: {
 					displayName: args.displayName ?? null,
 					// New accounts default to open distribution; explicit since the column no longer
 					// carries a DB default.
-					contentVisibility: "LISTED",
+					contentVisibility: NEW_PROFILE_VISIBILITY.contentVisibility,
 					handleRecord: { create: { handle } },
 				},
 				select: { id: true },

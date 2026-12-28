@@ -36,3 +36,19 @@ export function resolveImageType(header: string | null | undefined, ext: string 
 	if (type?.startsWith("image/")) return type;
 	return imageTypeFromExtension(ext);
 }
+
+/**
+ * A file name's stored extension and MIME type: its own extension (no extension → "jpg") and the
+ * type that implies (unknown → image/jpeg). For files we name; a fetched image's header wins
+ * through `resolveImageType` instead.
+ */
+export function fileImageType(name: string): { extension: string; contentType: string } {
+	const extension = extensionOf(name) || "jpg";
+	return { extension, contentType: imageTypeFromExtension(extension) ?? "image/jpeg" };
+}
+
+/** The extension to store an image type under: its subtype, with jpeg as "jpg" ("image/png" → "png"). */
+export function extensionForImageType(type: string): string {
+	const subtype = type.split("/")[1]?.split(";")[0].trim().toLowerCase() || "jpg";
+	return subtype === "jpeg" ? "jpg" : subtype;
+}

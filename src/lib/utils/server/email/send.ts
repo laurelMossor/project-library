@@ -8,6 +8,8 @@ import { render } from "@react-email/components";
 import type { ReactElement } from "react";
 import { getFromAddress, getResendClient } from "./client";
 import { logAction } from "@/lib/utils/server/log";
+import { chunk } from "@/lib/utils/chunk";
+import { EMAIL_BATCH_LIMIT } from "@/lib/const/email";
 
 export interface SendEmailArgs {
 	to: string;
@@ -49,24 +51,17 @@ export async function sendEmail({ to, subject, react }: SendEmailArgs): Promise<
 		if (error) {
 			// Provider rejected the send (bad address, domain not verified, etc.)
 			console.error("sendEmail: Resend returned an error", error);
-			logAction("email.send_failed", undefined, { to, subject, error: error.message });
-			// TODO: route to richer alerting (e.g. Sentry) once observability lands.
+			recordSendFailure({ to, subject }, error.message);
 			return { ok: false, error: error.message };
 		}
 
 		return { ok: true };
 	} catch (err) {
 		// Network/transport failure or unexpected throw.
-		const message = err instanceof Error ? err.message : String(err);
 		console.error("sendEmail: unexpected failure", err);
-		logAction("email.send_failed", undefined, { to, subject, error: message });
-		// TODO: route to richer alerting (e.g. Sentry) once observability lands.
-		return { ok: false, error: message };
+		return { ok: false, error: recordSendFailure({ to, subject }, err) };
 	}
 }
-
-/** Resend's batch API takes at most 100 emails per call. */
-const BATCH_LIMIT = 100;
 
 /**
  * Send several distinct emails through Resend's batch API, so a burst — e.g. a page admin's
@@ -88,25 +83,32 @@ export async function sendEmailBatch(emails: SendEmailArgs[]): Promise<SendEmail
 
 	const from = getFromAddress();
 	let firstError: string | null = null;
-	for (let i = 0; i < rendered.length; i += BATCH_LIMIT) {
-		const chunk = rendered.slice(i, i + BATCH_LIMIT);
+	for (const batch of chunk(rendered, EMAIL_BATCH_LIMIT)) {
 		try {
 			const { error } = await resend.batch.send(
-				chunk.map(({ to, subject, react, text }) => ({ from, to, subject, react, text })),
+				batch.map(({ to, subject, react, text }) => ({ from, to, subject, react, text })),
 			);
 			if (error) {
 				console.error("sendEmailBatch: Resend returned an error", error);
-				logAction("email.send_failed", undefined, { count: chunk.length, error: error.message });
-				firstError ??= error.message;
+				// Log every failed chunk; `??=` alone would skip the log once one is set.
+				const message = recordSendFailure({ count: batch.length }, error.message);
+				firstError ??= message;
 			}
 		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
 			console.error("sendEmailBatch: unexpected failure", err);
-			logAction("email.send_failed", undefined, { count: chunk.length, error: message });
+			const message = recordSendFailure({ count: batch.length }, err);
 			firstError ??= message;
 		}
 	}
 	return firstError ? { ok: false, error: firstError } : { ok: true };
+}
+
+/** Log a failed send (one email's to/subject, or a batch's count) and return its message. */
+function recordSendFailure(meta: Record<string, unknown>, err: unknown): string {
+	const message = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+	// TODO: route to richer alerting (e.g. Sentry) once observability lands.
+	logAction("email.send_failed", undefined, { ...meta, error: message });
+	return message;
 }
 
 function logDevEmail(to: string, subject: string, text: string) {

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { POST_NEW } from "@/lib/const/routes";
+import { EXPLORE_PAGE, POST_NEW } from "@/lib/const/routes";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
@@ -15,9 +15,9 @@ export const IMAGE_NAMES = ["FIND", "DISCOVER", "BUILD", "CONTRIBUTE"] as const;
 //   POST_NEW - create a new post
 
 export const IMAGE_PATHS: Record<typeof IMAGE_NAMES[number], string> = {
-	FIND: "/explore?type=event&sort=newest&view=map&tags=improv",
-	DISCOVER: "/explore?sort=newest",
-	BUILD: "/explore?sort=oldest",
+	FIND: `${EXPLORE_PAGE}?type=event&sort=newest&view=map&tags=improv`,
+	DISCOVER: `${EXPLORE_PAGE}?sort=newest`,
+	BUILD: `${EXPLORE_PAGE}?sort=oldest`,
 	CONTRIBUTE: POST_NEW,
 };
 

@@ -117,6 +117,20 @@ describe("sendEmailBatch", () => {
 		expect(send).toHaveBeenCalledTimes(2);
 	});
 
+	test("every failed chunk is logged, and the first error comes back", async () => {
+		const send = vi.fn()
+			.mockResolvedValueOnce({ error: { message: "rate limited" } })
+			.mockResolvedValueOnce({ error: null })
+			.mockResolvedValueOnce({ error: { message: "quota" } });
+		getResendClient.mockReturnValue({ batch: { send } });
+		const many = Array.from({ length: 250 }, (_, i) => ({ to: `p${i}@x.com`, subject: "S", react: dummyReact }));
+
+		expect(await sendEmailBatch(many)).toEqual({ ok: false, error: "rate limited" });
+		expect(logAction).toHaveBeenCalledTimes(2);
+		expect(logAction).toHaveBeenNthCalledWith(1, "email.send_failed", undefined, { count: 100, error: "rate limited" });
+		expect(logAction).toHaveBeenNthCalledWith(2, "email.send_failed", undefined, { count: 50, error: "quota" });
+	});
+
 	test("dev fallback logs each email instead of sending", async () => {
 		getResendClient.mockReturnValue(null);
 		expect(await sendEmailBatch(two)).toEqual({ ok: true });

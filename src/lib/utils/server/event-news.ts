@@ -12,10 +12,11 @@ import { absoluteUrl } from "./url";
 import { API_EVENT_CALENDAR_WITH_TOKEN, EVENT_DETAIL } from "@/lib/const/routes";
 import { signCalendarToken } from "./signed-token";
 import { rsvpManageLink } from "./rsvp-access";
-import { formatEventWhen, hasEnded, REMINDER_WINDOW_MS } from "@/lib/utils/event-time";
+import { DEFAULT_EVENT_TIMEZONE, eventOpenState, formatEventWhen, REMINDER_WINDOW_MS } from "@/lib/utils/event-time";
 import { eventEmailSelect } from "./fields";
-import { googleCalendarUrl } from "@/lib/utils/event-calendar";
-import { DEFAULT_EVENT_TIMEZONE } from "@/lib/utils/datetime";
+import { speakerRef } from "./content-placement";
+import type { PromotedRsvp } from "./rsvp";
+import { eventCalendarFields, googleCalendarUrl } from "@/lib/utils/event-calendar";
 import { AUDIENCE_RSVP_STATUSES, type EventAudience } from "@/lib/const/rsvp";
 import type { EventEmailKind, EventEmailProps } from "./email/templates/EventEmail";
 
@@ -71,7 +72,7 @@ export function eventEmailFor(
 	const tz = event.eventTimezone || DEFAULT_EVENT_TIMEZONE;
 	const signed = rsvp.userId ? null : absoluteUrl(rsvpManageLink(event.id, rsvp.id));
 	const eventUrl = signed ?? absoluteUrl(EVENT_DETAIL(event.id));
-	const open = !event.cancelledAt && !hasEnded(event.eventDateTime, event.eventEndDateTime);
+	const open = eventOpenState(event) === "open";
 	const calendar = open && rsvp.status !== "CANT_MAKE_IT" && rsvp.status !== "WAITLIST";
 	const calendarToken = calendar ? signCalendarToken(event.id) : null;
 	const named = kind === "confirmation" || kind === "spot_opened";
@@ -87,13 +88,7 @@ export function eventEmailFor(
 		body: extra?.body ?? null,
 		waitlistPosition: extra?.waitlistPosition,
 		googleUrl: calendar
-			? googleCalendarUrl({
-				title,
-				location: event.location,
-				start: event.eventDateTime,
-				end: event.eventEndDateTime,
-				url: absoluteUrl(EVENT_DETAIL(event.id)),
-			})
+			? googleCalendarUrl(eventCalendarFields(event, absoluteUrl(EVENT_DETAIL(event.id))))
 			: null,
 		icsUrl: calendarToken ? absoluteUrl(API_EVENT_CALENDAR_WITH_TOKEN(event.id, calendarToken)) : null,
 		manageUrl: open ? signed : null,
@@ -157,14 +152,64 @@ export async function notifyEventAttendees(
 		if (anonymous.length === 0) return;
 
 		const body = extra?.body;
-		after(async () => {
-			const sent = await sendEventEmails(anonymous.map((rsvp) => eventEmailFor(news.kind, event, rsvp, { body })));
-			if (!sent.ok) {
-				logAction("event.news_email_failed", undefined, { eventId, action, error: sent.error });
-			}
-		});
+		sendEventEmailsAfter(
+			async () => anonymous.map((rsvp) => eventEmailFor(news.kind, event, rsvp, { body })),
+			{ key: "event.news_email_failed", meta: { eventId, action } },
+		);
 	} catch (err) {
 		logAction("event.news_failed", undefined, { eventId, action, error: String(err) });
+	}
+}
+
+/**
+ * After the response: build the emails, then send them. A failed send is logged under `log.key`
+ * with `log.meta` and the error. The one copy of send-and-log for event emails. Never throws.
+ */
+export function sendEventEmailsAfter(
+	build: () => Promise<(EventEmailProps & { to: string })[]>,
+	log: { key: string; meta: Record<string, unknown> },
+): void {
+	after(async () => {
+		try {
+			const emails = await build();
+			if (emails.length === 0) return;
+			const sent = await sendEventEmails(emails);
+			if (!sent.ok) logAction(log.key, undefined, { ...log.meta, error: sent.error });
+		} catch (err) {
+			logAction(log.key, undefined, { ...log.meta, error: String(err) });
+		}
+	});
+}
+
+/** Someone is now Going: the hosts hear it, from the person (or the guest's name). */
+export async function notifyGoing(eventId: string, rsvp: { userId: string | null; name: string }): Promise<void> {
+	const actor: ActorRef = rsvp.userId ? { type: "USER", id: rsvp.userId } : { type: "ANON", label: rsvp.name };
+	await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
+}
+
+/**
+ * Waitlisted people moved up: a member gets a bell, a guest an email, then the hosts hear they're
+ * Going. No one acted, so the bell speaks as the event (its page, or its owner), unlike `eventActor`.
+ */
+export async function notifySpotOpened(
+	event: { id: string; userId: string; asPageId: string | null },
+	promoted: PromotedRsvp[],
+): Promise<void> {
+	for (const row of promoted) {
+		if (row.userId) {
+			await emitActivity(
+				"rsvp.spot_opened",
+				speakerRef(event.userId, event.asPageId),
+				{ type: "USER", id: row.userId },
+				{ type: NotificationObject.EVENT, id: event.id },
+			);
+		} else {
+			sendEventEmailsAfter(async () => {
+				const full = await prisma.event.findUnique({ where: { id: event.id }, select: eventEmailSelect });
+				return full ? [eventEmailFor("spot_opened", full, { ...row, status: "GOING" })] : [];
+			}, { key: "event.spot_opened_email_failed", meta: { eventId: event.id, rsvpId: row.id } });
+		}
+		await notifyGoing(event.id, row);
 	}
 }
 

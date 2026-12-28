@@ -13,9 +13,7 @@ function renderField(props: Partial<ComponentProps<typeof VisibilityField>> = {}
 			<VisibilityField
 				profileSectionTitle="Profile Visibility"
 				contentSectionTitle="Content Visibility"
-				initialProfileVisibility="PUBLIC"
-				initialContentVisibility="LISTED"
-				profile={{ type: "USER", name: "Sam" }}
+				profile={{ type: "USER", name: "Sam", profileVisibility: "PUBLIC", contentVisibility: "LISTED" }}
 				{...props}
 			/>
 		</InlineEditSession>,
@@ -80,7 +78,7 @@ describe("VisibilityField", () => {
 	});
 
 	test("a private profile has one content option, Followers only", () => {
-		renderField({ initialProfileVisibility: "PRIVATE", initialContentVisibility: "FOLLOWERS_ONLY" });
+		renderField({ profile: { type: "USER", name: "Sam", profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" } });
 		expect(document.querySelectorAll('input[name="contentVisibility"]')).toHaveLength(1);
 		expect(screen.getByText("Followers only")).toBeTruthy();
 	});

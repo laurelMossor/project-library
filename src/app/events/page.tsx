@@ -9,6 +9,7 @@ import { getViewerContext, profileRef } from "@/lib/utils/server/visibility";
 import { getActingIdentity } from "@/lib/utils/server/session";
 import { getMyEvents } from "@/lib/utils/server/event";
 import { EVENTS, LOGIN_WITH_CALLBACK } from "@/lib/const/routes";
+import { firstTabWithEvents } from "@/lib/utils/my-events";
 
 export const metadata = { title: "Events" };
 
@@ -18,7 +19,7 @@ export default async function EventsPage() {
 	const profile = profileRef(viewer);
 	const mine = profile ? await getMyEvents(viewer) : null;
 	const entity = identity.activePage ?? identity.currentUser;
-	const hasMine = !!mine && Object.values(mine).some((list) => list.length > 0);
+	const hasMine = !!mine && firstTabWithEvents(mine, !viewer.actingPageId) !== null;
 
 	return (
 		<PageLayout>
@@ -37,7 +38,6 @@ export default async function EventsPage() {
 							guestTabs={!viewer.actingPageId}
 							profileKey={`${profile.type}:${profile.id}`}
 							entity={entity}
-							role={identity.activePage?.role ?? null}
 						/>
 					) : (
 						<p className="text-sm text-warm-grey">

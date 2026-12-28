@@ -14,6 +14,7 @@
 import fs from "fs";
 import path from "path";
 import { getSupabaseClient } from "./supabase";
+import { extensionForImageType } from "../image-type";
 
 const BUCKET_NAME = "uploads";
 // const USE_SIGNED_URLS = false;
@@ -61,19 +62,15 @@ function buildFilepath(folder: string, extension: string): string {
 	return folder ? `${folder}/${filename}` : filename;
 }
 
-/** Turn a File into ImageBytes (buffer + type + extension) for the shared upload core. */
-async function fileToImageBytes(file: File): Promise<ImageBytes> {
-	return {
-		buffer: Buffer.from(await file.arrayBuffer()),
-		contentType: file.type,
-		extension: file.name.split(".").pop()?.toLowerCase() || "jpg",
-	};
+/** A checked File's bytes for `storeImage`. Its type (already checked) sets the extension; the name is ignored. */
+export async function fileToImageBytes(file: File): Promise<ImageBytes> {
+	return { buffer: Buffer.from(await file.arrayBuffer()), contentType: file.type, extension: extensionForImageType(file.type) };
 }
 
 /**
  * Choose the right storage backend for raw bytes: Supabase in prod (NEXT_PUBLIC_SUPABASE_URL
- * set), local `public/uploads/` in dev. This is the one place callers (upload route, Telegram
- * webhook) go through, so the dev/prod branch isn't restated per call site.
+ * set), local `public/uploads/` in dev, so the dev/prod branch isn't restated per caller. Callers
+ * go through `storeImage` (image-attachment.ts), which also records the Image row.
  */
 export async function storeImageBytes(
 	bytes: ImageBytes,
@@ -84,30 +81,14 @@ export async function storeImageBytes(
 		: uploadBufferLocally(bytes, folder);
 }
 
-/**
- * Upload an image file to Supabase storage
- * @param file - The file to upload
- * @param folder - Optional folder path within the bucket (e.g., "projects", "profiles")
- * @returns The public URL of the uploaded image
- */
-export async function uploadImage(
-	file: File,
-	folder: string = "user-uploads"
-): Promise<UploadImageResult> {
-	return uploadImageBuffer(await fileToImageBytes(file), folder);
-}
-
-/**
- * Upload raw image bytes to Supabase storage. Shared core behind `uploadImage` (File) and
- * the Telegram webhook (bytes fetched from `getFile`), so both go through one upload path.
- */
-export async function uploadImageBuffer(
+/** Upload image bytes to Supabase storage. Reached only through `storeImageBytes`. */
+async function uploadImageBuffer(
 	{ buffer, contentType, extension }: ImageBytes,
 	folder: string = "user-uploads"
 ): Promise<UploadImageResult> {
 	try {
 		const debug = process.env.DEBUG_UPLOADS === "true";
-		const filepath = buildFilepath(folder, extension || "jpg");
+		const filepath = buildFilepath(folder, extension ?? "");
 
 		// Helpful when debugging: shows the exact REST URLs being used.
 		// Upload uses POST `${SUPABASE_URL}/storage/v1/object/<bucket>/<path>` (no /public/ in upload endpoint)
@@ -276,23 +257,15 @@ export async function deleteImage(
 }
 
 /**
- * Upload an image to the local filesystem (dev only).
- * Files are written to public/uploads/{folder}/ and served as static assets at /uploads/{folder}/filename.
+ * Dev only: write the bytes to public/uploads/{folder}/, served as static files at /uploads/{folder}/.
+ * Reached only through `storeImageBytes`.
  */
-export async function uploadImageLocally(
-	file: File,
-	folder: string = "user-uploads"
-): Promise<UploadImageResult> {
-	return uploadBufferLocally(await fileToImageBytes(file), folder);
-}
-
-/** Local-filesystem variant of `uploadImageBuffer` (dev only). Shared core behind both File and byte callers. */
-export async function uploadBufferLocally(
+async function uploadBufferLocally(
 	{ buffer, extension }: ImageBytes,
 	folder: string = "user-uploads"
 ): Promise<UploadImageResult> {
 	try {
-		const filepath = buildFilepath(folder, extension || "jpg");
+		const filepath = buildFilepath(folder, extension ?? "");
 		const uploadsDir = path.join(process.cwd(), "public", "uploads", folder);
 		fs.mkdirSync(uploadsDir, { recursive: true });
 

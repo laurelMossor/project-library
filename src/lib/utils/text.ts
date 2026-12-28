@@ -3,6 +3,11 @@ export const truncateText = (text: string, maxLength: number = 150) => {
     return text.substring(0, maxLength) + "...";
 };
 
+/** Tags as stored: each one trimmed, blanks dropped. Missing tags are an empty list. */
+export function cleanTags(tags: readonly unknown[] | null | undefined): string[] {
+	return (tags ?? []).map((tag) => String(tag).trim()).filter(Boolean);
+}
+
 /**
  * Normalize a tag/topic for display: capitalize the first letter of each word only
  * if it's lowercase, leaving all other characters untouched so intentional caps are

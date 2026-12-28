@@ -16,7 +16,8 @@ import { isReservedHandle } from "@/lib/const/reserved-handles";
 import { DomainError } from "./domain-error";
 import { createPage } from "./page";
 import { generateUniqueHandle, isHandleTaken } from "./handle";
-import { contentVisibilityToSave, pickProfileFields, validateProfileFields } from "./profile-update";
+import { pickProfileFields, validateProfileFields } from "./profile-update";
+import { contentVisibilityToSave, NEW_PROFILE_VISIBILITY } from "@/lib/const/content-visibility";
 import { logAction } from "./log";
 
 /** Prisma P2002 `meta.target`, or null when this error is not a unique violation. */
@@ -54,7 +55,7 @@ export async function createPageFromInput(userId: string, data: PageCreateInput)
 	// createPage stores PUBLIC + LISTED when a field is omitted. A private profile can't be Listed.
 	const contentToSave = profileVisibility !== undefined || contentVisibility !== undefined
 		? contentVisibilityToSave(
-			{ profileVisibility: "PUBLIC", contentVisibility: "LISTED" },
+			NEW_PROFILE_VISIBILITY,
 			{ profileVisibility, contentVisibility },
 		)
 		: contentVisibility;

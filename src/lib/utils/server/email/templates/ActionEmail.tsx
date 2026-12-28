@@ -1,5 +1,5 @@
 import { Button, Heading, Link, Text } from "@react-email/components";
-import { Layout, brand, headingStyle } from "./Layout";
+import { Layout, brand, headingStyle, linkStyle, mutedStyle, textStyle } from "./Layout";
 
 // Shared shape for "click this button to do a thing" transactional emails
 // (verify email, reset password). The two flows differ only in copy + expiry,
@@ -50,12 +50,7 @@ export function ActionEmail({
 	);
 }
 
-const text: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "15px",
-	lineHeight: "22px",
-	margin: "0 0 24px",
-};
+const text: React.CSSProperties = { ...textStyle, margin: "0 0 24px" };
 
 const button: React.CSSProperties = {
 	backgroundColor: brand.mossGreen,
@@ -68,15 +63,6 @@ const button: React.CSSProperties = {
 	display: "inline-block",
 };
 
-const muted: React.CSSProperties = {
-	color: brand.mistyForest,
-	fontSize: "13px",
-	lineHeight: "19px",
-	margin: "24px 0 6px",
-};
+const muted: React.CSSProperties = { ...mutedStyle, margin: "24px 0 6px" };
 
-const link: React.CSSProperties = {
-	color: brand.mossGreen,
-	fontSize: "13px",
-	wordBreak: "break-all",
-};
+const link: React.CSSProperties = { ...linkStyle, fontSize: "13px", wordBreak: "break-all" };

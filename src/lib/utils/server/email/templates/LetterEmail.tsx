@@ -1,5 +1,5 @@
 import { Link, Text } from "@react-email/components";
-import { Layout, brand } from "./Layout";
+import { Layout, brand, linkStyle, mutedStyle, textStyle } from "./Layout";
 
 // Shared shape for "a note from a person" emails (signup invites, page invites). No heading,
 // no button, link written into the sentence: big CTA buttons and marketing-style headings are
@@ -55,12 +55,7 @@ export function LetterEmail({
 	);
 }
 
-const text: React.CSSProperties = {
-	color: brand.richBrown,
-	fontSize: "15px",
-	lineHeight: "22px",
-	margin: "0 0 16px",
-};
+const text: React.CSSProperties = { ...textStyle, margin: "0 0 16px" };
 
 const quoteStyle: React.CSSProperties = {
 	...text,
@@ -69,14 +64,6 @@ const quoteStyle: React.CSSProperties = {
 	whiteSpace: "pre-wrap",
 };
 
-const link: React.CSSProperties = {
-	color: brand.mossGreen,
-	wordBreak: "break-all",
-};
+const link: React.CSSProperties = { ...linkStyle, wordBreak: "break-all" };
 
-const muted: React.CSSProperties = {
-	color: brand.mistyForest,
-	fontSize: "13px",
-	lineHeight: "19px",
-	margin: "0 0 16px",
-};
+const muted: React.CSSProperties = { ...mutedStyle, margin: "0 0 16px" };

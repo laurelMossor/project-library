@@ -53,6 +53,11 @@ export function formatRole(role: string | null | undefined): string {
 	return role.charAt(0).toUpperCase() + role.slice(1).toLowerCase();
 }
 
+/** The badge beside whoever you're acting as: "Me" for yourself, your role on a page. */
+export function identityBadge(isPage: boolean, role: string | null | undefined): string | undefined {
+	return isPage ? formatRole(role) || undefined : "Me";
+}
+
 /**
  * Roles an admin may invite, given the page's membership policy.
  * CLOSED → ADMIN/EDITOR only (the page has no members). Any other policy → all three.

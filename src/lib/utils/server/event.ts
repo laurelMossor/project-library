@@ -11,6 +11,7 @@ import {
 	canEditContent,
 	canModerateContent,
 	eventAuthority,
+	getEventHostUserIds,
 	getResourcePermissions,
 	getUserPermission,
 	grantPermission,
@@ -21,12 +22,12 @@ import {
 } from "./permission";
 import { canPostToPage } from "@/lib/const/roles";
 import { inviteLink } from "./rsvp-access";
-import { resolveContentPlacement } from "./content-placement";
-import { LIVE_EVENT_INVITE } from "./fields";
+import { profilePostedOn, resolveContentPlacement } from "./content-placement";
+import { eventLifecycleFields, LIVE_EVENT_INVITE } from "./fields";
 import { createPost } from "./post";
-import { lockEventRsvps } from "./rsvp";
+import { lockEventRsvps, promoteAfterCapacityChange } from "./rsvp";
 import { notifyEventAttendees, notifyEventPeople } from "./event-news";
-import { eventNoticeWorthyChange, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { eventNoticeWorthyChange, eventOpenState, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder, type EventOpenState } from "@/lib/utils/event-time";
 import { absoluteUrl } from "./url";
 import { after } from "next/server";
 import { sendEventInviteEmails } from "./email/emails";
@@ -37,16 +38,19 @@ import { eventHasContent } from "@/lib/utils/content";
 import { sortCollectionItemsByDate } from "@/lib/utils/collection";
 import { isDeepStrictEqual } from "node:util";
 import { removeStoragePaths } from "./storage";
-import { isValidCoordinate, isValidTimezone, normalizeEmail, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
+import { isValidCoordinate, isValidTimezone, normalizeEmail, parseNumber, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
+import { cleanTags } from "@/lib/utils/text";
 import { logAction } from "./log";
-import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery, publicPageEmbedFields, toCollectionMeta } from "./fields";
+import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery, toCollectionMeta } from "./fields";
 import { publicUserEmbedFields } from "./user";
 import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
-import { decideContentChange, parseContentChange, profilePostedOn, saveContentChange, type ContentItem, type EventText } from "./content-changes";
+import { collectionOf, eventsOnExplore, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo, withCanEdit } from "./visibility";
+import { contentSearchClauses } from "./search";
+import type { ListPaging } from "@/lib/utils/paging";
+import { decideContentChange, parseContentChange, saveContentChange, type ContentItem, type EventText } from "./content-changes";
 import type { EntityRef } from "./activity";
 import { withCanPin } from "./pin";
 import type { Prisma } from "@prisma/client";
@@ -89,7 +93,19 @@ export async function getEvents(profile: EntityRef, viewer: ViewerContext): Prom
 		orderBy: { createdAt: "desc" },
 	});
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(await toCollectionEvents(events), viewer.userId, scope, viewer);
+	return withCanEdit(await withCanPin(await toCollectionEvents(events), viewer.userId, scope), viewer, "event");
+}
+
+/** Explore's events, soonest first, a page at a time. */
+export async function listExploreEvents({ search, limit, offset }: ListPaging): Promise<EventItem[]> {
+	const events = await prisma.event.findMany({
+		where: { AND: [eventsOnExplore(), ...contentSearchClauses(search)] },
+		select: eventCollectionFields,
+		orderBy: { eventDateTime: "asc" },
+		take: limit,
+		...(offset !== undefined ? { skip: offset } : {}),
+	});
+	return toCollectionEvents(events);
 }
 
 /**
@@ -157,16 +173,10 @@ export async function getMyEvents(viewer: ViewerContext, now = new Date()): Prom
 	};
 }
 
-function parseNumber(value: unknown): number | null {
-	if (typeof value === "number" && Number.isFinite(value)) return value;
-	if (typeof value === "string") {
-		const parsed = Number(value);
-		return Number.isFinite(parsed) ? parsed : null;
-	}
-	return null;
-}
-
-/** The end as sent: none when blank. A bad date stays an invalid Date for `validateEventTimes` to refuse. */
+/**
+ * The end as sent: none when blank. A bad date stays an invalid Date for `validateEventTimes` to refuse.
+ * A save reads a blank end differently (content-changes.ts `normalizeEventText`): it sends null to clear.
+ */
 function parseEndDate(value: EventCreateData["eventEndDateTime"]): Date | null {
 	if (value === undefined || value === null || value === "") return null;
 	return value instanceof Date ? value : new Date(value);
@@ -181,7 +191,7 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 	const { title, content, eventDateTime, eventEndDateTime, eventTimezone, location, latitude, longitude, tags, topics, isDraft, pageId, asPageId, showOnAuthorProfile } = data;
 
 	const placement = await resolveContentPlacement(userId, { asPageId, pageId, showOnAuthorProfile });
-	const cleanTags = tags?.map((tag) => String(tag).trim()).filter(Boolean) ?? [];
+	const storedTags = cleanTags(tags);
 	const parsedLatitude = parseNumber(latitude);
 	const parsedLongitude = parseNumber(longitude);
 	const parsedEnd = parseEndDate(eventEndDateTime);
@@ -205,15 +215,8 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 		const parsedDateTime = eventDateTime ? new Date(eventDateTime) : null;
 		if (!parsedDateTime || isNaN(parsedDateTime.getTime())) throw new DomainError("Event date is required and must be valid");
 		const validation = validateEventPublishable({
-			title: title ?? "",
-			content: content ?? "",
-			eventDateTime: parsedDateTime,
-			eventEndDateTime: parsedEnd,
-			eventTimezone: eventTimezone ?? undefined,
-			location: location ?? "",
-			latitude: parsedLatitude ?? undefined,
-			longitude: parsedLongitude ?? undefined,
-			tags: cleanTags,
+			title, content, eventDateTime: parsedDateTime, eventEndDateTime: parsedEnd, eventTimezone, location,
+			latitude: parsedLatitude, longitude: parsedLongitude, tags: storedTags,
 		});
 		if (!validation.valid) throw new DomainError(validation.error ?? "Invalid event data");
 		fields = { title: (title ?? "").trim(), content: (content ?? "").trim(), eventDateTime: parsedDateTime, location: (location ?? "").trim() };
@@ -236,7 +239,7 @@ export async function createEvent(userId: string, data: EventCreateData): Promis
 				eventTimezone: eventTimezone || null,
 				latitude: parsedLatitude,
 				longitude: parsedLongitude,
-				tags: cleanTags,
+				tags: storedTags,
 				topics: Array.isArray(topics) ? topics : [],
 				contentVisibility,
 				status: isDraft ? "DRAFT" : "PUBLISHED",
@@ -303,17 +306,20 @@ export async function updateEvent(viewer: ViewerContext & { userId: string }, id
 			&& isDeepStrictEqual(current.text, next.text);
 		if (!pinOnly) throw new DomainError("This event was cancelled");
 	}
-	await saveContentChange(current, next, viewer.userId);
+	const { published } = await saveContentChange(current, next, viewer.userId);
+	// Invites added while it was a draft go out now (§5.7).
+	if (published) await sendPendingEventInvites(id);
 
 	const start = current.text.eventDateTime;
-	const live = current.status === "PUBLISHED"
-		&& !current.cancelledAt
-		&& !!start
-		&& !hasEnded(start, current.text.eventEndDateTime);
+	const live = !!start && eventOpenState({
+		status: current.status,
+		cancelledAt: current.cancelledAt,
+		eventDateTime: start,
+		eventEndDateTime: current.text.eventEndDateTime,
+	}) === "open";
 	const beforeCap = current.text.capacity ?? null;
 	const afterCap = next.text.capacity !== undefined ? next.text.capacity : beforeCap;
 	if ((beforeCap != null && (afterCap == null || afterCap > beforeCap))) {
-		const { promoteAfterCapacityChange } = await import("./rsvp");
 		await promoteAfterCapacityChange(id);
 	}
 
@@ -334,7 +340,8 @@ export async function updateEvent(viewer: ViewerContext & { userId: string }, id
 
 /**
  * Post a published update on a published, uncancelled event. Hosts (and whoever may edit the
- * event). The update is always in its author's own voice (§5.5); `createPost` places it.
+ * event). The update is always in its author's own voice (§5.5). `createPost` checks the
+ * content, the event's state, and who may post; this only keeps a hidden event a 404.
  * Notifies attendees after the save.
  */
 export async function createEventUpdate(
@@ -342,32 +349,31 @@ export async function createEventUpdate(
 	eventId: string,
 	input: { content: string; title?: string },
 ) {
-	await requireHostedEvent(viewer, eventId, "You can only add updates to your own events");
-	const content = input.content?.trim() ?? "";
-	if (!content) throw new DomainError("Content is required and cannot be empty");
-	const post = await createPost(viewer.userId, { eventId, content, title: input.title });
-	await notifyEventAttendees("event.update", eventId, viewer.userId, { body: content });
+	if (!(await requireViewableEvent(eventId, viewer))) throw new DomainError("Event not found", "not_found");
+	const post = await createPost(viewer.userId, { eventId, content: input.content, title: input.title });
+	await notifyEventAttendees("event.update", eventId, viewer.userId, { body: post.content });
 	return post;
 }
+
+const CANCEL_REFUSAL: Record<Exclude<EventOpenState, "open">, string> = {
+	unpublished: "Only a published event can be cancelled",
+	cancelled: "This event is already cancelled",
+	ended: "This event has ended",
+};
 
 /**
  * Cancel a published event. Final. Hosts and moderators of the page it's posted to.
  */
 export async function cancelEvent(viewer: ViewerContext & { userId: string }, id: string): Promise<void> {
-	const existing = await requireViewableEvent(id, viewer);
-	if (!existing) throw new DomainError("Event not found", "not_found");
-	if (!(await canModerateContent(viewer.userId, eventAuthority(existing)))) {
-		throw new DomainError("You can only cancel events you can moderate", "forbidden");
-	}
+	await requireEventAuthority(viewer, id, "moderate", "You can only cancel events you can moderate");
 	await prisma.$transaction(async (tx) => {
 		await lockEventRsvps(id, tx);
 		const row = await tx.event.findUnique({
 			where: { id },
-			select: { status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+			select: eventLifecycleFields,
 		});
-		if (!row || row.status !== "PUBLISHED") throw new DomainError("Only a published event can be cancelled");
-		if (row.cancelledAt) throw new DomainError("This event is already cancelled");
-		if (hasEnded(row.eventDateTime, row.eventEndDateTime)) throw new DomainError("This event has ended");
+		const state = row ? eventOpenState(row) : "unpublished";
+		if (state !== "open") throw new DomainError(CANCEL_REFUSAL[state]);
 		await tx.event.update({ where: { id }, data: { cancelledAt: new Date() } });
 	});
 	await notifyEventAttendees("event.cancelled", id, viewer.userId);
@@ -376,11 +382,7 @@ export async function cancelEvent(viewer: ViewerContext & { userId: string }, id
 
 /** Delete an event as the viewer: not viewable → not_found, then moderation rights; then its photo blobs. */
 export async function removeEvent(viewer: ViewerContext & { userId: string }, id: string): Promise<void> {
-	const existing = await requireViewableEvent(id, viewer);
-	if (!existing) throw new DomainError("Event not found", "not_found");
-	if (!(await canModerateContent(viewer.userId, eventAuthority(existing)))) {
-		throw new DomainError("You can only delete your own events", "forbidden");
-	}
+	await requireEventAuthority(viewer, id, "moderate", "You can only delete your own events");
 	await removeStoragePaths(await deleteEvent(id));
 }
 
@@ -420,7 +422,7 @@ export async function eventsNeedingCancel(eventIds: string[], tx: Prisma.Transac
 	const [events, counts] = await Promise.all([
 		tx.event.findMany({
 			where: { id: { in: eventIds } },
-			select: { id: true, status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+			select: { id: true, ...eventLifecycleFields },
 		}),
 		tx.rsvp.groupBy({
 			by: ["eventId"],
@@ -430,24 +432,27 @@ export async function eventsNeedingCancel(eventIds: string[], tx: Prisma.Transac
 	]);
 	const byEvent = new Map(counts.map((row) => [row.eventId, row._count._all]));
 	return events
-		.filter((event) => needsCancelBeforeDelete({ ...event, attendeeCount: byEvent.get(event.id) ?? 0 }))
+		.filter((event) => needsCancelBeforeDelete(eventOpenState(event), byEvent.get(event.id) ?? 0))
 		.map((event) => event.id);
 }
 
 /**
- * Openable to this viewer, and they may act on it as a host. Missing / hidden → not_found (never 403).
- * Then the edit check, so a visible event they don't host is still forbidden.
+ * Openable to this viewer, then the right they need: `edit` (its hosts and the editors where it
+ * lives) or `moderate` (they, plus the page's admins and editors). Missing / hidden → not_found
+ * (never 403); visible but not theirs → forbidden with `forbidden`.
  */
-async function requireHostedEvent(
+async function requireEventAuthority(
 	viewer: ViewerContext & { userId: string },
 	eventId: string,
+	need: "edit" | "moderate",
 	forbidden: string,
 ) {
 	const event = await requireViewableEvent(eventId, viewer);
 	if (!event) throw new DomainError("Event not found", "not_found");
-	if (!(await canEditContent(viewer.userId, eventAuthority(event)))) {
-		throw new DomainError(forbidden, "forbidden");
-	}
+	const allowed = need === "edit"
+		? await canEditContent(viewer.userId, eventAuthority(event))
+		: await canModerateContent(viewer.userId, eventAuthority(event));
+	if (!allowed) throw new DomainError(forbidden, "forbidden");
 	return event;
 }
 
@@ -477,17 +482,13 @@ export async function eventSuccessor(
 	leavingUserId: string,
 	tx: Prisma.TransactionClient,
 ): Promise<string | null> {
-	const hosts = await tx.permission.findMany({
-		where: { resourceId: event.id, resourceType: ResourceType.EVENT, role: PermissionRole.HOST, userId: { not: leavingUserId } },
-		orderBy: { createdAt: "asc" },
-		select: { userId: true },
-	});
-	if (!event.pageId) return hosts[0]?.userId ?? null;
+	const hosts = (await getEventHostUserIds(event.id, tx)).filter((id) => id !== leavingUserId);
+	if (!event.pageId) return hosts[0] ?? null;
 	const page = await tx.page.findUnique({ where: { id: event.pageId }, select: { allowMemberPosts: true } });
 	if (!page) return null;
-	for (const host of hosts) {
-		const role = await getUserPermission(host.userId, event.pageId, ResourceType.PAGE, tx);
-		if (canPostToPage(role, page.allowMemberPosts)) return host.userId;
+	for (const hostId of hosts) {
+		const role = await getUserPermission(hostId, event.pageId, ResourceType.PAGE, tx);
+		if (canPostToPage(role, page.allowMemberPosts)) return hostId;
 	}
 	return null;
 }
@@ -497,7 +498,7 @@ export async function addEventHost(
 	eventId: string,
 	userId: string,
 ): Promise<void> {
-	await requireHostedEvent(viewer, eventId, "You can only add hosts to events you host");
+	await requireEventAuthority(viewer, eventId, "edit", "You can only add hosts to events you host");
 	const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
 	if (!user) throw new DomainError("Person not found", "not_found");
 	const existing = await prisma.permission.findUnique({
@@ -514,7 +515,7 @@ export async function removeEventHost(
 	eventId: string,
 	userId: string,
 ): Promise<void> {
-	await requireHostedEvent(viewer, eventId, "You can only remove hosts from events you host");
+	await requireEventAuthority(viewer, eventId, "edit", "You can only remove hosts from events you host");
 	await prisma.$transaction(async (tx) => {
 		await lockAdminChanges(eventId, ResourceType.EVENT, tx);
 		// Read the owner under the lock: another handoff may have moved it since the gate.
@@ -540,40 +541,17 @@ export async function removeEventHost(
 	logAction("event.host_removed", viewer.userId, { eventId, userId });
 }
 
+/** The event's HOST rows. Who it's posted as is the page's `contentIdentity`, not repeated here. */
 export async function listEventHosts(eventId: string): Promise<EventHostList | null> {
-	const event = await prisma.event.findUnique({
-		where: { id: eventId },
-		select: {
-			userId: true,
-			asPageId: true,
-			user: { select: publicUserEmbedFields },
-			page: { select: publicPageEmbedFields },
-		},
-	});
+	const event = await prisma.event.findUnique({ where: { id: eventId }, select: { userId: true, asPageId: true } });
 	if (!event) return null;
 	const perms = await getResourcePermissions(eventId, ResourceType.EVENT);
-	const postedAs = event.asPageId && event.page
-		? {
-			type: "PAGE" as const,
-			id: event.page.id,
-			name: event.page.name,
-			handle: event.page.handle,
-			avatarImageId: event.page.avatarImageId,
-			avatarImage: event.page.avatarImage,
-		}
-		: {
-			type: "USER" as const,
-			id: event.user.id,
-			name: event.user.displayName || event.user.handle,
-			handle: event.user.handle,
-			avatarImageId: event.user.avatarImageId,
-			avatarImage: event.user.avatarImage,
-		};
+	// Posted as the person: they show as the voice, so their own HOST row isn't listed twice.
 	const extraUserId = event.asPageId ? null : event.userId;
 	const hosts = perms
 		.filter((p) => p.userId !== extraUserId)
 		.map((p) => ({ userId: p.userId, user: p.user as CardUser, hasHostRow: true as const }));
-	return { postedAs, hosts };
+	return { hosts };
 }
 
 /** The host's invite list: live invites only. An email row shows its address, never the account it belongs to. */
@@ -611,7 +589,7 @@ export async function inviteToEvent(
 	eventId: string,
 	input: { userId?: string; email?: string },
 ): Promise<void> {
-	const event = await requireHostedEvent(viewer, eventId, "You can only invite people to events you host");
+	const event = await requireEventAuthority(viewer, eventId, "edit", "You can only invite people to events you host");
 	if (event.cancelledAt) throw new DomainError("This event was cancelled");
 
 	const userId = typeof input.userId === "string" && input.userId ? input.userId : null;
@@ -758,7 +736,7 @@ export async function removeEventInvite(
 	eventId: string,
 	inviteId: string,
 ): Promise<void> {
-	await requireHostedEvent(viewer, eventId, "You can only change invites on events you host");
+	await requireEventAuthority(viewer, eventId, "edit", "You can only change invites on events you host");
 	const cancelled = await prisma.eventInvite.updateMany({
 		where: { id: inviteId, eventId, ...LIVE_EVENT_INVITE },
 		data: { cancelledAt: new Date() },

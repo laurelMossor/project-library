@@ -1,6 +1,7 @@
 "use client";
 
-import type { ProfileElementItem, ProfileElementKind } from "@/lib/types/profile-element";
+import type { ProfileElementItem } from "@/lib/types/profile-element";
+import type { ProfileElementKind } from "@prisma/client";
 
 const PLATFORMS: Record<string, string> = {
 	"instagram.com": "Instagram",

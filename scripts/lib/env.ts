@@ -49,6 +49,8 @@ export function dbHost(connectionString: string | undefined): string | null {
 	}
 }
 
+/** A local host, or none. `new URL(...).hostname` keeps IPv6 brackets ("[::1]"), so they're dropped first. */
 export function isLocalHost(host: string | null): boolean {
-	return !host || host === "localhost" || host === "127.0.0.1" || host === "::1";
+	const bare = host?.replace(/^\[(.*)\]$/, "$1");
+	return !bare || bare === "localhost" || bare === "127.0.0.1" || bare === "::1";
 }

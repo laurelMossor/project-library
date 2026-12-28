@@ -1,6 +1,6 @@
 import { describe, test, expect, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { useFilter } from "@/lib/hooks/useFilter";
+import { DEFAULT_FILTER_STATE, useFilter, useLocalFilterState, type FilterState } from "@/lib/hooks/useFilter";
 import type { EventItem } from "@/lib/types/event";
 import type { PostCollectionItem } from "@/lib/types/post";
 import type { CollectionItem } from "@/lib/types/collection";
@@ -87,30 +87,39 @@ const ITEMS: CollectionItem[] = [
 // Tests
 // ---------------------------------------------------------------------------
 
+/** useFilter over a profile's own state, as ProfileCollectionSection uses it. */
+function renderLocal(items: CollectionItem[] = ITEMS) {
+  return renderHook(() => {
+    const store = useLocalFilterState();
+    return { store, items: useFilter(items, store) };
+  });
+}
+const withState = (over: Partial<FilterState>) => ({ state: { ...DEFAULT_FILTER_STATE, ...over }, set: vi.fn() });
+
 describe("useFilter", () => {
   test("returns all items when no filters set", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    expect(result.current.filteredItems).toHaveLength(4);
+    const { result } = renderLocal();
+    expect(result.current.items).toHaveLength(4);
   });
 
   test("filters to event type only", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    act(() => result.current.setCollectionTypeFilter("event"));
-    expect(result.current.filteredItems.every((i) => i.type === "event")).toBe(true);
-    expect(result.current.filteredItems).toHaveLength(2);
+    const { result } = renderLocal();
+    act(() => result.current.store.set({ collectionType: "event" }));
+    expect(result.current.items.every((i) => i.type === "event")).toBe(true);
+    expect(result.current.items).toHaveLength(2);
   });
 
   test("filters to post type only", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    act(() => result.current.setCollectionTypeFilter("post"));
-    expect(result.current.filteredItems.every((i) => i.type === "post")).toBe(true);
-    expect(result.current.filteredItems).toHaveLength(2);
+    const { result } = renderLocal();
+    act(() => result.current.store.set({ collectionType: "post" }));
+    expect(result.current.items.every((i) => i.type === "post")).toBe(true);
+    expect(result.current.items).toHaveLength(2);
   });
 
   test("tag filter includes only items with matching tag", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    act(() => result.current.setSelectedTags(["tech"]));
-    const ids = result.current.filteredItems.map((i) => i.id);
+    const { result } = renderLocal();
+    act(() => result.current.store.set({ tags: ["tech"] }));
+    const ids = result.current.items.map((i) => i.id);
     expect(ids).toContain("ev1");
     expect(ids).toContain("p1");
     expect(ids).not.toContain("ev2");
@@ -120,54 +129,34 @@ describe("useFilter", () => {
   // "All" tab sorts by createdAt for all items.
   // Newest order: ev1(Jun), p1(May), ev2(Apr), p2(Mar)
   test("sort newest orders by display date descending", () => {
-    const { result } = renderHook(() => useFilter(ITEMS, { sort: "newest" }));
-    expect(result.current.filteredItems.map((i) => i.id)).toEqual(["ev1", "p1", "ev2", "p2"]);
+    const { result } = renderLocal();
+    expect(result.current.items.map((i) => i.id)).toEqual(["ev1", "p1", "ev2", "p2"]);
   });
 
   test("sort oldest orders by display date ascending", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    act(() => result.current.setSort("oldest"));
-    expect(result.current.filteredItems.map((i) => i.id)).toEqual(["p2", "ev2", "p1", "ev1"]);
+    const { result } = renderLocal();
+    act(() => result.current.store.set({ sort: "oldest" }));
+    expect(result.current.items.map((i) => i.id)).toEqual(["p2", "ev2", "p1", "ev1"]);
   });
 
-  test("availableTags is the deduplicated union of all item tags", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    expect(result.current.availableTags.sort()).toEqual(["art", "community", "tech"]);
-  });
-
-  test("type + tag filters compose", () => {
-    const { result } = renderHook(() => useFilter(ITEMS));
-    act(() => {
-      result.current.setCollectionTypeFilter("event");
-      result.current.setSelectedTags(["tech"]);
-    });
-    const ids = result.current.filteredItems.map((i) => i.id);
-    expect(ids).toEqual(["ev1"]);
-  });
-
-  test("initialValues.collectionType is applied on first render", () => {
-    const { result } = renderHook(() => useFilter(ITEMS, { collectionType: "post" }));
-    expect(result.current.filteredItems.every((i) => i.type === "post")).toBe(true);
+  test("type + tag filters compose, and one change keeps the others", () => {
+    const { result } = renderLocal();
+    act(() => result.current.store.set({ collectionType: "event" }));
+    act(() => result.current.store.set({ tags: ["tech"] }));
+    expect(result.current.items.map((i) => i.id)).toEqual(["ev1"]);
+    expect(result.current.store.state).toMatchObject({ collectionType: "event", tags: ["tech"], view: "grid" });
   });
 });
 
 // Explore and Events: the URL owns the filters, so the hook keeps no copy of its own.
-describe("useFilter, controlled", () => {
-  const state = { collectionType: "post" as const, sort: "newest" as const, view: "list" as const, tags: [] as string[] };
-
+describe("useFilter over a store it doesn't own", () => {
   test("shows the state it's given", () => {
-    const { result } = renderHook(() => useFilter(ITEMS, undefined, { state, set: vi.fn() }));
-    expect(result.current.view).toBe("list");
-    expect(result.current.filteredItems.every((i) => i.type === "post")).toBe(true);
+    const { result } = renderHook(() => useFilter(ITEMS, withState({ collectionType: "post" })));
+    expect(result.current.every((i) => i.type === "post")).toBe(true);
   });
 
-  test("its setters hand the change to the owner instead of changing it", () => {
-    const set = vi.fn();
-    const { result } = renderHook(() => useFilter(ITEMS, undefined, { state, set }));
-    act(() => result.current.setView("grid"));
-    act(() => result.current.setSelectedTags(["tech"]));
-    expect(set).toHaveBeenNthCalledWith(1, { view: "grid" });
-    expect(set).toHaveBeenNthCalledWith(2, { tags: ["tech"] });
-    expect(result.current.view).toBe("list");
+  test("relevance keeps the order the search returned", () => {
+    const { result } = renderHook(() => useFilter(ITEMS, withState({ sort: "relevance" })));
+    expect(result.current.map((i) => i.id)).toEqual(ITEMS.map((i) => i.id));
   });
 });

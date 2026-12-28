@@ -18,6 +18,7 @@ import { resolve } from "node:path";
 import { loadEnv } from "./lib/env";
 import { startRemoteServer, type RemoteServer } from "./lib/remote-server";
 import { checkProdAcceptsSecret, handBack } from "./lib/takeover-handback";
+import { TELEGRAM_SECRET_HEADER } from "../src/lib/const/telegram";
 import {
 	DEFAULT_ALLOWED_UPDATES,
 	WEBHOOK_PATH,
@@ -184,7 +185,7 @@ async function main() {
 				try {
 					const res = await fetch(target, {
 						method: "POST",
-						headers: { "Content-Type": "application/json", "x-telegram-bot-api-secret-token": secret },
+						headers: { "Content-Type": "application/json", [TELEGRAM_SECRET_HEADER]: secret },
 						body: JSON.stringify(update),
 						signal: AbortSignal.timeout(30_000),
 					});

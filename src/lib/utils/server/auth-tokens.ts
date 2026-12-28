@@ -23,7 +23,8 @@ export function hashToken(rawToken: string): string {
 	return createHash("sha256").update(rawToken, "utf8").digest("hex");
 }
 
-function generateRawToken(): string {
+/** A fresh random token for a link (verify, reset, invite). Store only its `hashToken`. */
+export function generateRawToken(): string {
 	return randomBytes(32).toString("base64url");
 }
 

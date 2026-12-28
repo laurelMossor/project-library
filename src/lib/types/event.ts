@@ -85,16 +85,8 @@ export type EventCreateData = Omit<EventUpdateData, "status" | "pinned" | "conte
 	isDraft?: boolean;
 };
 
-/** Posted-as identity plus the event's HOST rows. */
+/** The event's HOST rows, less the person it's posted as (they show as its voice). */
 export type EventHostList = {
-	postedAs: {
-		type: "USER" | "PAGE";
-		id: string;
-		name: string;
-		handle: string;
-		avatarImageId: string | null;
-		avatarImage: { url: string } | null;
-	};
 	hosts: { userId: string; user: CardUser; hasHostRow: true }[];
 };
 

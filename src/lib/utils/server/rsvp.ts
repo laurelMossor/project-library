@@ -1,39 +1,28 @@
 // ⚠️ SERVER-ONLY: This file uses prisma (database client)
 // Do not import this in client components! Only use in API routes, server components, or "use server" functions.
 
-import { after } from "next/server";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "./prisma";
-import { getUserById, publicUserEmbedFields } from "./user";
+import { getUserById } from "./user";
 import { DomainError } from "./domain-error";
 import type { SessionContext } from "./session";
 import { getViewerContext, requireViewableEvent, viewerFor } from "./visibility";
-import { emitActivity, type ActorRef } from "./activity";
-import { speakerRef } from "./content-placement";
 import { normalizeEmail, validateRsvpData } from "@/lib/validations";
 import { getUserDisplayName } from "@/lib/types/user";
-import { NotificationObject } from "@prisma/client";
-import type { RsvpItem, RsvpCreateInput, RsvpCountSummary, RsvpStatus } from "@/lib/types/rsvp";
-import { hasEnded } from "@/lib/utils/event-time";
+import type { RsvpItem, RsvpCreateInput, RsvpCountSummary, ViewerRsvp } from "@/lib/types/rsvp";
+import { eventOpenState, type EventOpenState } from "@/lib/utils/event-time";
 import { checkRateLimit } from "./rate-limit";
-import { sendEventEmails } from "./email/emails";
-import { logAction } from "./log";
-import { eventEmailFor } from "./event-news";
-import { eventEmailSelect } from "./fields";
+import { eventEmailFor, notifyGoing, notifySpotOpened, sendEventEmailsAfter } from "./event-news";
+import { eventEmailSelect, eventLifecycleFields, rsvpItemInclude } from "./fields";
 import {
 	clearRsvpCookie,
 	getAnonymousRsvp,
-	rsvpCookieExpires,
+	eventLinkCookieExpires,
 	setRsvpCookie,
 } from "./rsvp-access";
 import { assignGoingStatus, choosePromotions, partySize } from "@/lib/utils/waitlist";
+import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 
-const rsvpWithGuestsSelect = {
-	include: {
-		guests: true,
-		user: { select: publicUserEmbedFields },
-	},
-} as const;
 
 const CONFIRM_LIMIT = { maxRequests: 5, windowMs: 24 * 60 * 60 * 1000 };
 
@@ -70,9 +59,9 @@ async function goingHeadcount(tx: Prisma.TransactionClient, eventId: string, exc
 export async function promoteWaitlist(tx: Prisma.TransactionClient, eventId: string): Promise<PromotedRsvp[]> {
 	const event = await tx.event.findUnique({
 		where: { id: eventId },
-		select: { capacity: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+		select: { capacity: true, ...eventLifecycleFields },
 	});
-	if (!event || event.cancelledAt || hasEnded(event.eventDateTime, event.eventEndDateTime)) return [];
+	if (!event || eventOpenState(event) !== "open") return [];
 	const waiting = await tx.rsvp.findMany({
 		where: { eventId, status: "WAITLIST" },
 		orderBy: { statusChangedAt: "asc" },
@@ -102,11 +91,16 @@ type RsvpGateRow = {
 	eventEndDateTime: Date | null;
 };
 
+const RSVP_REFUSAL: Record<Exclude<EventOpenState, "open">, string> = {
+	unpublished: "RSVPs are only accepted for published events",
+	cancelled: "This event was cancelled",
+	ended: "This event has ended",
+};
+
 /** Refuse RSVP changes on an event that is unpublished, cancelled, or over. */
 function assertAcceptingRsvps<T extends RsvpGateRow>(event: T | null): asserts event is T {
-	if (!event || event.status !== "PUBLISHED") throw new DomainError("RSVPs are only accepted for published events");
-	if (event.cancelledAt) throw new DomainError("This event was cancelled");
-	if (hasEnded(event.eventDateTime, event.eventEndDateTime)) throw new DomainError("This event has ended");
+	const state = event ? eventOpenState(event) : "unpublished";
+	if (state !== "open") throw new DomainError(RSVP_REFUSAL[state]);
 }
 
 /**
@@ -143,7 +137,7 @@ export async function createOrUpdateRsvp(
 
 		const eventRow = await tx.event.findUnique({
 			where: { id: eventId },
-			select: { capacity: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true, status: true },
+			select: { capacity: true, ...eventLifecycleFields },
 		});
 		assertAcceptingRsvps(eventRow);
 		const capacity = eventRow.capacity ?? null;
@@ -197,7 +191,7 @@ export async function createOrUpdateRsvp(
 
 		const withGuests = await tx.rsvp.findUniqueOrThrow({
 			where: { id: row.id },
-			include: { guests: true, user: { select: publicUserEmbedFields } },
+			include: rsvpItemInclude,
 		});
 
 		return {
@@ -210,18 +204,45 @@ export async function createOrUpdateRsvp(
 }
 
 /**
- * Get a single RSVP by eventId + email, or null if none exists.
+ * The RSVP form's starting point for this viewer, on a published event (drafts take no RSVPs).
+ * A member's RSVP is found by their account email, the key `createOrUpdateRsvp` writes. A guest
+ * is recognized only by this browser's RSVP cookie.
  */
-export async function getRsvpByEmail(eventId: string, email: string): Promise<RsvpItem | null> {
-	return prisma.rsvp.findUnique({
-		where: {
-			eventId_email: {
-				eventId,
-				email: email.trim().toLowerCase(),
+export async function getViewerRsvp(event: { id: string; status: string }, userId: string | null): Promise<ViewerRsvp | null> {
+	if (event.status !== "PUBLISHED") return null;
+	if (userId) {
+		const user = await getUserById(userId);
+		if (!user) return null;
+		const rsvp = await prisma.rsvp.findUnique({
+			where: { eventId_email: { eventId: event.id, email: normalizeEmail(user.email) } },
+			include: rsvpItemInclude,
+		}) as RsvpItem | null;
+		return {
+			...(await rsvpPrefill(event.id, rsvp)),
+			name: getUserDisplayName(user),
+			email: user.email,
+			member: {
+				id: user.id,
+				handle: user.handle,
+				displayName: user.displayName,
+				avatarImageId: user.avatarImageId,
+				avatarImage: user.avatarImage,
 			},
-		},
-		...rsvpWithGuestsSelect,
-	}) as Promise<RsvpItem | null>;
+			recognizedName: null,
+		};
+	}
+	const anon = await getAnonymousRsvp(event.id);
+	if (!anon) return null;
+	return { ...(await rsvpPrefill(event.id, anon)), name: anon.name, email: anon.email, member: null, recognizedName: anon.name };
+}
+
+async function rsvpPrefill(eventId: string, rsvp: RsvpItem | null) {
+	return {
+		status: rsvp?.status ?? null,
+		hasPlusOne: (rsvp?.guests.length ?? 0) > 0,
+		guestName: rsvp?.guests[0]?.name ?? null,
+		waitlistPosition: rsvp ? await getWaitlistPosition(eventId, rsvp) : null,
+	};
 }
 
 /**
@@ -231,7 +252,7 @@ export async function getRsvpsByEvent(eventId: string): Promise<RsvpItem[]> {
 	return prisma.rsvp.findMany({
 		where: { eventId },
 		orderBy: { createdAt: "desc" },
-		...rsvpWithGuestsSelect,
+		include: rsvpItemInclude,
 	}) as Promise<RsvpItem[]>;
 }
 
@@ -257,6 +278,7 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
 		maybe: 0,
 		cantMakeIt: 0,
 		waitlist: 0,
+		attendees: 0,
 		total: 0,
 		guests: guestCount,
 		goingTotal: 0,
@@ -281,6 +303,7 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
 				break;
 		}
 		summary.total += count;
+		if ((ATTENDEE_STATUSES as readonly string[]).includes(row.status)) summary.attendees += count;
 	}
 
 	summary.goingTotal = summary.going + summary.guests;
@@ -294,14 +317,14 @@ export async function getRsvpCounts(eventId: string): Promise<RsvpCountSummary> 
 /** Place in line for a waitlisted RSVP (1-based), or null when they aren't waiting. */
 export async function getWaitlistPosition(
 	eventId: string,
-	rsvp: { status: RsvpStatus; statusChangedAt?: Date | null; createdAt: Date } | null | undefined,
+	rsvp: { status: RsvpStatus; statusChangedAt: Date } | null | undefined,
 ): Promise<number | null> {
 	if (!rsvp || rsvp.status !== "WAITLIST") return null;
 	return prisma.rsvp.count({
 		where: {
 			eventId,
 			status: "WAITLIST",
-			statusChangedAt: { lte: rsvp.statusChangedAt ?? rsvp.createdAt },
+			statusChangedAt: { lte: rsvp.statusChangedAt },
 		},
 	});
 }
@@ -313,22 +336,12 @@ export async function getWaitlistPosition(
  */
 function queueRsvpConfirmation(rsvp: RsvpItem, eventId: string): void {
 	if (!checkRateLimit(`rsvp-confirm:${normalizeEmail(rsvp.email)}`, CONFIRM_LIMIT).allowed) return;
-	after(async () => {
-		const event = await prisma.event.findUnique({
-			where: { id: eventId },
-			select: eventEmailSelect,
-		});
-		if (!event) return;
+	sendEventEmailsAfter(async () => {
+		const event = await prisma.event.findUnique({ where: { id: eventId }, select: eventEmailSelect });
+		if (!event) return [];
 		const waitlistPosition = (await getWaitlistPosition(eventId, rsvp)) ?? undefined;
-		const sent = await sendEventEmails([eventEmailFor("confirmation", event, rsvp, { waitlistPosition })]);
-		if (!sent.ok) {
-			logAction("event.rsvp_email_failed", undefined, {
-				eventId,
-				rsvpId: rsvp.id,
-				error: sent.error,
-			});
-		}
-	});
+		return [eventEmailFor("confirmation", event, rsvp, { waitlistPosition })];
+	}, { key: "event.rsvp_email_failed", meta: { eventId, rsvpId: rsvp.id } });
 }
 
 /**
@@ -372,7 +385,7 @@ export async function submitRsvp(
 	});
 
 	if (!userId) {
-		await setRsvpCookie(eventId, rsvp.id, rsvpCookieExpires(event.eventDateTime, event.eventEndDateTime));
+		await setRsvpCookie(eventId, rsvp.id, eventLinkCookieExpires(event.eventDateTime, event.eventEndDateTime));
 	}
 
 	// A guest this browser didn't know (a fresh browser, or after "Not you?") gets a confirmation
@@ -382,44 +395,12 @@ export async function submitRsvp(
 	}
 
 	if (rsvp.status === "GOING" && (created || statusChanged)) {
-		const actor: ActorRef = rsvp.userId
-			? { type: "USER", id: rsvp.userId }
-			: { type: "ANON", label: data.name.trim() };
-		await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
+		await notifyGoing(eventId, { userId: rsvp.userId, name: data.name.trim() });
 	}
 
-	await notifyPromoted(eventId, event.userId, event.asPageId, promoted.filter((p) => p.id !== rsvp.id));
+	await notifySpotOpened({ id: eventId, userId: event.userId, asPageId: event.asPageId }, promoted.filter((p) => p.id !== rsvp.id));
 
 	return rsvp;
-}
-
-async function notifyPromoted(
-	eventId: string,
-	hostUserId: string,
-	asPageId: string | null,
-	promoted: PromotedRsvp[],
-): Promise<void> {
-	for (const row of promoted) {
-		const actor: ActorRef = row.userId
-			? { type: "USER", id: row.userId }
-			: { type: "ANON", label: row.name };
-		if (row.userId) {
-			await emitActivity(
-				"rsvp.spot_opened",
-				speakerRef(hostUserId, asPageId),
-				{ type: "USER", id: row.userId },
-				{ type: NotificationObject.EVENT, id: eventId },
-			);
-		} else {
-			after(async () => {
-				const event = await prisma.event.findUnique({ where: { id: eventId }, select: eventEmailSelect });
-				if (!event) return;
-				const sent = await sendEventEmails([eventEmailFor("spot_opened", event, { ...row, status: "GOING" })]);
-				if (!sent.ok) logAction("event.spot_opened_email_failed", undefined, { eventId, rsvpId: row.id, error: sent.error });
-			});
-		}
-		await emitActivity("rsvp.going", actor, { type: "EVENT", id: eventId }, { type: NotificationObject.EVENT, id: eventId });
-	}
 }
 
 /**
@@ -437,7 +418,7 @@ export async function removeAnonymousRsvp(eventId: string): Promise<void> {
 		await lockEventRsvps(eventId, tx);
 		const row = await tx.event.findUnique({
 			where: { id: eventId },
-			select: { status: true, cancelledAt: true, eventDateTime: true, eventEndDateTime: true },
+			select: eventLifecycleFields,
 		});
 		assertAcceptingRsvps(row);
 		await tx.rsvp.deleteMany({ where: { id: recognized.id, eventId, userId: null } });
@@ -445,7 +426,7 @@ export async function removeAnonymousRsvp(eventId: string): Promise<void> {
 	});
 
 	await clearRsvpCookie(eventId);
-	await notifyPromoted(eventId, event.userId, event.asPageId, promoted);
+	await notifySpotOpened({ id: eventId, userId: event.userId, asPageId: event.asPageId }, promoted);
 }
 
 /** Drop the anonymous recognition cookie so this browser can RSVP as someone else. */
@@ -464,5 +445,5 @@ export async function promoteAfterCapacityChange(eventId: string): Promise<void>
 		await lockEventRsvps(eventId, tx);
 		return promoteWaitlist(tx, eventId);
 	});
-	await notifyPromoted(eventId, event.userId, event.asPageId, promoted);
+	await notifySpotOpened({ id: eventId, ...event }, promoted);
 }

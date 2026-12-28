@@ -13,6 +13,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({
 	},
 }));
 vi.mock("@/lib/utils/server/permission", () => ({
+	getEventHostUserIds: vi.fn(async () => []),
 	getResourcePermissions: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/visibility", () => ({
@@ -25,7 +26,7 @@ vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
 
 import { resolveRecipients } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
-import { getResourcePermissions } from "@/lib/utils/server/permission";
+import { getEventHostUserIds, getResourcePermissions } from "@/lib/utils/server/permission";
 import { recipientsWhoCanOpen } from "@/lib/utils/server/visibility";
 
 beforeEach(() => {
@@ -33,12 +34,9 @@ beforeEach(() => {
 });
 
 describe("resolveRecipients EVENT target", () => {
-	test("HOSTS on a personal event come from the event's HOST rows", async () => {
+	test("HOSTS on a personal event are the event's hosts", async () => {
 		vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "host", asPageId: null } as never);
-		vi.mocked(getResourcePermissions).mockImplementation(async (id, type) => {
-			if (id === "ev1" && type === "EVENT") return [{ userId: "host", role: "HOST" }] as never;
-			return [] as never;
-		});
+		vi.mocked(getEventHostUserIds).mockResolvedValue(["host"]);
 
 		const rows = await resolveRecipients(
 			NotificationType.RSVP,
@@ -46,30 +44,14 @@ describe("resolveRecipients EVENT target", () => {
 			{ type: "ANON", label: "Guest" },
 			{ type: NotificationObject.EVENT, id: "ev1" },
 		);
-		expect(getResourcePermissions).toHaveBeenCalledWith("ev1", "EVENT");
+		expect(getEventHostUserIds).toHaveBeenCalledWith("ev1");
 		expect(rows).toEqual([expect.objectContaining({ recipientUserId: "host", contextPageId: null })]);
-	});
-
-	test("HOSTS ignores an event permission row that isn't HOST", async () => {
-		vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "host", asPageId: null } as never);
-		vi.mocked(getResourcePermissions).mockImplementation(async (id, type) => {
-			if (id === "ev1" && type === "EVENT") return [{ userId: "host", role: "HOST" }, { userId: "stray", role: "ADMIN" }] as never;
-			return [] as never;
-		});
-
-		const rows = await resolveRecipients(
-			NotificationType.RSVP,
-			{ type: "EVENT", id: "ev1" },
-			{ type: "ANON", label: "Guest" },
-			{ type: NotificationObject.EVENT, id: "ev1" },
-		);
-		expect(rows.map((r) => r.recipientUserId)).toEqual(["host"]);
 	});
 
 	test("HOSTS posted as a page: page managers, and a person in both gets only the page bell", async () => {
 		vi.mocked(prisma.event.findUnique).mockResolvedValue({ userId: "creator", asPageId: "page1" } as never);
+		vi.mocked(getEventHostUserIds).mockResolvedValue(["host"]);
 		vi.mocked(getResourcePermissions).mockImplementation(async (id, type) => {
-			if (id === "ev1" && type === "EVENT") return [{ userId: "host", role: "HOST" }] as never;
 			if (id === "page1" && type === "PAGE") {
 				return [
 					{ userId: "host", role: "ADMIN" },

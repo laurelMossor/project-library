@@ -3,67 +3,47 @@
 import { useState } from "react";
 import { submitRsvpAction, clearAnonymousRsvpAction, removeAnonymousRsvpAction } from "@/lib/actions/rsvp";
 import { useAction } from "@/lib/hooks/useAction";
-import { fitsAtCapacity, partySize } from "@/lib/utils/waitlist";
+import { plusOneBlocked } from "@/lib/utils/waitlist";
 import { RsvpIdentityChip } from "@/lib/components/event/RsvpIdentityChip";
-import type { RsvpStatus } from "@/lib/types/rsvp";
-import type { CardUser } from "@/lib/types/card";
+import type { RsvpStatus } from "@prisma/client";
+import type { ViewerRsvp } from "@/lib/types/rsvp";
+import { ANSWER_STATUSES, RSVP_STATUS_LABELS } from "@/lib/const/rsvp";
 
 type RsvpFormProps = {
 	eventId: string;
-	/** Anonymous path — pre-filled when logged in but only shown when memberUser is absent. */
-	initialName?: string;
-	initialEmail?: string;
-	existingRsvpStatus?: RsvpStatus;
-	initialGuestName?: string | null;
-	initialHasPlusOne?: boolean;
-	/** When set, the identity chip is the RSVP — no name/email form. */
-	memberUser?: CardUser;
-	/** Anonymous recognition: the name on the cookie-backed RSVP ("You're on the list as Ana"). */
-	recognizedName?: string;
+	/**
+	 * What the form starts from. With `member` set, the identity chip is the RSVP (no name/email form);
+	 * `recognizedName` is a guest this browser's cookie names ("You're on the list as Ana").
+	 */
+	viewerRsvp: ViewerRsvp | null;
 	/** Remaining Going spots. Null when the event has no attendance limit. */
 	spotsLeft?: number | null;
-	/** 1-based waitlist place when this RSVP is waiting. */
-	waitlistPosition?: number | null;
 };
 
-const STATUS_OPTIONS: { value: RsvpStatus; label: string }[] = [
-	{ value: "GOING", label: "Going" },
-	{ value: "MAYBE", label: "Maybe" },
-	{ value: "CANT_MAKE_IT", label: "Can't make it" },
-];
+const STATUS_OPTIONS = ANSWER_STATUSES.map((value) => ({ value, label: RSVP_STATUS_LABELS[value] }));
 
-export function RsvpForm({
-	eventId,
-	initialName,
-	initialEmail,
-	existingRsvpStatus,
-	initialGuestName,
-	initialHasPlusOne,
-	memberUser,
-	recognizedName,
-	spotsLeft,
-	waitlistPosition,
-}: RsvpFormProps) {
-	const [name, setName] = useState(initialName ?? "");
-	const [email, setEmail] = useState(initialEmail ?? "");
+export function RsvpForm({ eventId, viewerRsvp, spotsLeft }: RsvpFormProps) {
+	const memberUser = viewerRsvp?.member ?? null;
+	const recognizedName = viewerRsvp?.recognizedName ?? null;
+	const waitlistPosition = viewerRsvp?.waitlistPosition ?? null;
+	const [name, setName] = useState(viewerRsvp?.name ?? "");
+	const [email, setEmail] = useState(viewerRsvp?.email ?? "");
 	const [status, setStatus] = useState<RsvpStatus | null>(
-		existingRsvpStatus === "WAITLIST" ? "GOING" : existingRsvpStatus ?? null,
+		viewerRsvp?.status === "WAITLIST" ? "GOING" : viewerRsvp?.status ?? null,
 	);
-	const [bringingPlusOne, setBringingPlusOne] = useState(initialHasPlusOne ?? false);
-	const [guestName, setGuestName] = useState(initialGuestName ?? "");
+	const [bringingPlusOne, setBringingPlusOne] = useState(viewerRsvp?.hasPlusOne ?? false);
+	const [guestName, setGuestName] = useState(viewerRsvp?.guestName ?? "");
 	const [editing, setEditing] = useState(false);
 	const { run: submitRsvp, pending: submitting, error } = useAction(submitRsvpAction);
 	const { run: clearAnon, pending: clearing } = useAction(clearAnonymousRsvpAction);
 	const { run: removeGuestRsvp, pending: removing, error: removeError } = useAction(removeAnonymousRsvpAction);
 
-	const savedStatus = existingRsvpStatus;
+	const savedStatus = viewerRsvp?.status ?? null;
 
-	// Room for one but not two: someone not yet Going can't bring a +1. (Full events go to the waitlist.)
-	const plusOneBlocked =
-		savedStatus !== "GOING" && spotsLeft != null && spotsLeft > 0 && !fitsAtCapacity(spotsLeft, 0, partySize(1));
+	const noPlusOne = plusOneBlocked(savedStatus, spotsLeft);
 
 	const guestsPayload =
-		status === "GOING" && bringingPlusOne && !plusOneBlocked ? [{ name: guestName.trim() || undefined }] : [];
+		status === "GOING" && bringingPlusOne && !noPlusOne ? [{ name: guestName.trim() || undefined }] : [];
 
 	const payloadFor = (next: RsvpStatus) =>
 		memberUser
@@ -207,11 +187,11 @@ export function RsvpForm({
 			{/* Single plus-one */}
 			{/* TODO: migrate this checkbox to forms/Checkbox.tsx */}
 			<div className="space-y-2">
-				<label className={`flex items-center gap-2 text-sm text-gray-600 ${plusOneBlocked ? "opacity-50" : "cursor-pointer"}`}>
+				<label className={`flex items-center gap-2 text-sm text-gray-600 ${noPlusOne ? "opacity-50" : "cursor-pointer"}`}>
 					<input
 						type="checkbox"
-						checked={bringingPlusOne && !plusOneBlocked}
-						disabled={plusOneBlocked}
+						checked={bringingPlusOne && !noPlusOne}
+						disabled={noPlusOne}
 						onChange={(e) => {
 							setBringingPlusOne(e.target.checked);
 							if (!e.target.checked) setGuestName("");
@@ -220,8 +200,8 @@ export function RsvpForm({
 					/>
 					Bringing a +1?
 				</label>
-				{plusOneBlocked && <p className="pl-6 text-xs text-dusty-grey">Only one spot left</p>}
-				{bringingPlusOne && !plusOneBlocked && (
+				{noPlusOne && <p className="pl-6 text-xs text-dusty-grey">Only one spot left</p>}
+				{bringingPlusOne && !noPlusOne && (
 					<div className="flex items-center gap-2 pl-6">
 						<input
 							type="text"

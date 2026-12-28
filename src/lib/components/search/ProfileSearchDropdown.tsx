@@ -1,14 +1,12 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
-import { CardUser } from "@/lib/types/card";
 import { MIN_SEARCH_LENGTH, useProfileSearch } from "@/lib/hooks/useProfileSearch";
 import { ProfileResultList } from "./ProfileResultList";
 import { searchResultEntity, type SearchResultItem } from "@/lib/types/search";
 import { AtAvatar } from "@/lib/components/profile/EmailInviteTag";
 import { identityKey } from "@/lib/const/messaging";
 
-export type SearchResultUser = CardUser;
 
 type ProfileSearchDropdownProps = {
 	/** Called with the picked result. The field clears and keeps focus, ready for the next pick. */

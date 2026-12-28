@@ -5,6 +5,7 @@
  */
 import { describe, test, expect, vi } from "vitest";
 import { checkProdAcceptsSecret, handBack, type HandBackState, type HandBackSteps } from "../../scripts/lib/takeover-handback";
+import { TELEGRAM_SECRET_HEADER } from "@/lib/const/telegram";
 
 /** Steps that record the order they ran in. `fail` makes the named steps reject. */
 function recordingSteps(fail: Partial<Record<"confirm" | "drain" | "restore", boolean>> = {}) {
@@ -81,7 +82,7 @@ describe("checkProdAcceptsSecret", () => {
 		const [url, init] = vi.mocked(fetchImpl).mock.calls[0];
 		expect(url).toBe(URL);
 		expect(init).toMatchObject({ method: "POST", body: "{}" });
-		expect((init!.headers as Record<string, string>)["x-telegram-bot-api-secret-token"]).toBe("s3cret");
+		expect((init!.headers as Record<string, string>)[TELEGRAM_SECRET_HEADER]).toBe("s3cret");
 	});
 
 	test("401 → refuses, naming the secret", async () => {

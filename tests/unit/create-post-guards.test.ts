@@ -14,7 +14,11 @@ vi.mock("@/lib/utils/server/prisma", () => ({
     page: { findUnique: vi.fn() },
   },
 }));
-vi.mock("@/lib/utils/server/visibility", () => ({
+// The real visibility module loads the session (and through it next-auth) at import.
+vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
+vi.mock("@/lib/utils/server/visibility", async (importOriginal) => ({
+  // The real read, over the mocked prisma above.
+  profileSettings: (await importOriginal<typeof import("@/lib/utils/server/visibility")>()).profileSettings,
   collectionOf: vi.fn(),
   requireViewableEvent: vi.fn(),
   requireViewablePost: vi.fn(),
@@ -101,9 +105,10 @@ describe("createPost guards", () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue({
       id: "e1", userId: "someone-else", pageId: null, asPageId: null, status: "PUBLISHED", cancelledAt: null,
     } as never);
-    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toThrow(
-      /own events/
-    );
+    await expect(createPost("u1", { content: "x", eventId: "e1" })).rejects.toMatchObject({
+      message: expect.stringMatching(/own events/),
+      code: "forbidden",
+    });
     expect(canEditContent).toHaveBeenCalledWith("u1", expect.objectContaining({ eventId: "e1", userId: "someone-else" }));
     expect(prisma.post.create).not.toHaveBeenCalled();
   });
@@ -207,6 +212,27 @@ describe("createPost guards", () => {
     await createPost("u1", { content: "x", eventId: "e1" });
     expect(prisma.post.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "PUBLISHED" }) }),
+    );
+  });
+
+  test("an event update past the content limit is refused, like any post", async () => {
+    vi.mocked(prisma.event.findUnique).mockResolvedValue({
+      id: "e1", userId: "host", pageId: null, asPageId: null,
+      contentVisibility: "LISTED", status: "PUBLISHED", cancelledAt: null,
+    } as never);
+    await expect(createPost("u1", { content: "x".repeat(10_001), eventId: "e1" })).rejects.toThrow(PostInputError);
+    expect(prisma.post.create).not.toHaveBeenCalled();
+  });
+
+  test("an empty event update is refused before the event is read", async () => {
+    await expect(createPost("u1", { content: "   ", eventId: "e1" })).rejects.toThrow("Post content cannot be empty");
+    expect(prisma.event.findUnique).not.toHaveBeenCalled();
+  });
+
+  test("tags are stored trimmed, blanks dropped", async () => {
+    await createPost("u1", { content: "hello", tags: [" zines ", "  "] });
+    expect(prisma.post.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ tags: ["zines"] }) }),
     );
   });
 

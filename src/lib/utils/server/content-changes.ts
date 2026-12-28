@@ -4,25 +4,20 @@ import { isDeepStrictEqual } from "node:util";
 import { AttachmentTarget, ContentVisibility, PermissionRole, ResourceType, type Prisma } from "@prisma/client";
 import { carryTierOver, isTierAllowed, whoIsSpeaking, CONTENT_TIERS, type Speaker } from "@/lib/const/content-visibility";
 import { descendantPostsWhere } from "./content-tree";
-import { resolveContentPlacement, type ContentPlacement } from "./content-placement";
+import { profilePostedOn, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { assertStatusTransition } from "./content-status";
 import { notifyPageActivity } from "./content-activity";
 import { DomainError } from "./domain-error";
 import { canEditContent, canPlaceContent, contentAuthority, eventAuthority, grantPermission, revokePermission } from "./permission";
 import { assertPinChange } from "./pin";
 import { prisma } from "./prisma";
-import { lockContentSetting } from "./visibility";
+import { lockContentSetting, profileSettings } from "./visibility";
 import { postHasContent } from "@/lib/utils/content";
-import { validateContentChange, validateEventPublishable, validateEventTimes, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
-import type { EntityRef } from "./activity";
+import { parseNumber, validateContentChange, validateEventPublishable, validateEventTimes, validateEventUpdateData, validatePostUpdateData } from "@/lib/validations";
+import { cleanTags } from "@/lib/utils/text";
+import type { ContentChange, PostText } from "@/lib/types/content-change";
 
-export type PostText = {
-	title?: string | null;
-	content?: string;
-	tags?: string[];
-	topics?: string[];
-};
-
+/** An event's text as a save holds it: dates parsed. `EventUpdateData` is what the client sends (string dates). */
 export type EventText = PostText & {
 	eventDateTime?: Date;
 	eventEndDateTime?: Date | null;
@@ -48,16 +43,6 @@ export type ContentItem<Text> = ContentPlacement & {
 	text: Text;
 };
 
-/** Where it's posted, its status, pin and visibility: what a save may send besides text. Types are checked by `validateContentChange`. */
-export type ContentChange = {
-	pageId?: string | null;
-	asPageId?: string | null;
-	showOnAuthorProfile?: boolean;
-	status?: "DRAFT" | "PUBLISHED";
-	pinned?: boolean;
-	contentVisibility?: ContentVisibility;
-};
-
 const POST_TEXT = ["title", "content", "tags", "topics"] as const;
 const EVENT_TEXT = [...POST_TEXT, "eventDateTime", "eventEndDateTime", "eventTimezone", "location", "latitude", "longitude", "capacity"] as const;
 const TEXT_KEYS = { post: POST_TEXT, event: EVENT_TEXT } satisfies Record<ContentItem<unknown>["kind"], readonly string[]>;
@@ -66,22 +51,13 @@ function defined<T extends object>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
 }
 
-function parseNumber(value: unknown): number | null {
-	if (typeof value === "number" && Number.isFinite(value)) return value;
-	if (typeof value === "string" && value.trim() !== "") {
-		const parsed = Number(value);
-		return Number.isFinite(parsed) ? parsed : null;
-	}
-	return null;
-}
-
 function normalizePostText(text: PostText): PostText {
 	const validation = validatePostUpdateData(text);
 	if (!validation.valid) throw new DomainError(validation.error ?? "Invalid update");
 	return defined({
 		title: text.title === undefined ? undefined : text.title?.trim() || null,
 		content: text.content === undefined ? undefined : text.content.trim(),
-		tags: text.tags === undefined ? undefined : text.tags.map((tag) => tag.trim()).filter(Boolean),
+		tags: text.tags === undefined ? undefined : cleanTags(text.tags),
 		topics: text.topics === undefined ? undefined : text.topics,
 	});
 }
@@ -90,6 +66,8 @@ function normalizeEventText(text: EventText): EventText {
 	const eventDateTime = text.eventDateTime === undefined
 		? undefined
 		: text.eventDateTime instanceof Date ? text.eventDateTime : new Date(text.eventDateTime);
+	// A save sends null to clear the end, so a blank string is refused as an invalid date.
+	// Create reads a blank end as none (event.ts `parseEndDate`): its form sends "" for an empty field.
 	const eventEndDateTime = text.eventEndDateTime === undefined
 		? undefined
 		: text.eventEndDateTime === null ? null
@@ -202,6 +180,7 @@ function nextRow<Text extends object>(current: ContentItem<Text>, input: StepInp
 type ColumnGroup = "text" | "placement" | "tier" | "status" | "pin";
 type Permission = "editIt" | "pinIt" | "placeIt";
 
+/** Who may change which columns, and when. `tier` is `isTopLevelDraft` (content-visibility.ts) as a save rule. */
 const COLUMN_RULES: Record<ColumnGroup, { needs: Permission; allowedWhile: readonly ("DRAFT" | "PUBLISHED")[]; onUpdatesAndReplies: boolean; label: string }> = {
 	text:      { needs: "editIt",  allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "The text" },
 	placement: { needs: "placeIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Post to and Posting as" },
@@ -218,18 +197,6 @@ const COLUMN_GROUP: Record<string, ColumnGroup> = {
 	status: "status",
 	pinnedAt: "pin",
 };
-
-export function profilePostedOn(item: { userId: string; pageId: string | null }): EntityRef {
-	return item.pageId ? { type: "PAGE", id: item.pageId } : { type: "USER", id: item.userId };
-}
-
-export async function getContentSetting(profile: EntityRef): Promise<ContentVisibility> {
-	const row = profile.type === "PAGE"
-		? await prisma.page.findUnique({ where: { id: profile.id }, select: { contentVisibility: true } })
-		: await prisma.user.findUnique({ where: { id: profile.id }, select: { contentVisibility: true } });
-	if (!row) throw new DomainError("Not found", "not_found");
-	return row.contentVisibility;
-}
 
 async function checkedPlacement(userId: string, current: ContentItem<unknown>, change: ContentChange): Promise<ContentPlacement> {
 	const placement: ContentPlacement = {
@@ -315,8 +282,8 @@ export async function decideContentChange<Text extends object>(
 ): Promise<ContentItem<Text>> {
 	const placement = await checkedPlacement(userId, current, change);
 	const settings = {
-		before: await getContentSetting(profilePostedOn(current)),
-		after: await getContentSetting(profilePostedOn({ ...current, ...placement })),
+		before: (await profileSettings(profilePostedOn(current))).contentVisibility,
+		after: (await profileSettings(profilePostedOn({ ...current, ...placement }))).contentVisibility,
 	};
 	const { publishes } = assertStatusTransition(current.status, change.status, current.parentStatus);
 	const next = nextRow(current, { change, text, placement, settings, publishes, now: new Date() });
@@ -353,8 +320,8 @@ async function copyToUpdates(tx: Prisma.TransactionClient, next: ContentItem<unk
 	const data = next.kind === "post" ? columns : pick(columns, EVENT_UPDATE_COLUMNS);
 	if (Object.keys(data).length === 0) return;
 	const parent = next.kind === "post"
-		? { type: "POST" as const, id: next.id }
-		: { type: "EVENT" as const, ids: [next.id] };
+		? { type: "POST" as const, where: { id: next.id } }
+		: { type: "EVENT" as const, where: { id: next.id } };
 	for (const where of descendantPostsWhere(parent)) await tx.post.updateMany({ where, data });
 }
 
@@ -369,18 +336,7 @@ async function assertPublishable(next: ContentItem<object>) {
 		}
 		return;
 	}
-	const text = next.text as EventText;
-	const check = validateEventPublishable({
-		title: text.title ?? "",
-		content: text.content ?? "",
-		eventDateTime: text.eventDateTime ?? new Date(0),
-		eventEndDateTime: text.eventEndDateTime ?? null,
-		eventTimezone: text.eventTimezone ?? undefined,
-		location: text.location ?? "",
-		latitude: text.latitude,
-		longitude: text.longitude,
-		tags: text.tags,
-	});
+	const check = validateEventPublishable(next.text as EventText);
 	if (!check.valid) throw new DomainError(check.error ?? "Cannot publish an incomplete event");
 }
 
@@ -409,9 +365,17 @@ async function syncEventCreatorHost(
 	}
 }
 
-export async function saveContentChange<Text extends object>(current: ContentItem<Text>, next: ContentItem<Text>, actorUserId: string): Promise<void> {
+/**
+ * Write what changed. `published` is true only when this call is the one that published it
+ * (two racing publishes write once), so the caller's after-publish work runs once.
+ */
+export async function saveContentChange<Text extends object>(
+	current: ContentItem<Text>,
+	next: ContentItem<Text>,
+	actorUserId: string,
+): Promise<{ published: boolean }> {
 	const columns = changedColumns(current, next);
-	if (Object.keys(columns).length === 0) return;
+	if (Object.keys(columns).length === 0) return { published: false };
 	const publishing = columns.status === "PUBLISHED";
 	if (publishing) await assertPublishable(next);
 	const where = publishing ? { id: next.id, status: "DRAFT" as const } : { id: next.id };
@@ -439,10 +403,6 @@ export async function saveContentChange<Text extends object>(current: ContentIte
 			asPageId: next.asPageId,
 			isUpdateOrReply: next.isUpdateOrReply,
 		}, actorUserId);
-		// Invites added while it was a draft go out now (§5.7). Dynamic: event.ts imports this file.
-		if (next.kind === "event") {
-			const { sendPendingEventInvites } = await import("./event");
-			await sendPendingEventInvites(next.id);
-		}
 	}
+	return { published: publishing && written };
 }

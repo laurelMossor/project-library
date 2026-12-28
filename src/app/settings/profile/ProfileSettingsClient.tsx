@@ -39,11 +39,13 @@ export function ProfileSettingsClient() {
 							<VisibilityField
 								profileSectionTitle={entity.type === "page" ? "Page Visibility" : "Profile Visibility"}
 								contentSectionTitle="Content Visibility"
-								initialProfileVisibility={entity.data.profileVisibility ?? "PUBLIC"}
-								initialContentVisibility={entity.data.contentVisibility ?? "LISTED"}
-								profile={entity.type === "page"
-									? { type: "PAGE", name: entity.data.name || "this page" }
-									: { type: "USER", name: nameOrHandle(entity.data.displayName, entity.data.handle) }}
+								profile={{
+									...(entity.type === "page"
+										? { type: "PAGE" as const, name: entity.data.name || "this page" }
+										: { type: "USER" as const, name: nameOrHandle(entity.data.displayName, entity.data.handle) }),
+									profileVisibility: entity.data.profileVisibility,
+									contentVisibility: entity.data.contentVisibility,
+								}}
 							/>
 							{entity.type === "page" && (
 								<PageMembershipSettings

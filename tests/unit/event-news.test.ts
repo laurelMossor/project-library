@@ -23,7 +23,7 @@ vi.mock("@/lib/utils/server/url", () => ({ absoluteUrl: (path: string) => `https
 vi.mock("@/lib/utils/server/signed-token", () => ({ signCalendarToken: () => "tok" }));
 vi.mock("@/lib/utils/server/rsvp-access", () => ({ rsvpManageLink: () => "/manage" }));
 
-import { countCancellationAudience, eventEmailFor, notifyEventAttendees, notifyEventPeople, sendDueEventReminders } from "@/lib/utils/server/event-news";
+import { countCancellationAudience, eventEmailFor, notifyEventAttendees, notifyEventPeople, notifySpotOpened, sendDueEventReminders } from "@/lib/utils/server/event-news";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 import { emitActivity } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
@@ -35,6 +35,7 @@ beforeEach(() => {
 	vi.mocked(requireViewableEvent).mockResolvedValue({ id: "ev1" } as never);
 	vi.mocked(prisma.event.findUnique).mockResolvedValue({
 		id: "ev1",
+		status: "PUBLISHED",
 		title: "Zine night",
 		eventDateTime: new Date("2099-01-01T18:00:00Z"),
 		eventEndDateTime: null,
@@ -91,7 +92,9 @@ describe("notifyEventAttendees", () => {
 
 const openEvent = {
 	id: "ev1",
+	status: "PUBLISHED" as const,
 	title: "Zine night",
+	content: "Bring paper.",
 	eventDateTime: new Date("2099-01-01T18:00:00Z"),
 	eventEndDateTime: null,
 	eventTimezone: "America/Los_Angeles",
@@ -253,5 +256,32 @@ describe("notifyEventPeople", () => {
 		await notifyEventPeople("event.host_added", "ev1", []);
 		expect(prisma.event.findUnique).not.toHaveBeenCalled();
 		expect(emitActivity).not.toHaveBeenCalled();
+	});
+});
+
+describe("notifySpotOpened", () => {
+	const event = { id: "ev1", userId: "owner", asPageId: "guild" };
+
+	test("a member gets a bell from the event's page, then the hosts hear they're going", async () => {
+		await notifySpotOpened(event, [{ id: "r1", userId: "ana", name: "Ana", email: "ana@x.com" }]);
+
+		const calls = vi.mocked(emitActivity).mock.calls;
+		expect(calls.map((c) => [c[0], c[1], c[2]])).toEqual([
+			["rsvp.spot_opened", { type: "PAGE", id: "guild" }, { type: "USER", id: "ana" }],
+			["rsvp.going", { type: "USER", id: "ana" }, { type: "EVENT", id: "ev1" }],
+		]);
+		expect(sendEventEmails).not.toHaveBeenCalled();
+	});
+
+	test("a guest gets the spot-opened email instead of a bell", async () => {
+		vi.mocked(sendEventEmails).mockResolvedValue({ ok: true } as never);
+		await notifySpotOpened(event, [{ id: "r2", userId: null, name: "Bo", email: "bo@x.com" }]);
+
+		await vi.waitFor(() => expect(sendEventEmails).toHaveBeenCalledWith([
+			expect.objectContaining({ to: "bo@x.com", kind: "spot_opened" }),
+		]));
+		expect(vi.mocked(emitActivity).mock.calls.map((c) => [c[0], c[1]])).toEqual([
+			["rsvp.going", { type: "ANON", label: "Bo" }],
+		]);
 	});
 });

@@ -103,9 +103,12 @@ function SetupFields({
 			<VisibilityField
 				profileSectionTitle="Profile Visibility"
 				contentSectionTitle="Content Visibility"
-				initialProfileVisibility={user.profileVisibility ?? "PUBLIC"}
-				initialContentVisibility={user.contentVisibility ?? "LISTED"}
-				profile={{ type: "USER", name: nameOrHandle(user.displayName, user.handle) }}
+				profile={{
+					type: "USER",
+					name: nameOrHandle(user.displayName, user.handle),
+					profileVisibility: user.profileVisibility,
+					contentVisibility: user.contentVisibility,
+				}}
 				showMoveNotice={false}
 			/>
 

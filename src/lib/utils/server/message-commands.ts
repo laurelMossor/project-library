@@ -5,8 +5,7 @@
 // non-participants, never forbidden), then the write in message.ts. Refusals throw DomainError.
 import { ConversationKind } from "@prisma/client";
 import { validateGroupMemberRefs, validateGroupName, validateMessageContent } from "@/lib/validations";
-import { asPageIdOf } from "@/lib/const/messaging";
-import type { MessagingIdentityRef } from "@/lib/const/messaging";
+import { asPageIdOf, type MessagingIdentityRef } from "@/lib/const/messaging";
 import type { ConversationRef } from "@/lib/types/message";
 import { DomainError } from "./domain-error";
 import { canManagePage } from "./permission";
@@ -20,7 +19,6 @@ import {
 	renameGroup,
 	resolveMessagingIdentity,
 	sendConversationMessage,
-	type MessagingIdentity,
 } from "./message";
 
 /** A message.ts failure as a DomainError (404 → not_found, 400 → invalid). */
@@ -34,7 +32,7 @@ function requireValid(check: { valid: boolean; error?: string }, fallback: strin
 }
 
 /** The identity `userId` acts as, or a refusal when they name a page they can't act as. */
-export async function requireMessagingIdentity(userId: string, asPageId: unknown): Promise<MessagingIdentity> {
+export async function requireMessagingIdentity(userId: string, asPageId: unknown): Promise<MessagingIdentityRef> {
 	const identity = await resolveMessagingIdentity(userId, typeof asPageId === "string" ? asPageId : null);
 	if (!identity) throw new DomainError("You don't have permission to act as this page");
 	return identity;

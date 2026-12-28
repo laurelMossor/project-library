@@ -13,18 +13,18 @@ import type { SubmissionEdits } from "@/lib/types/event-submission";
 // Poster Catcher review (superadmin only, re-checked here as well as in the /admin layout). The
 // open-submissions list is server-rendered, so the wrapper's refresh updates or drops the row.
 
-const notFound = () => new DomainError("Submission not found", "not_found");
+const submissionNotFound = () => new DomainError("Submission not found", "not_found");
 
 /** Persist operator edits without materializing (recomputes READY/NEEDS_FIX from the date). */
 export const saveSubmissionEditsAction = authedAction(async (ctx, input: { id: string; fields: SubmissionEdits }) => {
 	assertSuperAdmin(ctx.userId);
-	if (!(await applySubmissionEdits(requireId(input?.id, "submission"), input.fields ?? {}))) throw notFound();
+	if (!(await applySubmissionEdits(requireId(input?.id, "submission"), input.fields ?? {}))) throw submissionNotFound();
 });
 
 /** Reject a submission (terminal). */
 export const rejectSubmissionAction = authedAction(async (ctx, input: { id: string }) => {
 	assertSuperAdmin(ctx.userId);
-	if (!(await rejectSubmission(requireId(input?.id, "submission")))) throw notFound();
+	if (!(await rejectSubmission(requireId(input?.id, "submission")))) throw submissionNotFound();
 });
 
 /**
@@ -34,5 +34,5 @@ export const rejectSubmissionAction = authedAction(async (ctx, input: { id: stri
 export const publishSubmissionAction = authedAction(async (ctx, input: { id: string; eventId: string }) => {
 	assertSuperAdmin(ctx.userId);
 	const published = await materializeSubmission(requireId(input?.id, "submission"), requireId(input?.eventId, "event"));
-	if (!published) throw notFound();
+	if (!published) throw submissionNotFound();
 });

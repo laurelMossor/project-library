@@ -48,13 +48,15 @@ const user = (id: string, name: string) => ({
 	avatarImage: null,
 });
 
+// Who the event is posted as comes from the event itself (`contentIdentity`), not the host list.
+const me = user("me", "Me");
+const guild = { id: "guild", name: "Guild", handle: "guild", avatarImageId: null, avatarImage: null };
+
 const postedAsUser: EventHostList = {
-	postedAs: { type: "USER", id: "me", name: "Me", handle: "me", avatarImageId: null, avatarImage: null },
 	hosts: [{ userId: "sam", user: user("sam", "Sam"), hasHostRow: true }],
 };
 
 const postedAsPage: EventHostList = {
-	postedAs: { type: "PAGE", id: "guild", name: "Guild", handle: "guild", avatarImageId: null, avatarImage: null },
 	hosts: [
 		{ userId: "me", user: user("me", "Me"), hasHostRow: true },
 		{ userId: "sam", user: user("sam", "Sam"), hasHostRow: true },
@@ -63,14 +65,14 @@ const postedAsPage: EventHostList = {
 
 describe("EventHosts copy", () => {
 	test("your personal posted-as row is Remove me as a host; other hosts are Remove", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit />);
 		expect(screen.getByRole("button", { name: "Remove me as a host" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Leave" })).toBeNull();
 	});
 
 	test("a page-posted event has no button on the page row", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsPage} canEdit />);
+		render(<EventHosts eventId="ev1" hosts={postedAsPage} voice={guild} canEdit />);
 		expect(screen.getByRole("button", { name: "Remove me as a host" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
 		expect(screen.queryByText("Leave")).toBeNull();
@@ -79,14 +81,14 @@ describe("EventHosts copy", () => {
 	});
 
 	test("without edit rights nobody gets a remove button", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit={false} />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit={false} />);
 		expect(screen.queryByRole("button", { name: "Remove me as a host" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		expect(screen.queryByRole("button", { name: /Add a host/ })).toBeNull();
 	});
 
 	test("the add box says what a new host gets, and that they see a draft", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit isDraft />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit isDraft />);
 		fireEvent.click(screen.getByRole("button", { name: /Add a host/ }));
 		expect(screen.getByText("Hosts can see and edit this event, invite people and post updates. They'll see it even though it's a draft.")).toBeTruthy();
 	});
@@ -104,22 +106,22 @@ describe("hostAccessNote", () => {
 
 describe("EventHosts layout", () => {
 	test("remove buttons are the red row-action pills", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit />);
 		expect(screen.getByRole("button", { name: "Remove me as a host" }).className).toContain(rowActionClass("danger"));
 	});
 
 	test("Add a host is an add chip", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit />);
 		expect(screen.getByRole("button", { name: "+ Add a host" })).toBeTruthy();
 	});
 
 	test("the posted-as host carries the page it sits on", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit={false} placedIn={{ handle: "guild", name: "Guild" }} />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit={false} placedIn={{ handle: "guild", name: "Guild" }} />);
 		expect(screen.getByRole("link", { name: /Guild/ }).getAttribute("href")).toBe("/guild");
 	});
 
 	test("a draft hides the posted-as row (the Posting as picker shows it)", () => {
-		render(<EventHosts eventId="ev1" hosts={postedAsUser} canEdit hidePostedAs />);
+		render(<EventHosts eventId="ev1" hosts={postedAsUser} voice={me} canEdit hidePostedAs />);
 		expect(screen.queryByText("Me")).toBeNull();
 		expect(screen.getByText("Sam")).toBeTruthy();
 	});

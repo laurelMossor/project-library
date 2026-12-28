@@ -1,7 +1,5 @@
 import type { ProfileElementKind } from "@prisma/client";
 
-export type { ProfileElementKind };
-
 export type ProfileElementItem = {
 	id: string;
 	kind: ProfileElementKind;

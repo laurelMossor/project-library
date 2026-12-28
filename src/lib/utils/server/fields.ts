@@ -117,28 +117,38 @@ export const postAccessFields = {
   contentVisibility: true,
 } as const;
 
+/** What `eventOpenState` (event-time.ts) reads: published, cancelled, over. */
+export const eventLifecycleFields = {
+  status: true,
+  cancelledAt: true,
+  eventDateTime: true,
+  eventEndDateTime: true,
+} as const;
+
 export const eventAccessFields = {
   id: true,
   userId: true,
   pageId: true,
   asPageId: true,
   showOnAuthorProfile: true,
-  status: true,
   contentVisibility: true,
-  eventDateTime: true,
-  eventEndDateTime: true,
-  cancelledAt: true,
+  ...eventLifecycleFields,
 } as const;
 
 /** What event emails (`eventEmailFor` in event-news.ts) read off an event. */
 export const eventEmailSelect = {
   id: true,
   title: true,
-  eventDateTime: true,
-  eventEndDateTime: true,
+  content: true,
   eventTimezone: true,
   location: true,
-  cancelledAt: true,
+  ...eventLifecycleFields,
+} as const;
+
+/** An RSVP as `RsvpItem`: its plus-ones and the member it belongs to. */
+export const rsvpItemInclude = {
+  guests: true,
+  user: { select: publicUserEmbedFields },
 } as const;
 
 /** An invite that still counts: not removed by a host. The one copy of "live" for event invites. */

@@ -8,10 +8,13 @@ import type { ProfileVisibility, ContentVisibility } from "@prisma/client";
 import {
 	allowedContentSetting,
 	contentSettingsFor,
+	contentVisibilityToSave,
 	CONTENT_TIERS,
 	isTierAllowed,
-	tierDescription,
+	NEW_PROFILE_VISIBILITY,
+	tierOption,
 	tiersMovedBy,
+	type SentVisibility,
 } from "@/lib/const/content-visibility";
 
 /**
@@ -23,9 +26,12 @@ export function shownVisibilityFields(
 	fields: Record<string, unknown>,
 ): Record<string, unknown> {
 	if (fields.profileVisibility === undefined && fields.contentVisibility === undefined) return fields;
-	const profile = (fields.profileVisibility ?? stored.profileVisibility) as ProfileVisibility;
-	const content = (fields.contentVisibility ?? stored.contentVisibility) as ContentVisibility;
-	return { ...fields, profileVisibility: profile, contentVisibility: allowedContentSetting(profile, content) };
+	const sent = fields as SentVisibility;
+	return {
+		...fields,
+		profileVisibility: sent.profileVisibility ?? stored.profileVisibility,
+		contentVisibility: contentVisibilityToSave(stored, sent),
+	};
 }
 
 /**
@@ -72,10 +78,13 @@ type Props = {
 	profileSectionTitle: string;
 	/** Section header for the content-distribution control (e.g. "Content Visibility"). */
 	contentSectionTitle: string;
-	initialProfileVisibility: ProfileVisibility;
-	initialContentVisibility: ContentVisibility;
-	/** Whose posts the descriptions name. */
-	profile: { type: "USER" | "PAGE"; name: string };
+	/** Whose posts the descriptions name, and its stored visibility (a new profile's when missing). */
+	profile: {
+		type: "USER" | "PAGE";
+		name: string;
+		profileVisibility?: ProfileVisibility | null;
+		contentVisibility?: ContentVisibility | null;
+	};
 	/** Setup and a new page have nothing to move yet. */
 	showMoveNotice?: boolean;
 };
@@ -87,23 +96,18 @@ type Props = {
 export function VisibilityField({
 	profileSectionTitle,
 	contentSectionTitle,
-	initialProfileVisibility,
-	initialContentVisibility,
 	profile,
 	showMoveNotice = true,
 }: Props) {
+	const initialProfileVisibility = profile.profileVisibility ?? NEW_PROFILE_VISIBILITY.profileVisibility;
+	const initialContentVisibility = profile.contentVisibility ?? NEW_PROFILE_VISIBILITY.contentVisibility;
 	const session = useInlineEditSession();
 	const canEdit = session?.canEdit ?? false;
 	const profileField = useInlineField<ProfileVisibility>("profileVisibility", initialProfileVisibility);
 	const content = useInlineField<ContentVisibility>("contentVisibility", initialContentVisibility);
 
 	const shownContent = allowedContentSetting(profileField.value, content.value);
-	const contentOptions = contentSettingsFor(profileField.value).map((tier) => ({
-		value: tier,
-		label: CONTENT_TIERS[tier].label,
-		description: tierDescription(tier, profile),
-		group: CONTENT_TIERS[tier].group === "PRIVATE" ? "Private" : "Public",
-	}));
+	const contentOptions = contentSettingsFor(profileField.value).map((tier) => tierOption(tier, profile));
 
 	const notice = showMoveNotice
 		? moveNotice({

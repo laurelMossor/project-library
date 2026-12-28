@@ -44,3 +44,11 @@ export function choosePromotions<T extends { party: number }>(
 	}
 	return picked;
 }
+
+/**
+ * Room for one but not two: someone not yet Going can't bring a +1 to the last spot.
+ * (A full event sends them to the waitlist instead.)
+ */
+export function plusOneBlocked(savedStatus: RsvpStatus | null | undefined, spotsLeft: number | null | undefined): boolean {
+	return savedStatus !== "GOING" && spotsLeft != null && spotsLeft > 0 && !fitsAtCapacity(spotsLeft, 0, partySize(1));
+}

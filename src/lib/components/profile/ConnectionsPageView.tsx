@@ -7,10 +7,10 @@ import { RailProfileTag } from "./RailProfileTag";
 import { RoleSelector } from "./RoleSelector";
 import { EmailInviteTag } from "./EmailInviteTag";
 import { EmailInviteModal } from "./EmailInviteModal";
-import { ProfileSearchDropdown, SearchResultUser } from "@/lib/components/search/ProfileSearchDropdown";
+import { ProfileSearchDropdown } from "@/lib/components/search/ProfileSearchDropdown";
 import { searchResultUser } from "@/lib/types/search";
 import { identityKey } from "@/lib/const/messaging";
-import { CardEntity, CardPageWithRole, isCardPage, getCardUserDisplayName } from "@/lib/types/card";
+import { CardPageWithRole, CardUser, isCardPage, getCardUserDisplayName } from "@/lib/types/card";
 import type { ConnectionItem, ConnectionsData } from "@/lib/types/connections";
 import { EllipsisIcon, XCircleIcon } from "@/lib/components/icons/icons";
 import { NotificationDot } from "@/lib/components/ui/NotificationDot";
@@ -36,7 +36,7 @@ type TopTab = "Followers" | "Following" | "Membership" | "Requests";
 // ─── Props ───────────────────────────────────────────────────────────────────
 
 type ConnectionsPageViewProps = {
-	entity: CardEntity;
+	entity: CardUser | CardPageWithRole;
 	currentUserId: string;
 	/** Everything the tabs list, read on the server. A saved action refreshes it. */
 	data: ConnectionsData;
@@ -167,7 +167,7 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 	const [showAddMember, setShowAddMember] = useState(false);
 	// Explicit-pick add flow: hold the selected user + chosen role until confirmed,
 	// rather than granting MEMBER immediately on select.
-	const [pendingUser, setPendingUser] = useState<SearchResultUser | null>(null);
+	const [pendingUser, setPendingUser] = useState<CardUser | null>(null);
 	const [pendingRole, setPendingRole] = useState<PermissionRole>("EDITOR");
 	// Invite-via-email modal: null = closed, else the address field's prefill.
 	const [emailInvitePrefill, setEmailInvitePrefill] = useState<string | null>(null);
@@ -189,7 +189,7 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 	// ProfileSearchDropdown's onSelect is fire-and-forget: just capture the picked user
 	// and default the role; the admin confirms an explicit role before we invite. (Adding
 	// a person is now a real ADMIN/EDITOR grant, so it must be a deliberate choice.)
-	function selectPendingUser(user: SearchResultUser) {
+	function selectPendingUser(user: CardUser) {
 		invite.clearError();
 		setPendingRole(roleChoices[roleChoices.length - 1]);
 		setPendingUser(user);
@@ -558,7 +558,7 @@ export function ConnectionsPageView({ entity, currentUserId, data, initialTab }:
 			leftTabs={leftTabs}
 			collapseLeftOnMobile
 			getCount={getCount}
-			renderLeftTab={() => <RailProfileTag entity={entity} role={role} />}
+			renderLeftTab={() => <RailProfileTag entity={entity} />}
 			renderContent={renderContent}
 			defaultLeft={entity.id}
 		/>

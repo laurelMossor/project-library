@@ -32,6 +32,7 @@ import {
   getPageRoles,
   getSoleAdminPages,
   getSuccessorAdminIds,
+  getEventHostUserIds,
 } from "@/lib/utils/server/permission";
 import { prisma } from "@/lib/utils/server/prisma";
 
@@ -367,5 +368,19 @@ describe("canEditContent and canModerateContent", () => {
     vi.mocked(prisma.permission.findFirst).mockResolvedValue(null);
     expect(await canEditContent("author", event)).toBe(false);
     expect(await canModerateContent("author", event)).toBe(false);
+  });
+});
+
+describe("getEventHostUserIds", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test("reads only the event's host rows, longest-standing first", async () => {
+    vi.mocked(prisma.permission.findMany).mockResolvedValue([{ userId: "first" }, { userId: "second" }] as never);
+    expect(await getEventHostUserIds("ev1")).toEqual(["first", "second"]);
+    expect(prisma.permission.findMany).toHaveBeenCalledWith({
+      where: { resourceId: "ev1", resourceType: ResourceType.EVENT, role: PermissionRole.HOST },
+      orderBy: { createdAt: "asc" },
+      select: { userId: true },
+    });
   });
 });

@@ -14,10 +14,6 @@ type InlineDateTimePickerProps = {
 	canEdit: boolean;
 };
 
-function toDate(value: Date | string): Date {
-	return value instanceof Date ? value : new Date(value);
-}
-
 /**
  * Batched date/time picker — changes commit with the shared InlineEditSession
  * Save/Save-and-publish bar, not immediately. eventDateTime, eventEndDateTime, and
@@ -49,13 +45,13 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 	const applyStart = (newLocalValue: string, newTz: string) => {
 		setLocalValue(newLocalValue);
 		setLocalTz(newTz);
-		const prevStart = toDate(currentDateTime);
+		const prevStart = new Date(currentDateTime);
 		const utcDate = zonedInputToInstant(newLocalValue, newTz);
 		if (isNaN(utcDate.getTime())) return;
 		setDateTime(utcDate);
 		setTimezone(newTz);
 		if (currentEnd) {
-			const duration = toDate(currentEnd).getTime() - prevStart.getTime();
+			const duration = new Date(currentEnd).getTime() - prevStart.getTime();
 			if (Number.isFinite(duration) && duration > 0) {
 				const nextEnd = new Date(utcDate.getTime() + duration);
 				setEnd(nextEnd);
@@ -72,7 +68,7 @@ export function InlineDateTimePicker({ eventDateTime, eventEndDateTime, eventTim
 	};
 
 	const addEnd = () => {
-		const start = toDate(currentDateTime);
+		const start = new Date(currentDateTime);
 		const nextEnd = new Date(start.getTime() + DEFAULT_EVENT_DURATION_MS);
 		setEnd(nextEnd);
 		setLocalEndValue(toZonedInputValue(nextEnd, localTz));

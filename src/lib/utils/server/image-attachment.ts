@@ -3,35 +3,33 @@
 
 import { prisma } from "./prisma";
 import { ImageItem } from "../../types/image";
-import { AttachmentTarget, type Prisma } from "@prisma/client";
+import { AttachmentTarget, type Image, type Prisma } from "@prisma/client";
 import { imageFields } from "./fields";
 import { canActAsEntity, canEditContent, contentAuthority, eventAuthority } from "./permission";
-import { removeStoragePaths } from "./storage";
+import { removeStoragePaths, storeImageBytes, type ImageBytes } from "./storage";
 import { DomainError } from "./domain-error";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-/**
- * Persist an Image row for an already-uploaded blob. The single owner of Image-row creation,
- * shared by the upload route (session user) and the Telegram webhook (attributed to the
- * Poster Catcher author user id). Pair with `storeImageBytes`/`uploadImage*` which upload the blob.
- */
-export async function createImage(input: {
-	url: string;
-	path: string;
-	uploadedByUserId: string;
-	altText?: string | null;
-	caption?: string | null;
-}) {
+/** The Image row for a blob that was just stored. Only `storeImage` writes it, so no row exists without its bytes. */
+async function createImage(input: { url: string; path: string; uploadedByUserId: string }) {
 	return prisma.image.create({
-		data: {
-			url: input.url,
-			path: input.path,
-			uploadedByUserId: input.uploadedByUserId,
-			altText: input.altText ?? null,
-			caption: input.caption ?? null,
-		},
+		data: { url: input.url, path: input.path, uploadedByUserId: input.uploadedByUserId, altText: null, caption: null },
 	});
+}
+
+/**
+ * Store image bytes (Supabase in prod, public/uploads in dev) and record the Image row. The one
+ * path for every upload: the upload route, the Telegram poster, and a link's og:image or crop.
+ * `error` is the storage error as given, so callers can show it.
+ */
+export async function storeImage(
+	bytes: ImageBytes,
+	opts: { folder: string; uploadedByUserId: string },
+): Promise<{ image: Image } | { error: string }> {
+	const uploaded = await storeImageBytes(bytes, opts.folder);
+	if (uploaded.imageUrl === null) return { error: uploaded.error };
+	return { image: await createImage({ url: uploaded.imageUrl, path: uploaded.path, uploadedByUserId: opts.uploadedByUserId }) };
 }
 
 /**

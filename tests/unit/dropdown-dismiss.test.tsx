@@ -22,11 +22,11 @@ function backdrop(container: HTMLElement) {
 
 describe("menu dismiss", () => {
 	test("clicking the backdrop closes the menu and does not run a control underneath", () => {
-		const onClose = vi.fn();
+		const onToggle = vi.fn();
 		const onFollow = vi.fn();
 		const { container } = render(
 			<>
-				<DropdownMenu isOpen onClose={onClose} trigger={<span>Menu</span>} triggerAriaLabel="Menu">
+				<DropdownMenu isOpen onToggle={onToggle} trigger={<span>Menu</span>} triggerAriaLabel="Menu">
 					<button type="button">Inside</button>
 				</DropdownMenu>
 				<button type="button" onClick={onFollow}>Follow</button>
@@ -35,15 +35,15 @@ describe("menu dismiss", () => {
 
 		fireEvent.click(backdrop(container));
 
-		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onToggle).toHaveBeenCalledTimes(1);
 		expect(onFollow).not.toHaveBeenCalled();
 	});
 
 	test("a button inside the menu still runs", () => {
-		const onClose = vi.fn();
+		const onToggle = vi.fn();
 		const onPick = vi.fn();
 		render(
-			<DropdownMenu isOpen onClose={onClose} trigger={<span>Menu</span>} triggerAriaLabel="Menu">
+			<DropdownMenu isOpen onToggle={onToggle} trigger={<span>Menu</span>} triggerAriaLabel="Menu">
 				<button type="button" onClick={onPick}>Pick</button>
 			</DropdownMenu>,
 		);
@@ -51,7 +51,7 @@ describe("menu dismiss", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Pick" }));
 
 		expect(onPick).toHaveBeenCalledTimes(1);
-		expect(onClose).not.toHaveBeenCalled();
+		expect(onToggle).not.toHaveBeenCalled();
 	});
 
 	test("clicking the profile picker backdrop closes it, and an option still runs", () => {

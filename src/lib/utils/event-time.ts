@@ -1,14 +1,13 @@
 /** Default length used when an event has no end: calendar entries, "has it ended". */
 export const DEFAULT_EVENT_DURATION_MS = 2 * 60 * 60 * 1000;
 
-function toDate(value: Date | string): Date {
-	return value instanceof Date ? value : new Date(value);
-}
+/** The zone an event is shown in when it has none of its own. */
+export const DEFAULT_EVENT_TIMEZONE = "America/Los_Angeles";
 
 /** The instant the event is over: its end, or two hours after the start. */
 export function eventEndsAt(start: Date | string, end?: Date | string | null): Date {
-	if (end != null && end !== "") return toDate(end);
-	return new Date(toDate(start).getTime() + DEFAULT_EVENT_DURATION_MS);
+	if (end != null && end !== "") return new Date(end);
+	return new Date(new Date(start).getTime() + DEFAULT_EVENT_DURATION_MS);
 }
 
 /** True once the end has passed (or two hours after the start, if there is no end). */
@@ -28,25 +27,32 @@ export function notEndedWhere(now = new Date()) {
 
 function toMinute(value: Date | string | null | undefined): number | null {
 	if (value == null || value === "") return null;
-	const date = toDate(value);
+	const date = new Date(value);
 	return Math.floor(date.getTime() / 60_000);
 }
 
 /**
- * True when a published, uncancelled, not-yet-ended event still has people Going / Maybe / waitlisted.
- * Delete must cancel first so those people are told.
+ * Whether an event is open: published, not cancelled, not over. The one copy of that rule;
+ * RSVPs, the waitlist, cancelling and "must cancel before delete" all read it.
+ * When more than one applies, the first in this order wins: unpublished, cancelled, ended.
  */
-export function needsCancelBeforeDelete(event: {
+export type EventOpenState = "open" | "unpublished" | "cancelled" | "ended";
+
+export function eventOpenState(event: {
 	status: string;
 	cancelledAt?: Date | string | null;
 	eventDateTime: Date | string;
 	eventEndDateTime?: Date | string | null;
-	attendeeCount: number;
-}, now = new Date()): boolean {
-	if (event.status !== "PUBLISHED") return false;
-	if (event.cancelledAt) return false;
-	if (hasEnded(event.eventDateTime, event.eventEndDateTime, now)) return false;
-	return event.attendeeCount > 0;
+}, now = new Date()): EventOpenState {
+	if (event.status !== "PUBLISHED") return "unpublished";
+	if (event.cancelledAt) return "cancelled";
+	if (hasEnded(event.eventDateTime, event.eventEndDateTime, now)) return "ended";
+	return "open";
+}
+
+/** An open event with people Going / Maybe / waitlisted must be cancelled first, so they are told. */
+export function needsCancelBeforeDelete(state: EventOpenState, attendeeCount: number): boolean {
+	return state === "open" && attendeeCount > 0;
 }
 
 /** How far ahead the reminder goes out. The reminder sweep and the reminder reset share this. */
@@ -54,7 +60,7 @@ export const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** True when a start move should clear `reminderSentAt` so the 24h reminder can fire again. */
 export function shouldClearEventReminder(nextStart: Date | string, now = new Date()): boolean {
-	return toDate(nextStart).getTime() - now.getTime() > REMINDER_WINDOW_MS;
+	return new Date(nextStart).getTime() - now.getTime() > REMINDER_WINDOW_MS;
 }
 
 /**
@@ -120,8 +126,8 @@ export function formatEventWhen(
 	end: Date | string | null | undefined,
 	timezone: string,
 ): string {
-	const startDate = toDate(start);
-	const endDate = end == null || end === "" ? null : toDate(end);
+	const startDate = new Date(start);
+	const endDate = end == null || end === "" ? null : new Date(end);
 	const abbr = tzAbbr(startDate, timezone);
 	const startTime = timeParts(startDate, timezone);
 	const date = weekdayDate(startDate, timezone);

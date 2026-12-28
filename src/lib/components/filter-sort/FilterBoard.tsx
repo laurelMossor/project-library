@@ -1,37 +1,15 @@
-import { SortType, ViewType } from "@/lib/hooks/useFilter";
-import { FilterCollectionType } from "@/lib/types/collection";
+import { SORT_OPTIONS, type FilterStore, type SortType } from "@/lib/hooks/useFilter";
 import { CollectionTypeFilters } from "./CollectionTypeFilters";
 import { ViewToggle } from "./ViewToggle";
 import { TagInputField } from "@/lib/components/inline-editable/TagInputField";
 
 type FilterBoardProps = {
-	collectionTypeFilter: FilterCollectionType;
-	onCollectionTypeChange: (collectionType: FilterCollectionType) => void;
-	sort: SortType;
-	onSortChange: (sort: SortType) => void;
-	view: ViewType;
-	onViewChange: (view: ViewType) => void;
-	hasLocationData?: boolean;
-	selectedTags: string[];
-	onTagsChange: (tags: string[]) => void;
-	availableTags: string[];
-	/** One type only: no type filter, and no sort, since events always list upcoming first. */
-	fixedType?: "event";
+	/** A fixed type hides the type filter and the sort: events always list upcoming first. */
+	filter: FilterStore & { hasLocationData: boolean };
 };
 
-export function FilterBoard({
-	collectionTypeFilter,
-	onCollectionTypeChange,
-	sort,
-	onSortChange,
-	view,
-	onViewChange,
-	hasLocationData = false,
-	selectedTags,
-	onTagsChange,
-	availableTags: _availableTags,
-	fixedType,
-}: FilterBoardProps) {
+export function FilterBoard({ filter }: FilterBoardProps) {
+	const { state, set, fixedType, hasLocationData } = filter;
 
 	return (
 		<div className="mb-8">
@@ -39,33 +17,27 @@ export function FilterBoard({
 			{!fixedType && (
 				<div className="flex items-center justify-end mb-4">
 					<CollectionTypeFilters
-						collectionTypeFilter={collectionTypeFilter}
-						onCollectionTypeChange={onCollectionTypeChange}
+						collectionTypeFilter={state.collectionType}
+						onCollectionTypeChange={(collectionType) => set({ collectionType })}
 					/>
 				</div>
 			)}
 
 			{/* Sort and view toggle */}
 			<div className="flex flex-wrap items-center gap-4 mb-4">
-				{/* Sort dropdown */}
 				{!fixedType && (
 					<select
-						value={sort}
-						onChange={(e) => onSortChange(e.target.value as SortType)}
+						value={state.sort}
+						onChange={(e) => set({ sort: e.target.value as SortType })}
 						className="border border-rich-brown bg-warm-grey p-2 text-grey-white rounded text-sm font-semibold"
 					>
-						<option value="newest">Newest First</option>
-						<option value="oldest">Oldest First</option>
-						<option value="relevance">Relevance</option>
+						{SORT_OPTIONS.map((o) => (
+							<option key={o.value} value={o.value}>{o.label}</option>
+						))}
 					</select>
 				)}
 
-				{/* View toggle */}
-				<ViewToggle
-					view={view}
-					onViewChange={onViewChange}
-					hasLocationData={hasLocationData}
-				/>
+				<ViewToggle view={state.view} onViewChange={(view) => set({ view })} hasLocationData={hasLocationData} />
 			</div>
 
 			{/* Tag filter */}
@@ -73,12 +45,8 @@ export function FilterBoard({
 				<p className="text-xs font-semibold uppercase tracking-wider text-misty-forest mb-2">
 					Explore by topic
 				</p>
-				<TagInputField
-					tags={selectedTags}
-					onTagsChange={onTagsChange}
-				/>
+				<TagInputField tags={state.tags} onTagsChange={(tags) => set({ tags })} />
 			</div>
 		</div>
 	);
 }
-

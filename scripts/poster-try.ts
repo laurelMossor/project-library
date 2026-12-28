@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import { loadEnv } from "./lib/env";
 import { extensionOf, imageTypeFromExtension } from "../src/lib/utils/image-type";
 import { cropToPoster, type PosterBox } from "../src/lib/utils/server/poster-crop";
+import type { ExtractionInput } from "../src/lib/utils/server/poster-extract-run";
 
 export type PosterCase = { name?: string; url?: string; file?: string; submissionId?: string; caption?: string };
 
@@ -37,14 +38,14 @@ const CROPS_DIR = ".poster-crops";
  * Returns the line to print. Local file only: nothing is stored or uploaded.
  */
 async function saveCrop(
-	image: URL | { buffer: Buffer; contentType: string } | null,
+	image: ExtractionInput["image"],
 	box: PosterBox | null | undefined,
 	n: number,
-	download: (url: string) => Promise<{ buffer: Buffer } | null>,
+	toBuffer: (image: ExtractionInput["image"]) => Promise<Buffer | null>,
 ): Promise<string> {
 	if (!image) return "— (no image)";
 	if (!box) return "— (model says it's already just the poster)";
-	const bytes = image instanceof URL ? (await download(image.href))?.buffer : image.buffer;
+	const bytes = await toBuffer(image);
 	if (!bytes) return "— (couldn't download the image)";
 	const cropped = await cropToPoster(bytes, box);
 	const boxText = `box y ${box.ymin}–${box.ymax}, x ${box.xmin}–${box.xmax}`;
@@ -109,7 +110,7 @@ async function main() {
 		try {
 			let caption = c.caption ?? null;
 			let sourceUrl: string | null = null;
-			let image: URL | { buffer: Buffer; contentType: string } | null = null;
+			let image: ExtractionInput["image"] = null;
 			let capturedAt = new Date();
 
 			if (c.submissionId) {
@@ -157,7 +158,7 @@ async function main() {
 				console.log(`   when     ${when}`);
 				console.log(`   where    ${f.location ?? "—"}${f.latitude != null ? `  [${f.latitude.toFixed(4)}, ${f.longitude!.toFixed(4)}]` : ""}`);
 				console.log(`   tags     ${f.tags.length ? f.tags.join(", ") : "—"}`);
-				console.log(`   crop     ${await saveCrop(image, d.raw?.posterBox, i + 1, run.downloadImage)}`);
+				console.log(`   crop     ${await saveCrop(image, d.raw?.posterBox, i + 1, (img) => run.imageBuffer(img))}`);
 				if (parsed.verbose) console.log(`   content\n${indent(f.content ?? "—")}`);
 			}
 			if (parsed.verbose && d.promptText) console.log(`   prompt text\n${indent(d.promptText)}`);

@@ -31,6 +31,22 @@ export function articleFor(word: string): "a" | "an" {
 	return /^[aeiou]/i.test(word) ? "an" : "a";
 }
 
+/** Event news, with the event's title. The bell and the event email both say it this way. */
+export type EventNewsKind = "spot_opened" | "changed" | "cancelled" | "reminder";
+
+export function eventNewsText(kind: EventNewsKind, title: string): string {
+	switch (kind) {
+		case "spot_opened":
+			return `A spot opened — you're going to ${title}`;
+		case "changed":
+			return `${title} changed its time or place`;
+		case "cancelled":
+			return `${title} was cancelled`;
+		case "reminder":
+			return `Reminder: ${title} is coming up`;
+	}
+}
+
 /**
  * Plain-language text for one notification, from the recipient's point of view ("you / your"). Correct
  * for the identity-scoped bell and for a profile-scoped email section, since both address the recipient
@@ -54,13 +70,13 @@ export function notificationText(n: NotificationTextInput): string {
 		case "EVENT_UPDATE":
 			return n.objectTitle ? `${who} posted an update to ${n.objectTitle}` : `${who} posted an event update`;
 		case "EVENT_CHANGED":
-			return n.objectTitle ? `${n.objectTitle} changed its time or place` : "The event changed its time or place";
+			return n.objectTitle ? eventNewsText("changed", n.objectTitle) : "The event changed its time or place";
 		case "EVENT_CANCELLED":
-			return n.objectTitle ? `${n.objectTitle} was cancelled` : "The event was cancelled";
+			return n.objectTitle ? eventNewsText("cancelled", n.objectTitle) : "The event was cancelled";
 		case "SPOT_OPENED":
-			return n.objectTitle ? `A spot opened — you're going to ${n.objectTitle}` : "A spot opened — you're going";
+			return n.objectTitle ? eventNewsText("spot_opened", n.objectTitle) : "A spot opened — you're going";
 		case "EVENT_REMINDER":
-			return n.objectTitle ? `Reminder: ${n.objectTitle} is coming up` : "Reminder: an event you're going to is coming up";
+			return n.objectTitle ? eventNewsText("reminder", n.objectTitle) : "Reminder: an event you're going to is coming up";
 		case "EVENT_HOST_ADDED":
 			return n.objectTitle ? `${who} added you as a host of ${n.objectTitle}` : `${who} added you as a host of an event`;
 		case "EVENT_INVITED":

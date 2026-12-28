@@ -14,10 +14,13 @@ import {
   validateEventTimes,
   validateEventUpdateData,
   validatePageData,
+  validatePageUpdateData,
+  validateProfileData,
   isValidCoordinate,
   validateGroupName,
   validateGroupMemberRefs,
   isValidTimezone,
+  parseNumber,
 } from "@/lib/validations";
 import { generateHandle, handleFromName, nameFromHandle, sanitizeHandleTyping } from "@/lib/utils/handle";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS } from "@/lib/const/messaging";
@@ -508,6 +511,39 @@ describe("validateEventPublishable", () => {
       title: "Stale", content: "Details", eventDateTime: new Date(2000, 1, 1), location: "Portland, OR",
     })).toMatchObject({ valid: false });
   });
+
+  test("takes raw form values: nulls, a string date and a string latitude", () => {
+    expect(validateEventPublishable({
+      title: "Ready", content: "Details", eventDateTime: futureDate.toISOString(), eventEndDateTime: null,
+      eventTimezone: "America/Los_Angeles", location: null, latitude: "45.5", longitude: "-122.6", tags: null,
+    })).toEqual({ valid: true });
+  });
+
+  test("a missing date is refused", () => {
+    expect(validateEventPublishable({
+      title: "Ready", content: "Details", eventTimezone: "America/Los_Angeles",
+    })).toMatchObject({ valid: false, error: "Event date must be in the future" });
+  });
+});
+
+describe("parseNumber", () => {
+  test("blank and missing input is null, not 0", () => {
+    expect(parseNumber("")).toBeNull();
+    expect(parseNumber("   ")).toBeNull();
+    expect(parseNumber(null)).toBeNull();
+    expect(parseNumber(undefined)).toBeNull();
+  });
+
+  test("numbers and numeric strings parse", () => {
+    expect(parseNumber(3)).toBe(3);
+    expect(parseNumber("1.5")).toBe(1.5);
+  });
+
+  test("anything not finite is null", () => {
+    expect(parseNumber(NaN)).toBeNull();
+    expect(parseNumber("abc")).toBeNull();
+    expect(parseNumber(Infinity)).toBeNull();
+  });
 });
 
 describe("validateEventUpdateData", () => {
@@ -532,6 +568,30 @@ describe("validateEventUpdateData", () => {
 // ---------------------------------------------------------------------------
 // validatePageData
 // ---------------------------------------------------------------------------
+describe("profile and page visibility", () => {
+  // Invite only is for one event. A profile or page asking for it is refused, not saved as Followers only.
+  test("a profile can't be Invite only", () => {
+    expect(validateProfileData({ contentVisibility: "INVITE_ONLY" } as never)).toEqual({
+      valid: false,
+      error: "contentVisibility must be one of LISTED, UNLISTED, FOLLOWERS_ONLY",
+    });
+  });
+
+  test("a page can't be Invite only", () => {
+    expect(validatePageUpdateData({ contentVisibility: "INVITE_ONLY" } as never))
+      .toMatchObject({ valid: false, error: "contentVisibility must be one of LISTED, UNLISTED, FOLLOWERS_ONLY" });
+  });
+
+  test("Followers only and Private are accepted", () => {
+    expect(validateProfileData({ profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" } as never)).toEqual({ valid: true });
+  });
+
+  test("an unknown Profile Visibility is refused", () => {
+    expect(validatePageUpdateData({ profileVisibility: "SECRET" } as never))
+      .toMatchObject({ valid: false, error: "profileVisibility must be PUBLIC or PRIVATE" });
+  });
+});
+
 describe("validatePageData", () => {
   test("accepts valid page data", () => {
     expect(validatePageData({ name: "Portland Makers", handle: "portland-makers" })).toEqual({ valid: true });
