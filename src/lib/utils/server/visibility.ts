@@ -10,7 +10,7 @@
 
 import { cache } from "react";
 import { ContentVisibility, ProfileVisibility, ResourceType, type Prisma } from "@prisma/client";
-import { CONTENT_VISIBILITY, VISIBILITIES, VISIBILITIES_ON_EXPLORE, visibilitiesMovedBy, type PostedOnProfile, type Speaker, type VisibilityAudience } from "@/lib/const/content-visibility";
+import { CONTENT_VISIBILITY, VISIBILITIES, visibilitiesMovedBy, type PostedOnProfile, type Speaker, type VisibilityAudience } from "@/lib/const/content-visibility";
 import { isActingRole } from "@/lib/const/roles";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
@@ -260,6 +260,7 @@ export function isContentOwner(
 /** The where-fields Post and Event share, so one rule serves both tables. */
 type ContentWhere = {
   status?: "DRAFT" | "PUBLISHED";
+  cancelledAt?: null;
   contentVisibility?: ContentVisibility | { in: ContentVisibility[] };
   userId?: string | { in: string[] };
   pageId?: string | null | { in: string[] };
@@ -423,47 +424,69 @@ export function whereVisibleTo<Where extends object>(
   return { AND: [where, contentVisibleTo(viewer, table, question)] };
 }
 
-/** What belongs to a profile's collection, before asking who may see it.
- *  A member post shows on its author's profile only where its page could be seen (rule 12). */
-const CONTENT_IN_COLLECTION = {
-  PAGE: (id: string) => ({ pageId: id }),
-  USER: (id: string, viewer: ViewerContext) => ({
-    userId: id,
-    OR: [
-      { pageId: null },
-      {
-        asPageId: null,
-        showOnAuthorProfile: true,
-        OR: [
-          { page: { profileVisibility: "PUBLIC" as const } },
-          followsOrBelongsToProfilePostedOn(viewer),
-        ],
-      },
-    ],
-  }),
-} satisfies Record<EntityRef["type"], (id: string, viewer: ViewerContext) => ContentWhere>;
+/** Where a collection is: a person's profile, a page, or Explore. */
+export type CollectionPlace = EntityRef | { type: "EXPLORE" };
 
+/**
+ * What belongs to a collection, before asking who may see it. A switch, so each case's `place`
+ * narrows to the variant it reads.
+ * - PAGE: what's posted on it.
+ * - USER: a member post shows on its author's profile only where its page could be seen (rule 12).
+ * - EXPLORE: published, not cancelled, and for each visibility the audience its `explore` column
+ *   names (`CONTENT_FOR_AUDIENCE`, the same clause collections use). A null column is no one.
+ */
+function belongsTo(place: CollectionPlace, viewer: ViewerContext, table: ContentTable): ContentWhere {
+  switch (place.type) {
+    case "PAGE":
+      return { pageId: place.id };
+    case "USER":
+      return {
+        userId: place.id,
+        OR: [
+          { pageId: null },
+          {
+            asPageId: null,
+            showOnAuthorProfile: true,
+            OR: [
+              { page: { profileVisibility: "PUBLIC" } },
+              followsOrBelongsToProfilePostedOn(viewer),
+            ],
+          },
+        ],
+      };
+    case "EXPLORE":
+      return {
+        status: "PUBLISHED",
+        ...(table === "event" ? { cancelledAt: null } : {}),
+        OR: VISIBILITIES.flatMap((visibility): ContentWhere[] => {
+          const who = CONTENT_VISIBILITY[visibility].explore;
+          if (!who) return [];
+          const audience: (viewer: ViewerContext) => ContentWhere = CONTENT_FOR_AUDIENCE[who];
+          return [{ contentVisibility: visibility, ...reachOf(audience(viewer), table) }];
+        }),
+      };
+  }
+}
+
+/** A collection holds top-level posts only. Post and event updates show inside their parent. */
+const TOP_LEVEL_POST: ContentWhere = { parentPostId: null, eventId: null };
+
+/** A collection's rows: the caller's filter, what belongs to the place, and what this viewer may see there. */
 export function collectionOf<Where extends object>(
-  profile: EntityRef,
+  place: CollectionPlace,
   viewer: ViewerContext,
   where: Where,
   table: ContentTable = "post",
 ) {
-  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer, table, "collection")] };
+  return {
+    AND: [
+      where,
+      belongsTo(place, viewer, table),
+      contentVisibleTo(viewer, table, "collection"),
+      ...(table === "post" ? [TOP_LEVEL_POST] : []),
+    ],
+  };
 }
-
-export const postsOnExplore = () => ({
-  status: "PUBLISHED" as const,
-  parentPostId: null,
-  eventId: null,
-  contentVisibility: { in: VISIBILITIES_ON_EXPLORE },
-});
-
-export const eventsOnExplore = () => ({
-  status: "PUBLISHED" as const,
-  cancelledAt: null,
-  contentVisibility: { in: VISIBILITIES_ON_EXPLORE },
-});
 
 /** Fetch a post by id and gate it. Missing and not viewable are both null (404). */
 export async function requireViewablePost(id: string, viewer: ViewerContext) {
@@ -558,7 +581,7 @@ export async function voicesThatCanView(
 }
 
 // ---------------------------------------------------------------------------
-// Profile lists. Content feeds use postsOnExplore / eventsOnExplore.
+// Profile lists. Content collections, Explore included, use collectionOf.
 // ---------------------------------------------------------------------------
 
 /** Both PUBLIC and PRIVATE profiles are discoverable. A private one renders as an identity stub. */

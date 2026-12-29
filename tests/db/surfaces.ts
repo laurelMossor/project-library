@@ -1,5 +1,5 @@
 import type { ViewerContext } from "@/lib/utils/server/visibility";
-import { requireViewableEvent, requireViewablePost, recipientsWhoCanView, voicesThatCanView, postsOnExplore, eventsOnExplore } from "@/lib/utils/server/visibility";
+import { requireViewableEvent, requireViewablePost, recipientsWhoCanView, voicesThatCanView, collectionOf, UNAUTHED_VIEWER } from "@/lib/utils/server/visibility";
 import { getPosts, getUpdates } from "@/lib/utils/server/post";
 import { getEvents } from "@/lib/utils/server/event";
 import { hydrateNotificationRows, type NotificationRowForHydration } from "@/lib/utils/server/notification";
@@ -43,10 +43,10 @@ export async function commentVoices(userId: string, item: MatrixItem): Promise<(
   return voicesThatCanView(userId, { type: item.kind === "event" ? "EVENT" : "POST", id: item.id });
 }
 
-export async function exploreIds(): Promise<{ posts: string[]; events: string[] }> {
+export async function exploreIds(viewer: ViewerContext = UNAUTHED_VIEWER): Promise<{ posts: string[]; events: string[] }> {
   const [posts, events] = await Promise.all([
-    prisma.post.findMany({ where: postsOnExplore(), select: { id: true } }),
-    prisma.event.findMany({ where: eventsOnExplore(), select: { id: true } }),
+    prisma.post.findMany({ where: collectionOf({ type: "EXPLORE" }, viewer, {}), select: { id: true } }),
+    prisma.event.findMany({ where: collectionOf({ type: "EXPLORE" }, viewer, {}, "event"), select: { id: true } }),
   ]);
   return { posts: posts.map((row) => row.id).sort(), events: events.map((row) => row.id).sort() };
 }

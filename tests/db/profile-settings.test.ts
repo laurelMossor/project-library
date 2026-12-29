@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
 import { saveMyProfile } from "@/lib/utils/server/profile-update";
-import { applyContentSettingChange, lockContentSetting, postsOnExplore } from "@/lib/utils/server/visibility";
+import { applyContentSettingChange, collectionOf, lockContentSetting, UNAUTHED_VIEWER } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
@@ -46,7 +46,7 @@ describe("profile settings", () => {
 		expect(stored).toEqual({ profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" });
 		const moved = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, select: { contentVisibility: true } });
 		expect(moved.contentVisibility).toBe("FOLLOWERS_ONLY");
-		const onExplore = await prisma.post.findMany({ where: { ...postsOnExplore(), id: post.id }, select: { id: true } });
+		const onExplore = await prisma.post.findMany({ where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { id: post.id }), select: { id: true } });
 		expect(onExplore).toEqual([]);
 	});
 

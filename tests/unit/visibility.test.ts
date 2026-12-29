@@ -32,8 +32,6 @@ import {
   actingViewer,
   isViewerProfile,
   canManageFromProfile,
-  postsOnExplore,
-  eventsOnExplore,
   whereVisibleTo,
   collectionOf,
 } from "@/lib/utils/server/visibility";
@@ -150,15 +148,30 @@ describe("embed selectors exclude sensitive profile fields", () => {
   });
 });
 
-describe("postsOnExplore / eventsOnExplore", () => {
-  test("listed top-level only, beside the caller's own filter", () => {
-    expect(postsOnExplore()).toEqual({
-      status: "PUBLISHED",
-      parentPostId: null,
-      eventId: null,
-      contentVisibility: { in: ["LISTED"] },
-    });
-    expect(eventsOnExplore()).toEqual({ status: "PUBLISHED", cancelledAt: null, contentVisibility: { in: ["LISTED"] } });
+describe("the Explore place", () => {
+  type Branch = { contentVisibility?: string; OR?: unknown[] };
+  const exploreClause = (table: "post" | "event", viewer = UNAUTHED_VIEWER) =>
+    collectionOf({ type: "EXPLORE" }, viewer, {}, table).AND[1] as { status: string; cancelledAt?: null; OR: Branch[] };
+
+  test("published, top-level posts, events not cancelled; Listed for everyone and never Invite only", () => {
+    const posts = collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, {}, "post");
+    expect(posts.AND.at(-1)).toEqual({ parentPostId: null, eventId: null });
+    expect(exploreClause("post")).toMatchObject({ status: "PUBLISHED" });
+    expect(exploreClause("post")).not.toHaveProperty("cancelledAt");
+    expect(exploreClause("event")).toMatchObject({ status: "PUBLISHED", cancelledAt: null });
+    for (const table of ["post", "event"] as const) {
+      const branches = exploreClause(table).OR;
+      expect(branches.find((b) => b.contentVisibility === "LISTED")).toEqual({ contentVisibility: "LISTED" });
+      expect(branches.some((b) => b.contentVisibility === "INVITE_ONLY")).toBe(false);
+    }
+  });
+
+  test("an event collection has no top-level post clause", () => {
+    const events = collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, {}, "event");
+    expect(events.AND).toHaveLength(3);
+  });
+
+  test("whereVisibleTo sits beside the caller's own filter", () => {
     const where = whereVisibleTo(ANON, { id: "post-1" });
     expect(where.AND[0]).toEqual({ id: "post-1" });
     expect(where.AND[1]).toHaveProperty("OR");

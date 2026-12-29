@@ -47,7 +47,7 @@ import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } fro
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, eventsOnExplore, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
+import { collectionOf, UNAUTHED_VIEWER, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
 import { contentSearchClauses } from "./search";
 import type { ListPaging } from "@/lib/utils/paging";
 import { decideContentChange, parseContentChange, saveContentChange, type ContentItem, type EventText } from "./content-changes";
@@ -99,7 +99,7 @@ export async function getEvents(profile: EntityRef, viewer: ViewerContext): Prom
 /** Explore's events, soonest first, a page at a time. */
 export async function listExploreEvents({ search, limit, offset }: ListPaging): Promise<EventItem[]> {
 	const events = await prisma.event.findMany({
-		where: { AND: [eventsOnExplore(), ...contentSearchClauses(search)] },
+		where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { AND: contentSearchClauses(search) }, "event"),
 		select: eventCollectionFields,
 		orderBy: { eventDateTime: "asc" },
 		take: limit,

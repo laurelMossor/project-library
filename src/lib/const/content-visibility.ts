@@ -18,7 +18,8 @@ export const AUDIENCE_ORDER = ["EVERYONE", "FOLLOWERS_AND_MEMBERS", "PAGE_MANAGE
 type VisibilityRow = {
 	order: number;
 	audience: VisibilityAudience;
-	onExplore: boolean;
+	/** Who sees it on Explore; null is no one. Its own column: Listed and Unlisted share an audience but differ here. */
+	explore: Exclude<VisibilityAudience, "PAGE_MANAGERS"> | null;
 	/** Someone outside the audience who has the link sees a locked stub, not a 404 (events only, §5.3). */
 	lockedStub: boolean;
 	/** A profile's Content Visibility setting — not an event-only visibility. */
@@ -28,15 +29,14 @@ type VisibilityRow = {
 };
 
 export const CONTENT_VISIBILITY = {
-	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Listed" },
-	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
-	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
-	INVITE_ONLY:    { order: 3, audience: "PAGE_MANAGERS",         onExplore: false, lockedStub: true,  profileSetting: false, group: "PRIVATE", label: "Invite only" },
+	LISTED:         { order: 0, audience: "EVERYONE",              explore: "EVERYONE", lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Listed" },
+	UNLISTED:       { order: 1, audience: "EVERYONE",              explore: null,       lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
+	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", explore: null,       lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
+	INVITE_ONLY:    { order: 3, audience: "PAGE_MANAGERS",         explore: null,       lockedStub: true,  profileSetting: false, group: "PRIVATE", label: "Invite only" },
 } as const satisfies Record<ContentVisibility, VisibilityRow>;
 
 /** Widest first. `order` is the only definition of wider and narrower. */
 export const VISIBILITIES = (Object.keys(CONTENT_VISIBILITY) as ContentVisibility[]).sort((a, b) => CONTENT_VISIBILITY[a].order - CONTENT_VISIBILITY[b].order);
-export const VISIBILITIES_ON_EXPLORE = VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].onExplore);
 export const PROFILE_SETTING_VISIBILITIES = VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].profileSetting);
 export const POST_VISIBILITIES = PROFILE_SETTING_VISIBILITIES;
 export const EVENT_VISIBILITIES = VISIBILITIES;

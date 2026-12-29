@@ -8,7 +8,7 @@ import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fi
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, postsOnExplore, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
+import { collectionOf, UNAUTHED_VIEWER, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
 import { contentSearchClauses } from "./search";
 import type { ListPaging } from "@/lib/utils/paging";
 import type { EntityRef } from "./activity";
@@ -52,7 +52,7 @@ export async function getPostVisibleTo(id: string, viewer: ViewerContext) {
 /** A profile's top-level posts: what belongs there, and what this viewer may see. */
 export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promise<PostCollectionItem[]> {
 	const posts = await prisma.post.findMany({
-		where: collectionOf(profile, viewer, { parentPostId: null, eventId: null }),
+		where: collectionOf(profile, viewer, {}),
 		select: postCollectionFields,
 		orderBy: { createdAt: "desc" },
 	});
@@ -63,7 +63,7 @@ export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promi
 /** Explore's posts, newest first, a page at a time. */
 export async function listExplorePosts({ search, limit, offset }: ListPaging): Promise<PostCollectionItem[]> {
 	const posts = await prisma.post.findMany({
-		where: { AND: [postsOnExplore(), ...contentSearchClauses(search)] },
+		where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { AND: contentSearchClauses(search) }),
 		select: postCollectionFields,
 		orderBy: { createdAt: "desc" },
 		take: limit,

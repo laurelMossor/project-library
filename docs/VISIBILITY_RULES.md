@@ -44,7 +44,7 @@ A visibility answers two questions:
 | Followers only | followers and members | followers and members | no |
 | Invite only (events) | hosts, invitees, people who RSVPed, and the page's admins and editors (§5.3) | hosts, and the page's admins and editors | no |
 
-- Detail pages, comments, RSVPs, the comment voice picker and notifications ask Can view. Profile and page collections ask Shows in a collection. Explore shows Listed only (invariant 6).
+- Detail pages, comments, RSVPs, the comment voice picker and notifications ask Can view. Collections ask Shows in a collection: a profile's, a page's and Explore. Explore shows Listed only (invariant 6).
 - Followers only on a page means its followers and its members.
 - Wider and narrower follow the table's order (`order` in `CONTENT_VISIBILITY`), which compares audiences. Order is its own column because Listed and Unlisted have the same audience.
 - The table is code: `CONTENT_VISIBILITY` in `content-visibility.ts`. A new visibility won't compile until every column is answered. Its audience must be no larger than the visibility above it.
@@ -169,7 +169,7 @@ Each invariant says where a rule is enforced.
    (`canViewMemberList`). The list action enforces these server-side; the UI hiding a link is not
    the gate.
 
-6. **Global collections are Listed only.** Explore uses `postsOnExplore` / `eventsOnExplore`.
+6. **Global collections are Listed only.** Explore uses `collectionOf({ type: "EXPLORE" }, viewer, …)`.
    Unlisted and Followers-only content stays on the profile collection.
 
 7. **Content the viewer can't open 404s (never 403).** A detail or mutation route for content the
@@ -220,7 +220,7 @@ Each invariant says where a rule is enforced.
 
 12. **A post is never wider on its author's profile than on its page.** A post on a page reaches the
     page's audience. Showing it on the author's profile (`showOnAuthorProfile`) adds a place it
-    appears; `CONTENT_IN_COLLECTION.USER` (used by `collectionOf`) still requires the viewer to be
+    appears; `belongsTo`'s USER case (used by `collectionOf`) still requires the viewer to be
     able to see it on that page. Following the author is not enough to see a private page's member
     post. Placement (`pageId` / `asPageId` / `showOnAuthorProfile`) can change only while the post is
     a draft, and a reply copies its parent's placement. The author gets no shortcut either: an
@@ -255,8 +255,8 @@ Each invariant says where a rule is enforced.
 | any other post or event query | `whereVisibleTo(viewer, where)` — Can view by default. Pass a `ContentQuestion` (`view` / `collection`) as the fourth argument |
 | a host, an invitee, someone who RSVPed | nothing to call: `whereVisibleTo` adds them (§5.2) |
 | the invites that are this viewer's (the Invited tab on /events) | `liveInvitesFor(viewer)` — the same rule `invitedContent` uses; null when there can be none (§5.2) |
-| a profile's collection | `collectionOf(profile, viewer, where)` — asks `collection` |
-| Explore | `postsOnExplore()` / `eventsOnExplore()` |
+| a profile's collection | `collectionOf(place, viewer, where)` — asks `collection`. A `CollectionPlace` is a person, a page, or `{ type: "EXPLORE" }` |
+| Explore | `collectionOf({ type: "EXPLORE" }, viewer, where, table)` |
 | which notice recipients can view it | `recipientsWhoCanView(object, recipients)` — keys from `viewerKey` |
 | which voices may comment | `voicesThatCanView(userId, object)` |
 | a profile search | `profileListWhere` (returns `{}`) + strip stub fields for a private profile |
@@ -279,7 +279,7 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - [ ] **Profile detail:** gated with `resolveProfileAccess`. The stub is identity-only.
 - [ ] **Content detail:** `requireViewablePost` / `requireViewableEvent` (or `getPostVisibleTo` / `getEventVisibleTo`); can't open → **404**, except a published Followers-only or Invite-only event's locked stub (§5.3). A draft opens for a profile `isContentOwner` allows.
 - [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
-- [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. Explore uses `postsOnExplore` / `eventsOnExplore`.
+- [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. Explore uses `collectionOf({ type: "EXPLORE" }, viewer, …)`.
 - [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the visibility its form shows; the server saves that visibility or refuses. An update or reply keeps its parent's. A move carries the visibility over.
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.
@@ -350,13 +350,13 @@ Three kinds of people get more than an event's visibility gives them:
 - **Followers only** opens for followers and members of where it is posted (§0), plus hosts and people who RSVPed (§5.2).
 - **Invite only:**
   - **Can view:** hosts, invitees, people who RSVPed (§5.2), and the admins and editors of the page it is on (its audience is `PAGE_MANAGERS`). Anyone else with the link sees the stub.
-  - **Shows in a collection (for them):** on a profile, only hosts and the admins and editors of the page it is on, through the same visibility clause. Never on Explore (`eventsOnExplore`).
+  - **Shows in a collection (for them):** on a profile, only hosts and the admins and editors of the page it is on, through the same visibility clause. Never on Explore (`collectionOf({ type: "EXPLORE" }, viewer, …)`).
   - **Told about it:** hosts, invitees, and people who RSVPed (`invitedContent`, `rsvpedContent`). Publishing one on a page tells the page's admins and editors, not its members.
   - Hidden from search engines (`robots` in `src/app/events/[id]/page.tsx`). Link previews show only what a signed-out visitor can open (`generateMetadata` on that page), so a stub's preview carries no title, description, or image, and is `noindex`. Event ids are hard to guess (cuid2).
 - **Anyone may choose Invite only anywhere:** on their own profile, as a page, or as a member posting to any page, Followers only included. Its audience is the smallest of any visibility, so it is always within R3's limit. Invitees outside the page are people the host named one by one, not an audience the page broadcasts to. A Content Visibility change never moves an invite-only event, since Invite only is never a Content Visibility.
 - The visibility order (`narrowerVisibility`, `limitVisibility`, `carryVisibilityOver`, `visibilitiesMovedBy`) compares audiences (`AUDIENCE_ORDER`), and Invite only is last. A test pins the order (`content-visibility.test.ts`).
 - Each notice picks its own recipients, and Can view only removes the ones who can't open the item: `recipientsWhoCanView(object, recipients)` and `viewGated` in `NOTIFICATION_POLICY` (`activity.ts`), `PAGE_ACTIVITY` included.
-- A cancelled event never shows on Explore (`eventsOnExplore`).
+- A cancelled event never shows on Explore (`collectionOf({ type: "EXPLORE" }, viewer, …)`).
 
 **Who an event notice names.** A notice names the person who acted, by their id, never the profile switcher's page (§2). `event-news.ts` works out the voice from the event row, one rule for every event notice (`NEWS` and `PERSON_NEWS` voices, `eventActor`):
 - **Changes, cancelling, adding a host, inviting** (`"event"`): the page, when the event is posted as that page and the person may speak for it (`canPostAsPage`). Otherwise the person, so a host who isn't an editor of the page is named as themselves.
