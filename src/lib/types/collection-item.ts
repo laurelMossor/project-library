@@ -34,8 +34,6 @@ export interface BaseCollectionItem {
 	pinnedAt: Date | null;
 	/** Set on profile collections. Absent on Explore, which never offers pin. */
 	canPin?: boolean;
-	/** Set beside canPin. True when this viewer may edit the item. */
-	canEdit?: boolean;
 	createdAt: Date;
 	updatedAt: Date;
 	type: CollectionItemType;

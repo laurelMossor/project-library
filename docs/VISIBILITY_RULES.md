@@ -250,7 +250,6 @@ Each invariant says where a rule is enforced.
 | a profile's follower list | `canViewFollowList(access)` |
 | a page's member list | `canViewMemberList(viewer, pageId)` |
 | may this profile edit this draft | `isContentOwner(viewer, content)` — the one-row form of the draft clause. Event hosts: §5.4 |
-| `canEdit` on collection cards | `withCanEdit(items, viewer, kind)` — `isContentOwner` per row; an event row counts its co-hosts |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
 | an event the viewer can't open | `getLockedEventStub(id)` → `LockedEventStub` — attribution only, for a published Followers-only or Invite-only event; null means 404 (§5.3) |
 | any other post or event query | `whereVisibleTo(viewer, where)` — Can view by default. Pass a `ContentQuestion` (`view` / `collection`) as the fourth argument |

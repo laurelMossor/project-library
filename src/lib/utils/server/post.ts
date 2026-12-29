@@ -8,7 +8,7 @@ import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fi
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, postsOnExplore, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo, withCanEdit } from "./visibility";
+import { collectionOf, postsOnExplore, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
 import { contentSearchClauses } from "./search";
 import type { ListPaging } from "@/lib/utils/paging";
 import type { EntityRef } from "./activity";
@@ -57,7 +57,7 @@ export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promi
 		orderBy: { createdAt: "desc" },
 	});
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanEdit(await withCanPin(await toCollectionPosts(posts), viewer.userId, scope), viewer, "post");
+	return withCanPin(await toCollectionPosts(posts), viewer.userId, scope);
 }
 
 /** Explore's posts, newest first, a page at a time. */

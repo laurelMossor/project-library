@@ -253,21 +253,6 @@ export function isContentOwner(
   return content.userId !== null && viewer.ownUserIds.includes(content.userId);
 }
 
-/**
- * Stamp `canEdit` on collection rows. An event row is its own event, so its co-hosts
- * (`hostedEventIds`) count as owners; a post row carries its event in `eventId`.
- */
-export function withCanEdit<T extends { id: string; userId: string | null; asPageId?: string | null; eventId?: string | null }>(
-  items: T[],
-  viewer: ViewerContext,
-  kind: "post" | "event",
-): (T & { canEdit: boolean })[] {
-  return items.map((item) => ({
-    ...item,
-    canEdit: isContentOwner(viewer, kind === "event" ? { ...item, eventId: item.id } : item),
-  }));
-}
-
 // ---------------------------------------------------------------------------
 // The one content rule
 // ---------------------------------------------------------------------------

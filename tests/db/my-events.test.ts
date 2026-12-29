@@ -94,7 +94,6 @@ describe("Hosting", () => {
 
 		const mine = await getMyEvents(viewer, NOW);
 		expect(ids(mine.hosting).sort()).toEqual([draft, secret].sort());
-		expect(mine.hosting.every((event) => event.canEdit)).toBe(true);
 	});
 
 	test("a co-host sees the event in their own Hosting, though it isn't in their profile collection", async () => {

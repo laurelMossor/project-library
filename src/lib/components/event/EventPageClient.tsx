@@ -36,7 +36,6 @@ import { DraftPlacementFields } from "@/lib/components/profile/DraftPlacementFie
 import { AddChip } from "@/lib/components/ui/AddChip";
 import { MESSAGE_CONVERSATION, EVENTS, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { contentIdentity, draftAudience, publishRefusedHint, voiceRef } from "@/lib/utils/content-identity";
-import { TierLabel } from "@/lib/components/visibility/TierLabel";
 import { CONTENT_VISIBILITY, draftVisibilityField, type PostedOnProfile } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
@@ -303,7 +302,6 @@ function EventPageContent({
 								Message
 							</Link>
 						)}
-						<TierLabel tier={event.contentVisibility} canEdit={canEdit} />
 					</div>
 				</div>
 

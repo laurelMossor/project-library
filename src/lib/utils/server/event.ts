@@ -47,7 +47,7 @@ import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } fro
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, eventsOnExplore, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo, withCanEdit } from "./visibility";
+import { collectionOf, eventsOnExplore, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
 import { contentSearchClauses } from "./search";
 import type { ListPaging } from "@/lib/utils/paging";
 import { decideContentChange, parseContentChange, saveContentChange, type ContentItem, type EventText } from "./content-changes";
@@ -93,7 +93,7 @@ export async function getEvents(profile: EntityRef, viewer: ViewerContext): Prom
 		orderBy: { createdAt: "desc" },
 	});
 	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanEdit(await withCanPin(await toCollectionEvents(events), viewer.userId, scope), viewer, "event");
+	return withCanPin(await toCollectionEvents(events), viewer.userId, scope);
 }
 
 /** Explore's events, soonest first, a page at a time. */
@@ -166,8 +166,7 @@ export async function getMyEvents(viewer: ViewerContext, now = new Date()): Prom
 		imageCount: event.images?.length ?? 0,
 	}));
 	return {
-		// Hosting it means being able to edit it, which is what shows the card's Unlisted label.
-		hosting: sortCollectionItemsByDate(hostingShown, "newest", "event").map((event) => ({ ...event, canEdit: true })),
+		hosting: sortCollectionItemsByDate(hostingShown, "newest", "event"),
 		going: goingCards.map((event, i) => ({ ...event, viewerRsvp: going[i].rsvps[0]?.status })),
 		invited: invitedCards,
 	};

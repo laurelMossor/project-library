@@ -4,7 +4,7 @@ vi.mock("@/lib/utils/server/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
 import { makeViewer } from "../helpers/viewer";
-import { isContentOwner, pageViewer, personalViewer, whereVisibleTo, withCanEdit } from "@/lib/utils/server/visibility";
+import { isContentOwner, pageViewer, personalViewer, whereVisibleTo } from "@/lib/utils/server/visibility";
 
 type Draft = { userId: string; asPageId: string | null };
 
@@ -79,20 +79,3 @@ describe("isContentOwner agrees with the draft clause", () => {
   });
 });
 
-describe("withCanEdit", () => {
-  const card = { id: "event-1", userId: "creator", asPageId: null };
-
-  test("an event's co-host can edit its card", () => {
-    const cohost = makeViewer({ userId: "cohost", hostedEventIds: ["event-1"] });
-    expect(withCanEdit([card], cohost, "event")[0].canEdit).toBe(true);
-  });
-
-  test("a stranger can't", () => {
-    expect(withCanEdit([card], makeViewer({ userId: "stranger" }), "event")[0].canEdit).toBe(false);
-  });
-
-  test("a post row's own id is not an event", () => {
-    const viewer = makeViewer({ userId: "cohost", hostedEventIds: ["event-1"] });
-    expect(withCanEdit([card], viewer, "post")[0].canEdit).toBe(false);
-  });
-});

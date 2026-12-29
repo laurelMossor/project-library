@@ -31,7 +31,6 @@ import { postHasContent } from "@/lib/utils/content";
 import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
-import { TierLabel } from "@/lib/components/visibility/TierLabel";
 import { draftVisibilityField, type PostedOnProfile } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
@@ -200,7 +199,6 @@ function PostPageContent({
 								Message
 							</Link>
 						)}
-						<TierLabel tier={post.contentVisibility} canEdit={canEdit} />
 					</div>
 				</div>
 
