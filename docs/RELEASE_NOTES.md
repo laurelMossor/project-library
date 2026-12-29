@@ -10,6 +10,17 @@ Most recent work is at the top. Dates and contents are correlated from git tags 
 
 ---
 
+## v0.6.0 — Explore shows what you follow
+
+- **Explore shows what you follow** — Unlisted and Followers only posts and events from the people and pages you follow, the pages you're in, and you, beside everyone's Listed ones; Invite only never appears.
+- **Numbered pages** — Explore, Events and profiles show 12 at a time with Previous and Next; search and topics cover the whole collection, and Explore search matches topics too.
+- **Simpler sort and cards** — Relevance leaves the sort menu; the visibility pill is gone from cards and post and event pages.
+
+### Bug Fixes
+
+- **Upcoming events on Explore** — no longer drop off past 50; upcoming events come first.
+- **Switching profiles** — Explore shows what the profile you switch to follows, without a reload.
+
 ## Unreleased — Invite-only events and sharing
 
 - **Invite only** — an event visibility that opens only for the people invited (plus its hosts and the page's admins and editors); anyone else with the link sees a private stub. It stays off Explore. Hosts invite by profile or email, and invites go out when the event is published.

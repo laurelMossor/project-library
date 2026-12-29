@@ -19,8 +19,8 @@ enum ProfileVisibility {
 
 // Content distribution. On a user or page this is the Content Visibility new posts and events
 // start at. On a post or event it is that item's own visibility. A top-level draft may set it
-// to the visibility its form shows; publishing locks it. LISTED is on Explore, UNLISTED is by link,
-// FOLLOWERS_ONLY is followers and members. A private profile's Content Visibility is only
+// to the visibility its form shows; publishing locks it. LISTED is on Explore for everyone;
+// UNLISTED (open by link) and FOLLOWERS_ONLY (followers and members) are on Explore for followers and members. A private profile's Content Visibility is only
 // FOLLOWERS_ONLY. (Renamed from `Visibility`; PUBLIC→LISTED, PRIVATE→FOLLOWERS_ONLY. Never reuse PRIVATE here.)
 enum ContentVisibility {
   LISTED

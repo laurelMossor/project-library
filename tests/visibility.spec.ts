@@ -92,10 +92,10 @@ test.describe("PUBLIC profile, UNLISTED content", () => {
   test.describe("owner (alice)", () => {
     test.use({ storageState: STORAGE_STATE.alice });
 
-    test("her own UNLISTED post is on the page and not on Explore", async ({ page }) => {
+    test("her own UNLISTED post is on the page and on her Explore", async ({ page }) => {
       await page.goto("/explore");
       await expect(page.getByRole("heading", { name: "Explore", level: 1 })).toBeVisible();
-      await expect(page.getByText("Unlisted post")).not.toBeVisible();
+      await expect(page.getByText("Unlisted post")).toBeVisible({ timeout: 20_000 });
 
       await page.goto("/unlisted-zine");
       await expect(page.getByRole("heading", { name: "Unlisted Zine", exact: true })).toBeVisible({ timeout: 20_000 });
@@ -175,7 +175,7 @@ function postingAs(page: Page) {
 test.describe("a draft's visibility", () => {
   test.describe("sam publishes one followers-only post", () => {
     test.use({ storageState: STORAGE_STATE.sam });
-    test("an unauthed visitor cannot open it and it is not on Explore", async ({ page, browser }) => {
+    test("an unauthed visitor cannot open it or find it on Explore; it's on sam's own Explore", async ({ page, browser }) => {
       const title = "Sam followers only walkthrough";
       await startDraft(page, "post");
       await chooseVisibility(page, /Followers only/);
@@ -186,10 +186,13 @@ test.describe("a draft's visibility", () => {
 
       await page.goto("/explore");
       await expect(page.getByRole("heading", { name: "Explore", level: 1 })).toBeVisible();
-      await expect(page.getByText(title)).not.toBeVisible();
+      await expect(page.getByText(title)).toBeVisible({ timeout: 20_000 });
 
       const anon = await browser.newContext({ storageState: { cookies: [], origins: [] } });
       const anonPage = await anon.newPage();
+      await anonPage.goto("/explore");
+      await expect(anonPage.getByRole("heading", { name: "Explore", level: 1 })).toBeVisible({ timeout: 20_000 });
+      await expect(anonPage.getByText(title)).not.toBeVisible();
       await anonPage.goto(url);
       await expect(anonPage.getByRole("heading", { name: "Page not found" })).toBeVisible({ timeout: 20_000 });
       await expect(anonPage.getByText(title)).not.toBeVisible();
@@ -233,7 +236,7 @@ test.describe("a draft's visibility", () => {
         await switchToPage(page, "Portland Makers Guild", "admin");
         await expect(page.locator('button[aria-label="Profile menu"]')).toContainText("Portland Makers Guild");
         await page.goto("/settings/profile");
-        await page.getByRole("radio", { name: /Only followers and members of Portland Makers Guild/ }).click();
+        await page.getByRole("radio", { name: /followers and members of Portland Makers Guild, and on Portland Makers Guild\. Only they can open it/ }).click();
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect(page.getByText(/unsaved change/)).not.toBeVisible({ timeout: 15_000 });
 

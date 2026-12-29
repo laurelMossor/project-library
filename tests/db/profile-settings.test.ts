@@ -1,12 +1,13 @@
 /**
- * Saving Profile Visibility Private saves Followers only and those posts leave Explore.
+ * Saving Profile Visibility Private saves Followers only and those posts leave everyone's Explore
+ * but their followers'.
  * Going back to Public leaves the Content Visibility, and a post that was not on it, alone.
  * Two overlapping saves can't leave a private profile with content it may not have.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { prisma } from "@/lib/utils/server/prisma";
 import { saveMyProfile } from "@/lib/utils/server/profile-update";
-import { applyContentSettingChange, collectionOf, lockContentSetting, UNAUTHED_VIEWER } from "@/lib/utils/server/visibility";
+import { applyContentSettingChange, collectionOf, lockContentSetting, UNAUTHED_VIEWER, viewerFor, type ViewerContext } from "@/lib/utils/server/visibility";
 import { resetDatabase } from "../helpers/reset-db";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
@@ -46,8 +47,15 @@ describe("profile settings", () => {
 		expect(stored).toEqual({ profileVisibility: "PRIVATE", contentVisibility: "FOLLOWERS_ONLY" });
 		const moved = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, select: { contentVisibility: true } });
 		expect(moved.contentVisibility).toBe("FOLLOWERS_ONLY");
-		const onExplore = await prisma.post.findMany({ where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { id: post.id }), select: { id: true } });
-		expect(onExplore).toEqual([]);
+		// It leaves a stranger's Explore, and stays on an approved follower's.
+		const onExplore = (viewer: ViewerContext) =>
+			prisma.post.findMany({ where: collectionOf({ type: "EXPLORE" }, viewer, { id: post.id }), select: { id: true } });
+		const stranger = await makeUser("LISTED");
+		expect(await onExplore(await viewerFor(stranger.id, null))).toEqual([]);
+		expect(await onExplore(UNAUTHED_VIEWER)).toEqual([]);
+		const follower = await makeUser("LISTED");
+		await prisma.follow.create({ data: { followerId: follower.id, followingUserId: user.id } });
+		expect(await onExplore(await viewerFor(follower.id, null))).toEqual([post]);
 	});
 
 	test("the same for a page", async () => {

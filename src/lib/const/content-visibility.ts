@@ -18,7 +18,10 @@ export const AUDIENCE_ORDER = ["EVERYONE", "FOLLOWERS_AND_MEMBERS", "PAGE_MANAGE
 type VisibilityRow = {
 	order: number;
 	audience: VisibilityAudience;
-	/** Who sees it on Explore; null is no one. Its own column: Listed and Unlisted share an audience but differ here. */
+	/**
+	 * Who sees it on Explore, by where it's posted; null is no one. Its own column: Listed and
+	 * Unlisted share an audience but differ here, and Invite only is on Explore for no one.
+	 */
 	explore: Exclude<VisibilityAudience, "PAGE_MANAGERS"> | null;
 	/** Someone outside the audience who has the link sees a locked stub, not a 404 (events only, §5.3). */
 	lockedStub: boolean;
@@ -30,8 +33,8 @@ type VisibilityRow = {
 
 export const CONTENT_VISIBILITY = {
 	LISTED:         { order: 0, audience: "EVERYONE",              explore: "EVERYONE", lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Listed" },
-	UNLISTED:       { order: 1, audience: "EVERYONE",              explore: null,       lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
-	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", explore: null,       lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
+	UNLISTED:       { order: 1, audience: "EVERYONE",              explore: "FOLLOWERS_AND_MEMBERS", lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
+	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", explore: "FOLLOWERS_AND_MEMBERS", lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
 	INVITE_ONLY:    { order: 3, audience: "PAGE_MANAGERS",         explore: null,       lockedStub: true,  profileSetting: false, group: "PRIVATE", label: "Invite only" },
 } as const satisfies Record<ContentVisibility, VisibilityRow>;
 
@@ -103,8 +106,14 @@ export const visibilitiesMovedBy = (speaker: Speaker, from: ContentVisibility, t
 
 const VISIBILITY_DESCRIPTIONS = {
 	LISTED:         { USER: () => "Anyone. Shows on Explore and your profile.",                   PAGE: (page: string) => `Anyone. Shows on Explore and ${page}.` },
-	UNLISTED:       { USER: () => "Anyone with the link. Shows on your profile, not on Explore.", PAGE: (page: string) => `Anyone with the link. Shows on ${page}, not on Explore.` },
-	FOLLOWERS_ONLY: { USER: () => "Only people who follow you.",                                  PAGE: (page: string) => `Only followers and members of ${page}.` },
+	UNLISTED: {
+		USER: () => "Shows on Explore for people who follow you, and on your profile. Anyone with the link can open it.",
+		PAGE: (page: string) => `Shows on Explore for followers and members of ${page}, and on ${page}. Anyone with the link can open it.`,
+	},
+	FOLLOWERS_ONLY: {
+		USER: () => "Shows on Explore for people who follow you, and on your profile. Only they can open it.",
+		PAGE: (page: string) => `Shows on Explore for followers and members of ${page}, and on ${page}. Only they can open it.`,
+	},
 	INVITE_ONLY:    { USER: () => "Only people you invite. Not on Explore.",                      PAGE: (page: string) => `Only people you invite. Not on Explore. ${page}'s admins and editors can see it too.` },
 } satisfies Record<ContentVisibility, Record<"USER" | "PAGE", (name: string) => string>>;
 

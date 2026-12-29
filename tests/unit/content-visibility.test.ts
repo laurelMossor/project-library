@@ -153,6 +153,15 @@ describe("the visibility table", () => {
     expect(byOrder.at(-1)?.[0]).toBe("INVITE_ONLY");
   });
 
+  test("Explore: Listed for everyone, Unlisted and Followers only for followers and members, never Invite only", () => {
+    expect(Object.fromEntries(visibilities.map(([name, row]) => [name, row.explore]))).toEqual({
+      LISTED: "EVERYONE",
+      UNLISTED: "FOLLOWERS_AND_MEMBERS",
+      FOLLOWERS_ONLY: "FOLLOWERS_AND_MEMBERS",
+      INVITE_ONLY: null,
+    });
+  });
+
   test("the locked stub shows for exactly Followers only and Invite only", () => {
     expect(visibilities.filter(([, visibility]) => visibility.lockedStub).map(([name]) => name).sort()).toEqual(["FOLLOWERS_ONLY", "INVITE_ONLY"]);
   });

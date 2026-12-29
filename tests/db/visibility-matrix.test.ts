@@ -24,6 +24,11 @@ type ViewerName = (typeof NAMES)[number];
 const EVERYONE: ViewerName[] = [...NAMES];
 const PAGE_EDGE: ViewerName[] = ["pageFollower", "member", "author", "editor", "editorAsPage"];
 
+/** The followers and members of where it's posted: Followers only's audience, and Explore's for Unlisted and Followers only. */
+function followersAndMembersOf(item: MatrixItem): ViewerName[] {
+  return item.pageId ? [...PAGE_EDGE] : ["follower", "author"];
+}
+
 function expectedOpeners(item: MatrixItem): ViewerName[] {
   let names: ViewerName[];
   if (item.status === "DRAFT") {
@@ -32,10 +37,8 @@ function expectedOpeners(item: MatrixItem): ViewerName[] {
     else names = ["author"];
   } else if (item.visibility !== "FOLLOWERS_ONLY") {
     names = [...EVERYONE];
-  } else if (!item.pageId) {
-    names = ["follower", "author"];
   } else {
-    names = [...PAGE_EDGE];
+    names = followersAndMembersOf(item);
   }
   if (item.id === world.updateParentId || item.eventId === world.updateParentId) {
     names = [...new Set<ViewerName>([...names, "host"])];
@@ -139,17 +142,25 @@ describe("collections", () => {
   });
 });
 
+/**
+ * Who finds it on Explore: a published top-level item, Listed for everyone, Unlisted and Followers
+ * only for the followers and members of where it's posted, Invite only for no one. Hosting adds nothing.
+ */
+function expectedOnExplore(item: MatrixItem): ViewerName[] {
+  if (item.status !== "PUBLISHED" || item.parentPostId || item.eventId) return [];
+  if (item.visibility === "LISTED") return [...EVERYONE];
+  if (item.visibility === "INVITE_ONLY") return [];
+  return followersAndMembersOf(item);
+}
+
 describe("explore", () => {
-  test("explore is the published listed top-level items", async () => {
-    const expectedPosts = world.items
-      .filter((item) => item.kind === "post" && item.status === "PUBLISHED" && item.visibility === "LISTED" && !item.parentPostId && !item.eventId)
+  test.each(NAMES)("explore for %s goes by where each item is posted", async (name) => {
+    const expected = (kind: MatrixItem["kind"]) => world.items
+      .filter((item) => item.kind === kind && expectedOnExplore(item).includes(name))
       .map((item) => item.id);
-    const expectedEvents = world.items
-      .filter((item) => item.kind === "event" && item.status === "PUBLISHED" && item.visibility === "LISTED")
-      .map((item) => item.id);
-    const explore = await exploreIds();
-    expect(explore.posts).toEqual(sorted(expectedPosts));
-    expect(explore.events).toEqual(sorted(expectedEvents));
+    const explore = await exploreIds(viewers[name]);
+    expect(explore.posts).toEqual(sorted(expected("post")));
+    expect(explore.events).toEqual(sorted(expected("event")));
   });
 
   test("a draft is never on Explore, even for its author", async () => {

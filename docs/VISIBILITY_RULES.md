@@ -22,7 +22,7 @@ Three fields decide who sees what.
 |-------|----|--------|---------|
 | `profileVisibility` (**Profile Visibility**) | User, Page | Public, Private | who sees the profile: the full profile or the locked stub |
 | `contentVisibility` (**Content Visibility**) | User, Page | Listed, Unlisted, Followers only | the visibility a new post or event starts at |
-| `contentVisibility` (the item's **visibility**) | Post, Event | the three above, plus Invite only for events | who can view it, and which collections show it, Explore included |
+| `contentVisibility` (the item's **visibility**) | Post, Event | the three above, plus Invite only for events | who can view it, and which collections show it: on a profile, and on Explore by follows and membership |
 
 Profile Visibility and Content Visibility are separate settings. Only the person, or a page's admins (invariant 11), changes them.
 
@@ -37,14 +37,15 @@ A visibility answers two questions:
 - **Can view:** who can open it.
 - **Shows in a collection:** whose collections list it. In code: `view` and `collection`. Notifications ask `view`.
 
-| Visibility | Can view | Shows in a collection | Explore |
+| Visibility | Can view | Shows on a profile | Shows on Explore |
 |------|------|----------|---------|
-| Listed | anyone | anyone | yes |
-| Unlisted | anyone | anyone | no |
-| Followers only | followers and members | followers and members | no |
-| Invite only (events) | hosts, invitees, people who RSVPed, and the page's admins and editors (§5.3) | hosts, and the page's admins and editors | no |
+| Listed | anyone | anyone | anyone |
+| Unlisted | anyone | anyone | the followers and members of where it's posted, its author included |
+| Followers only | followers and members | followers and members | the followers and members of where it's posted, its author included |
+| Invite only (events) | hosts, invitees, people who RSVPed, and the page's admins and editors (§5.3) | hosts, and the page's admins and editors | no one |
 
-- Detail pages, comments, RSVPs, the comment voice picker and notifications ask Can view. Collections ask Shows in a collection: a profile's, a page's and Explore. Explore shows Listed only (invariant 6).
+- Detail pages, comments, RSVPs, the comment voice picker and notifications ask Can view. Collections ask Shows in a collection: a profile's, a page's and Explore.
+- **Explore goes by where a post or event is posted** (invariant 6). A follow is a subscription: you see what the people and pages you follow post, what's posted on pages you belong to, and your own, beside everyone's Listed. Logged out, Listed only.
 - Followers only on a page means its followers and its members.
 - Wider and narrower follow the table's order (`order` in `CONTENT_VISIBILITY`), which compares audiences. Order is its own column because Listed and Unlisted have the same audience.
 - The table is code: `CONTENT_VISIBILITY` in `content-visibility.ts`. A new visibility won't compile until every column is answered. Its audience must be no larger than the visibility above it.
@@ -56,11 +57,11 @@ Code comments cite these as R1–R10.
 
 1. **Every post and event has one visibility.** It starts at the Content Visibility of where it is posted (`getContentSetting(profilePostedOn(…))`). It can change while a draft and locks at publish. A draft opens only for whoever may edit it, whatever its visibility.
 2. **Posting as the profile itself may use any visibility**, wider or narrower than its Content Visibility. Users and pages work the same way. For a page, that is anyone who can post as it: admins and editors.
-3. **A member post never reaches more people than its page's Content Visibility.** This goes by who it is posted as, not by role, so a role change never means recalculating posts. An admin who wants a wider event on a Followers-only page posts it as the page. A member can't post Listed on an Unlisted page, because that would put the page's name on Explore. Event rules differ (§5.3): anyone may make an event Invite only.
+3. **A member post never reaches more people than its page's Content Visibility.** This goes by who it is posted as, not by role, so a role change never means recalculating posts. An admin who wants a wider event on a Followers-only page posts it as the page. A member can't post Listed on an Unlisted page, because that would put the page's name on everyone's Explore. Event rules differ (§5.3): anyone may make an event Invite only.
 4. **Changing a Content Visibility moves exactly what matches it.** Every top-level post and event on the old value, draft or published, moves to the new one. Then R3's limit applies. Updates and replies copy their parent. Narrowing a page's setting brings matching member posts down, and widening it widens them. A person's setting never moves a page's posts, and a page's setting never moves a person's own posts. A Profile Visibility change moves posts only through the Content Visibility it leads to. Going back to Public keeps the Content Visibility and approves pending follow requests. Nothing is sent when a visibility changes this way. A notification someone already got stays; if they can no longer open the item, it shows no title and leads to Not found.
 5. **An update or reply has its parent's visibility,** and is posted to and as the same place. It publishes only after its parent. Event rules differ (§5.5): an event update always speaks as its author.
 6. **Opening an event does not open its page.** Someone who can open an event on a private page sees the event. The page's name leads to the locked stub, and only its name, handle, and photo come with the event (invariant 8).
-7. **A private profile's Content Visibility is Followers only. A public profile may use all three.** `contentVisibilityToSave` works out the setting when either one is saved, so making a profile Private can change its Content Visibility, and that change moves posts (R4). One item on a private profile can still be wider on purpose: it opens for anyone, and Listed puts it on Explore.
+7. **A private profile's Content Visibility is Followers only. A public profile may use all three.** `contentVisibilityToSave` works out the setting when either one is saved, so making a profile Private can change its Content Visibility, and that change moves posts (R4). One item on a private profile can still be wider on purpose: it opens for anyone, and Listed puts it on everyone's Explore.
 8. **Publishing uses the same check as creating:** the person may still post there. An update or reply gets the same check.
 9. **The server saves what the form shows.** Save and Publish on a draft send the visibility the picker shows. The server saves that visibility or refuses with a reason (`isVisibilityAllowed`, `visibilityAsSent`). It never saves a different one.
 10. **An RSVP, with any answer, keeps the event:** it can be viewed on any visibility, and never shows in a collection. Event rules differ (§5.2, §5.8).
@@ -170,8 +171,12 @@ Each invariant says where a rule is enforced.
    (`canViewMemberList`). The list action enforces these server-side; the UI hiding a link is not
    the gate.
 
-6. **Global collections are Listed only.** Explore is `getCollectionPage({ type: "EXPLORE" }, viewer, query)`, over `collectionOf({ type: "EXPLORE" }, viewer, …)`.
-   Unlisted and Followers-only content stays on the profile collection.
+6. **Explore goes by where a post or event is posted.** Listed shows for everyone. Unlisted and
+   Followers only show for the followers and members of where it's posted, its author included
+   (an approved follow; a pending request doesn't count). Acting as a page, that's the page's
+   follows and its own posts. Invite only, drafts and cancelled events never show. Explore is
+   `getCollectionPage({ type: "EXPLORE" }, viewer, query)`, over `collectionOf({ type: "EXPLORE" }, viewer, …)`,
+   whose audiences come from the `explore` column of `CONTENT_VISIBILITY`.
 
 7. **Content the viewer can't open 404s (never 403).** A detail or mutation route for content the
    viewer can't open returns 404, so it can't be told apart from "missing". This includes
@@ -331,6 +336,7 @@ Three kinds of people get more than an event's visibility gives them:
 | An invitee, while the invite is live | on any visibility | no | yes | `invitedContent` — by account (`userId`), by a claimed address (`claimedUserId`), or by the signed link (`linkedInviteIds`), through `liveInvitesFor` |
 | Someone who RSVPed, with any answer | on any visibility, even after the event is narrowed | no | by answer (§5.8) | `rsvpedContent` |
 
+- "Shows in a collection" here means profile and page collections. **Hosting, an invite or an RSVP never adds an event to Explore, and never keeps one off.** Explore goes by where it's posted (invariant 6), so a co-host sees an event there exactly when they would without hosting it: it's Listed, or they follow its profile or belong to its page. They always have it under Hosting on /events.
 - A member gets these on their personal profile only (`ownUserIds`), not while acting as a page.
 - A signed-in invitee is recognized by their account, or by an address invite their account claimed (at signup, `claimEventEmailInvites`, or when the host typed an address that already had an account). A guest without an account is recognized by a signed cookie that an emailed link sets. The cookie is sent only on `/events/{id}` paths. That's why a guest sees an event's updates on the event page, not on `/posts/{id}`.
   - **An RSVP:** the link in the RSVP email (`guestRsvpIds`), read only by `getViewerContext`.

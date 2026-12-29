@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 import { prisma } from "@/lib/utils/server/prisma";
 import { getCollectionPage } from "@/lib/utils/server/collection";
-import { personalViewer, UNAUTHED_VIEWER, type CollectionPlace, type ViewerContext } from "@/lib/utils/server/visibility";
+import { personalViewer, UNAUTHED_VIEWER, viewerFor, type CollectionPlace, type ViewerContext } from "@/lib/utils/server/visibility";
+import type { ContentVisibility } from "@prisma/client";
 import { parseFilterParams } from "@/lib/utils/collection-filters";
 import type { CollectionItem } from "@/lib/types/collection";
 import { resetDatabase } from "../helpers/reset-db";
@@ -250,6 +251,127 @@ describe("search and topics", () => {
 		expect(ids((await page(place, UNAUTHED_VIEWER, { search: "%" })).items)).toEqual([percentTitle]);
 		expect(ids((await page(place, UNAUTHED_VIEWER, { search: "_" })).items)).toEqual([underscoreTopic]);
 		expect(ids((await page(place, UNAUTHED_VIEWER, { tags: "_" })).items)).toEqual([underscoreTopic]);
+	});
+});
+
+describe("who you follow", () => {
+	const PERSON = (id: string): CollectionPlace => ({ type: "USER", id });
+	const as = (userId: string, pageId: string | null = null) => viewerFor(userId, pageId);
+
+	async function makePage(adminId: string, memberIds: string[] = []) {
+		n += 1;
+		const page = await prisma.page.create({
+			data: { createdByUserId: adminId, name: `Coll page ${n}`, handle: `collpage${n}`, contentVisibility: "LISTED" },
+			select: { id: true },
+		});
+		await prisma.permission.createMany({
+			data: [
+				{ userId: adminId, resourceId: page.id, resourceType: "PAGE" as const, role: "ADMIN" as const },
+				...memberIds.map((userId) => ({ userId, resourceId: page.id, resourceType: "PAGE" as const, role: "MEMBER" as const })),
+			],
+		});
+		return page;
+	}
+
+	const setVisibility = (table: "post" | "event", id: string, contentVisibility: ContentVisibility) =>
+		table === "post"
+			? prisma.post.update({ where: { id }, data: { contentVisibility } })
+			: prisma.event.update({ where: { id }, data: { contentVisibility } });
+
+	/** Explore narrowed to one test's rows by its search word. */
+	const exploreFor = async (viewer: ViewerContext, word: string) =>
+		ids((await page(EXPLORE, viewer, { search: word })).items).sort();
+
+	test("a pending request sees Listed only; once approved, Unlisted and Followers only too", async () => {
+		const author = await makeUser();
+		const reader = await makeUser();
+		const listed = await makePost(author.id, { title: "followword listed" });
+		const unlisted = await makePost(author.id, { title: "followword unlisted" });
+		const followers = await makePost(author.id, { title: "followword followers" });
+		await setVisibility("post", unlisted, "UNLISTED");
+		await setVisibility("post", followers, "FOLLOWERS_ONLY");
+
+		await prisma.accessRequest.create({ data: { kind: "FOLLOW", requesterId: reader.id, targetUserId: author.id } });
+		expect(await exploreFor(await as(reader.id), "followword")).toEqual([listed]);
+
+		await prisma.follow.create({ data: { followerId: reader.id, followingUserId: author.id } });
+		expect(await exploreFor(await as(reader.id), "followword")).toEqual([listed, unlisted, followers].sort());
+		expect(await exploreFor(UNAUTHED_VIEWER, "followword")).toEqual([listed]);
+	});
+
+	test("your own Unlisted and Followers only posts are on your Explore", async () => {
+		const me = await makeUser();
+		const unlisted = await makePost(me.id, { title: "ownword unlisted" });
+		const followers = await makePost(me.id, { title: "ownword followers" });
+		await setVisibility("post", unlisted, "UNLISTED");
+		await setVisibility("post", followers, "FOLLOWERS_ONLY");
+		expect(await exploreFor(await as(me.id), "ownword")).toEqual([unlisted, followers].sort());
+	});
+
+	test("a member sees their page's Followers only post", async () => {
+		const admin = await makeUser();
+		const member = await makeUser();
+		const outsider = await makeUser();
+		const guild = await makePage(admin.id, [member.id]);
+		const post = await prisma.post.create({
+			data: { userId: admin.id, pageId: guild.id, asPageId: guild.id, title: "memberword", content: "x", status: "PUBLISHED", contentVisibility: "FOLLOWERS_ONLY" },
+			select: { id: true },
+		});
+		expect(await exploreFor(await as(member.id), "memberword")).toEqual([post.id]);
+		expect(await exploreFor(await as(outsider.id), "memberword")).toEqual([]);
+	});
+
+	test("a page that follows a person sees their Unlisted post while acting as the page; its admin as themselves doesn't", async () => {
+		const author = await makeUser();
+		const admin = await makeUser();
+		const guild = await makePage(admin.id);
+		const post = await makePost(author.id, { title: "pageword" });
+		await setVisibility("post", post, "UNLISTED");
+		await prisma.follow.create({ data: { followerPageId: guild.id, followingUserId: author.id } });
+
+		expect(await exploreFor(await as(admin.id, guild.id), "pageword")).toEqual([post]);
+		expect(await exploreFor(await as(admin.id), "pageword")).toEqual([]);
+	});
+
+	test("nobody sees an Invite only event, its host included", async () => {
+		const host = await makeUser();
+		const event = await makeEvent(host.id, ahead(2), { title: "inviteword" });
+		await setVisibility("event", event, "INVITE_ONLY");
+		await prisma.permission.create({ data: { userId: host.id, resourceId: event, resourceType: "EVENT", role: "HOST" } });
+		expect(await exploreFor(await as(host.id), "inviteword")).toEqual([]);
+	});
+
+	test("hosting doesn't change Explore: a co-host sees a Followers only event there only once they follow", async () => {
+		const alice = await makeUser();
+		const coHost = await makeUser();
+		const event = await makeEvent(alice.id, ahead(2), { title: "hostword" });
+		await setVisibility("event", event, "FOLLOWERS_ONLY");
+		await prisma.permission.createMany({
+			data: [
+				{ userId: alice.id, resourceId: event, resourceType: "EVENT", role: "HOST" },
+				{ userId: coHost.id, resourceId: event, resourceType: "EVENT", role: "HOST" },
+			],
+		});
+
+		const viewer = await as(coHost.id);
+		expect(viewer.hostedEventIds).toContain(event);
+		expect(await exploreFor(viewer, "hostword")).toEqual([]);
+		expect(ids((await page(PERSON(alice.id), viewer)).items)).toContain(event);
+
+		await prisma.follow.create({ data: { followerId: coHost.id, followingUserId: alice.id } });
+		expect(await exploreFor(await as(coHost.id), "hostword")).toEqual([event]);
+	});
+
+	test("an RSVP or a live invite doesn't put an Unlisted event on Explore", async () => {
+		const host = await makeUser();
+		const guest = await makeUser();
+		const invitee = await makeUser();
+		const event = await makeEvent(host.id, ahead(2), { title: "rsvpword" });
+		await setVisibility("event", event, "UNLISTED");
+		await prisma.rsvp.create({ data: { eventId: event, userId: guest.id, name: "Guest", email: `guest${n}@example.com`, status: "GOING" } });
+		await prisma.eventInvite.create({ data: { eventId: event, userId: invitee.id, invitedByUserId: host.id } });
+		expect(await exploreFor(await as(guest.id), "rsvpword")).toEqual([]);
+		expect(await exploreFor(await as(invitee.id), "rsvpword")).toEqual([]);
 	});
 });
 

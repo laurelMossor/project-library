@@ -166,6 +166,29 @@ describe("the Explore place", () => {
     }
   });
 
+  test("logged out, Unlisted and Followers only match no one", () => {
+    const branches = exploreClause("post").OR;
+    for (const visibility of ["UNLISTED", "FOLLOWERS_ONLY"]) {
+      const branch = branches.find((b) => b.contentVisibility === visibility) as { OR: Array<{ OR: unknown[] }> };
+      // The follows-or-belongs clause, for a viewer who follows nothing and belongs nowhere.
+      expect(JSON.stringify(branch)).toContain('"pageId":{"in":[]}');
+      expect(JSON.stringify(branch)).toContain('"userId":{"in":[]}');
+    }
+  });
+
+  test("signed in, Unlisted and Followers only go by follows and membership of where it's posted", () => {
+    const member = makeViewer({ userId: "me", roles: [{ pageId: "page-1", role: "MEMBER" }] });
+    for (const table of ["post", "event"] as const) {
+      const branches = exploreClause(table, member).OR;
+      for (const visibility of ["UNLISTED", "FOLLOWERS_ONLY"]) {
+        const branch = JSON.stringify(branches.find((b) => b.contentVisibility === visibility));
+        expect(branch).toContain('"pageId":{"in":["page-1"]}');
+        expect(branch).toContain('"userId":{"in":["me"]}');
+        expect(branch).toContain('"followers"');
+      }
+    }
+  });
+
   test("an event collection has no top-level post clause", () => {
     const events = collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, {}, "event");
     expect(events.AND).toHaveLength(3);
