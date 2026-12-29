@@ -7,8 +7,6 @@ import { resetDatabase } from "../helpers/reset-db";
 import { seedVisibilityMatrix, type MatrixItem, type VisibilityWorld } from "./fixtures";
 import { UNAUTHED_VIEWER, viewerFor, viewerKey, type ViewerContext } from "@/lib/utils/server/visibility";
 import {
-  apiEventIds,
-  apiPostIds,
   bellTitles,
   commentVoices,
   exploreIds,
@@ -141,7 +139,7 @@ describe("collections", () => {
   });
 });
 
-describe("explore and the list routes", () => {
+describe("explore", () => {
   test("explore is the published listed top-level items", async () => {
     const expectedPosts = world.items
       .filter((item) => item.kind === "post" && item.status === "PUBLISHED" && item.visibility === "LISTED" && !item.parentPostId && !item.eventId)
@@ -152,12 +150,12 @@ describe("explore and the list routes", () => {
     const explore = await exploreIds();
     expect(explore.posts).toEqual(sorted(expectedPosts));
     expect(explore.events).toEqual(sorted(expectedEvents));
-    expect(await apiPostIds()).toEqual(explore.posts);
-    expect(await apiEventIds()).toEqual(explore.events);
   });
 
-  test("GET /api/posts ignores userId and does not return drafts", async () => {
-    expect(await apiPostIds(`?userId=${world.users.author.id}`)).toEqual(await apiPostIds());
+  test("a draft is never on Explore, even for its author", async () => {
+    const drafts = world.items.filter((item) => item.status === "DRAFT").map((item) => item.id);
+    const explore = await exploreIds(viewers.author);
+    expect([...explore.posts, ...explore.events].filter((id) => drafts.includes(id))).toEqual([]);
   });
 });
 

@@ -5,7 +5,9 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 import { prisma } from "@/lib/utils/server/prisma";
-import { addEventHost, createEvent, getEvents, getMyEvents, inviteToEvent } from "@/lib/utils/server/event";
+import { addEventHost, createEvent, getMyEvents, inviteToEvent } from "@/lib/utils/server/event";
+import { getCollectionPage } from "@/lib/utils/server/collection";
+import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { getHostedEventIds } from "@/lib/utils/server/permission";
 import { pageViewer, personalViewer } from "@/lib/utils/server/visibility";
 import type { ContentVisibility, PermissionRole, RsvpStatus } from "@prisma/client";
@@ -104,7 +106,7 @@ describe("Hosting", () => {
 
 		const viewer = await me(coHost.id);
 		expect(ids((await getMyEvents(viewer, NOW)).hosting)).toEqual([event]);
-		expect(await getEvents({ type: "USER", id: coHost.id }, viewer)).toEqual([]);
+		expect((await getCollectionPage({ type: "USER", id: coHost.id }, viewer, parseFilterParams({}))).items).toEqual([]);
 	});
 
 	test("acting as a page shows that page's events and no guest lists", async () => {

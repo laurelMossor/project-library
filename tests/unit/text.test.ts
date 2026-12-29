@@ -1,5 +1,15 @@
 import { describe, test, expect } from "vitest";
-import { cleanTags, toTitleCase } from "@/lib/utils/text";
+import { cleanTags, escapeLike, toTitleCase } from "@/lib/utils/text";
+
+describe("escapeLike", () => {
+	test("matches %, _ and backslash literally", () => {
+		expect(escapeLike("50%_off\\now")).toBe("50\\%\\_off\\\\now");
+	});
+
+	test("plain text is unchanged", () => {
+		expect(escapeLike("Woodworking")).toBe("Woodworking");
+	});
+});
 
 describe("toTitleCase", () => {
 	test("capitalizes the first letter of each lowercase word", () => {

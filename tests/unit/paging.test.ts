@@ -1,31 +1,52 @@
-import { describe, test, expect } from "vitest";
-import { listPaging } from "@/lib/utils/paging";
+import { describe, test, expect, vi } from "vitest";
+import { pageAcross, type RowRef, type Segment } from "@/lib/utils/paging";
 
-const page = (query: string) => listPaging(new URLSearchParams(query));
+/** A segment over `n` fake rows named `${name}-0`, `${name}-1`…, recording what was asked of it. */
+function fake(name: string, n: number) {
+	const take = vi.fn(async (skip: number, count: number): Promise<RowRef[]> =>
+		Array.from({ length: Math.max(0, Math.min(count, n - skip)) }, (_, i) => ({ table: "post", id: `${name}-${skip + i}` })));
+	const segment: Segment = { count: async () => n, take };
+	return { segment, take };
+}
 
-describe("listPaging", () => {
-	test("50 a page by default, and for a blank or bad limit", () => {
-		expect(page("")).toEqual({ limit: 50 });
-		expect(page("limit=")).toEqual({ limit: 50 });
-		expect(page("limit=abc")).toEqual({ limit: 50 });
-		expect(page("limit=0")).toEqual({ limit: 50 });
+const ids = (refs: RowRef[]) => refs.map((r) => r.id);
+
+describe("pageAcross", () => {
+	test("an empty collection is one empty page", async () => {
+		expect(await pageAcross([fake("a", 0).segment], 1, 12)).toEqual({ refs: [], page: 1, totalPages: 1 });
 	});
 
-	test("at most 100 a page", () => {
-		expect(page("limit=500").limit).toBe(100);
+	test("a page that spans two segments takes the end of one and the start of the next", async () => {
+		const a = fake("a", 5);
+		const b = fake("b", 5);
+		const result = await pageAcross([a.segment, b.segment], 2, 3);
+		expect(ids(result.refs)).toEqual(["a-3", "a-4", "b-0"]);
+		expect(result.totalPages).toBe(4);
+		expect(a.take).toHaveBeenCalledWith(3, 2);
+		expect(b.take).toHaveBeenCalledWith(0, 1);
 	});
 
-	test("fractions are floored, so the database never sees one", () => {
-		expect(page("limit=1.5&offset=2.7")).toEqual({ limit: 1, offset: 2 });
+	test("segments before the page are skipped without reading them", async () => {
+		const a = fake("a", 4);
+		const b = fake("b", 10);
+		const result = await pageAcross([a.segment, b.segment], 3, 3);
+		expect(ids(result.refs)).toEqual(["b-2", "b-3", "b-4"]);
+		expect(a.take).not.toHaveBeenCalled();
 	});
 
-	test("a negative or blank offset is dropped", () => {
-		expect(page("offset=-1")).toEqual({ limit: 50 });
-		expect(page("offset=")).toEqual({ limit: 50 });
+	test("a page past the end shows the last page", async () => {
+		const result = await pageAcross([fake("a", 25).segment], 5, 12);
+		expect(result.page).toBe(3);
+		expect(ids(result.refs)).toEqual(["a-24"]);
 	});
 
-	test("search passes through, blank is none", () => {
-		expect(page("search=zines").search).toBe("zines");
-		expect(page("search=").search).toBeUndefined();
+	test("a page below 1 is page 1", async () => {
+		expect((await pageAcross([fake("a", 3).segment], 0, 12)).page).toBe(1);
+	});
+
+	test("a deep page is that page", async () => {
+		const result = await pageAcross([fake("a", 99 * 12).segment], 99, 12);
+		expect(result.page).toBe(99);
+		expect(result.refs).toHaveLength(12);
 	});
 });

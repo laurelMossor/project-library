@@ -14,11 +14,6 @@ export function getEventsWithCoords(
 		);
 }
 
-/** Has anything a pin on the map? The Map view is offered only then. */
-export function hasMappableEvents(items: CollectionItem[]): boolean {
-	return getEventsWithCoords(items).length > 0;
-}
-
 /** Upcoming events with coords — the set Map View should plot. */
 export function getMappableEvents(
 	items: CollectionItem[]
@@ -83,42 +78,3 @@ function sortEventsForExploration<T extends CollectionItem>(items: T[]): T[] {
 
 	return [...upcoming, ...past];
 }
-
-/**
- * Filter collection items by tags
- * Returns items that have at least one tag matching any of the selected tags (case-insensitive, partial match)
- */
-export function filterCollectionItemsByTags(
-	items: CollectionItem[],
-	selectedTags: string[]
-): CollectionItem[] {
-	if (selectedTags.length === 0) {
-		return items;
-	}
-	
-	return items.filter((item) => {
-		const itemTags = item.tags || [];
-		// Return true if any item tag contains any of the selected tags (case-insensitive, partial match)
-		return selectedTags.some((selectedTag) => {
-			const selectedTagLower = selectedTag.toLowerCase();
-			return itemTags.some((itemTag) => 
-				itemTag.toLowerCase().includes(selectedTagLower)
-			);
-		});
-	});
-}
-
-/**
- * Filter collection items by type
- */
-export function filterCollectionItems(
-	items: CollectionItem[],
-	collectionTypeFilter: FilterCollectionType
-): CollectionItem[] {
-	if (collectionTypeFilter === "all") {
-		return items;
-	}
-	
-	return items.filter((item) => item.type === collectionTypeFilter);
-}
-

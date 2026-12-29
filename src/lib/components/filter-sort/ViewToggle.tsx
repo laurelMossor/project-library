@@ -1,4 +1,4 @@
-import { ViewType } from "@/lib/hooks/useFilter";
+import type { ViewType } from "@/lib/utils/collection-filters";
 
 type ViewToggleButtonProps = {
 	label: string;

@@ -1,11 +1,10 @@
 import type { ViewerContext } from "@/lib/utils/server/visibility";
-import { requireViewableEvent, requireViewablePost, recipientsWhoCanView, voicesThatCanView, collectionOf, UNAUTHED_VIEWER } from "@/lib/utils/server/visibility";
-import { getPosts, getUpdates } from "@/lib/utils/server/post";
-import { getEvents } from "@/lib/utils/server/event";
+import { requireViewableEvent, requireViewablePost, recipientsWhoCanView, voicesThatCanView, UNAUTHED_VIEWER, type CollectionPlace } from "@/lib/utils/server/visibility";
+import { getUpdates } from "@/lib/utils/server/post";
+import { getCollectionPage } from "@/lib/utils/server/collection";
+import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { hydrateNotificationRows, type NotificationRowForHydration } from "@/lib/utils/server/notification";
-import { prisma } from "@/lib/utils/server/prisma";
-import { GET as getPostsRoute } from "@/app/api/posts/route";
-import { GET as getEventsRoute } from "@/app/api/events/route";
+import type { CollectionItem } from "@/lib/types/collection";
 import type { MatrixItem } from "./fixtures";
 
 export async function opens(viewer: ViewerContext, item: MatrixItem): Promise<boolean> {
@@ -13,20 +12,24 @@ export async function opens(viewer: ViewerContext, item: MatrixItem): Promise<bo
   return (await requireViewablePost(item.id, viewer)) !== null;
 }
 
+/** Every item a collection shows this viewer, read the way the app does: page after page. */
+export async function collectionItems(place: CollectionPlace, viewer: ViewerContext, params: Record<string, string> = {}): Promise<CollectionItem[]> {
+  const items: CollectionItem[] = [];
+  for (let page = 1; ; page++) {
+    const data = await getCollectionPage(place, viewer, parseFilterParams({ ...params, page: String(page) }));
+    items.push(...data.items);
+    if (page >= data.totalPages) return items;
+  }
+}
+
+const sortedIds = (items: { id: string }[]) => items.map((item) => item.id).sort();
+
 export async function pageCollection(pageId: string, viewer: ViewerContext): Promise<string[]> {
-  const [posts, events] = await Promise.all([
-    getPosts({ type: "PAGE", id: pageId }, viewer),
-    getEvents({ type: "PAGE", id: pageId }, viewer),
-  ]);
-  return [...posts, ...events].map((item) => item.id).sort();
+  return sortedIds(await collectionItems({ type: "PAGE", id: pageId }, viewer));
 }
 
 export async function profileCollection(userId: string, viewer: ViewerContext): Promise<string[]> {
-  const [posts, events] = await Promise.all([
-    getPosts({ type: "USER", id: userId }, viewer),
-    getEvents({ type: "USER", id: userId }, viewer),
-  ]);
-  return [...posts, ...events].map((item) => item.id).sort();
+  return sortedIds(await collectionItems({ type: "USER", id: userId }, viewer));
 }
 
 export async function told(
@@ -44,26 +47,11 @@ export async function commentVoices(userId: string, item: MatrixItem): Promise<(
 }
 
 export async function exploreIds(viewer: ViewerContext = UNAUTHED_VIEWER): Promise<{ posts: string[]; events: string[] }> {
-  const [posts, events] = await Promise.all([
-    prisma.post.findMany({ where: collectionOf({ type: "EXPLORE" }, viewer, {}), select: { id: true } }),
-    prisma.event.findMany({ where: collectionOf({ type: "EXPLORE" }, viewer, {}, "event"), select: { id: true } }),
-  ]);
-  return { posts: posts.map((row) => row.id).sort(), events: events.map((row) => row.id).sort() };
-}
-
-async function idsFrom(response: Response): Promise<string[]> {
-  const rows = await response.json() as { id: string }[];
-  return rows.map((row) => row.id).sort();
-}
-
-export async function apiPostIds(query = ""): Promise<string[]> {
-  const response = await getPostsRoute(new Request(`http://localhost/api/posts${query}`));
-  return idsFrom(response);
-}
-
-export async function apiEventIds(query = ""): Promise<string[]> {
-  const response = await getEventsRoute(new Request(`http://localhost/api/events${query}`));
-  return idsFrom(response);
+  const items = await collectionItems({ type: "EXPLORE" }, viewer);
+  return {
+    posts: sortedIds(items.filter((item) => item.type === "post")),
+    events: sortedIds(items.filter((item) => item.type === "event")),
+  };
 }
 
 export async function updatesOf(

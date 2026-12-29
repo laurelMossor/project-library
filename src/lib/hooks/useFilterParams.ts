@@ -1,64 +1,62 @@
-import { useCallback, useMemo } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
-import { FILTER_COLLECTION_TYPES, FilterCollectionType } from "@/lib/types/collection";
-import { DEFAULT_FILTER_STATE, SORT_OPTIONS, VIEW_TYPES, type FilterState, type SortType, type ViewType } from "./useFilter";
+import { useCallback, useEffect, useOptimistic, useTransition } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { filterParamsUrl, type FilterParamState, type FilterState, type FilterStore } from "@/lib/utils/collection-filters";
 import { EVENTS } from "@/lib/const/routes";
 
 const LAST_COLLECTION_KEY = "lastCollection";
 
-const VALID_TYPES = Object.values(FILTER_COLLECTION_TYPES) as FilterCollectionType[];
-const VALID_SORTS: readonly string[] = SORT_OPTIONS.map((o) => o.value);
-const VALID_VIEWS: readonly string[] = VIEW_TYPES;
-
-/** The filters a URL names: each valid value it carries, and nothing for the ones it doesn't. */
-function parseFilterParams(searchParams: URLSearchParams): Partial<FilterState> {
-	const parsed: Partial<FilterState> = {};
-	const type = searchParams.get("type");
-	const sort = searchParams.get("sort");
-	const view = searchParams.get("view");
-	const tags = searchParams.get("tags");
-	if (type && VALID_TYPES.includes(type as FilterCollectionType)) parsed.collectionType = type as FilterCollectionType;
-	if (sort && VALID_SORTS.includes(sort)) parsed.sort = sort as SortType;
-	if (view && VALID_VIEWS.includes(view)) parsed.view = view as ViewType;
-	if (tags) parsed.tags = tags.split(",").filter(Boolean);
-	return parsed;
-}
-
-export type FilterParamState = FilterState & { search: string };
+type Options = { remember?: boolean; fixedType?: "event" };
 
 /**
- * A collection's filters, owned by the URL. `filters` is read from the URL every render, so a link
- * to the same page (the Events menu item) resets them. `setFilters` writes the URL with
- * `history.replaceState`: Next keeps `useSearchParams` in step without asking the server to render
- * the page again, and the server page (with whoever the session is now) stays as it was.
+ * A collection's query, owned by the URL. The server page reads the URL and renders the page of
+ * rows; `query` is what it rendered from (`data.query`, page clamped). A change writes the URL
+ * with `router.replace`, so the server renders the collection again, as whoever the session is now,
+ * beside the rest of the page (the Events rail comes from the same render).
+ *
+ * The controls follow an optimistic copy of `query`, so they show a change at once and a second
+ * change made before the first lands builds on it. A filter, search or sort change goes back to
+ * page 1; a view switch keeps the page, since the rows are the same. `remember` saves the URL for
+ * "Back to Explore"; profiles pass false so it never points at one.
  */
-export function useFilterParams() {
-	const searchParams = useSearchParams();
+export function useFilterParams(query: FilterParamState, { remember = true, fixedType }: Options = {}) {
+	const router = useRouter();
 	const pathname = usePathname();
+	const searchParams = useSearchParams();
+	const [current, setOptimistic] = useOptimistic(query);
+	const [pending, startTransition] = useTransition();
 
-	const filters = useMemo((): FilterParamState => {
-		return { ...DEFAULT_FILTER_STATE, ...parseFilterParams(searchParams), search: searchParams.get("search") ?? "" };
-	}, [searchParams]);
+	const write = useCallback((next: FilterParamState) => {
+		startTransition(() => {
+			setOptimistic(next);
+			router.replace(filterParamsUrl(pathname, searchParams, next, fixedType), { scroll: false });
+		});
+	}, [router, pathname, searchParams, fixedType, setOptimistic]);
 
-	const setFilters = useCallback((next: Partial<FilterParamState>) => {
-		const state = { ...filters, ...next };
-		const params = new URLSearchParams();
-		if (state.collectionType !== DEFAULT_FILTER_STATE.collectionType) params.set("type", state.collectionType);
-		if (state.sort !== DEFAULT_FILTER_STATE.sort) params.set("sort", state.sort);
-		if (state.view !== DEFAULT_FILTER_STATE.view) params.set("view", state.view);
-		if (state.tags.length > 0) params.set("tags", state.tags.join(","));
-		if (state.search) params.set("search", state.search);
+	const set = useCallback((next: Partial<FilterState>) => {
+		const onlyView = Object.keys(next).every((key) => key === "view");
+		write({ ...current, ...next, page: onlyView ? current.page : 1 });
+	}, [current, write]);
 
-		const qs = params.toString();
-		const url = qs ? `${pathname}?${qs}` : pathname;
-		window.history.replaceState(null, "", url);
+	const setSearch = useCallback((search: string) => {
+		write({ ...current, search, page: 1 });
+	}, [current, write]);
+
+	const pageHref = useCallback(
+		(page: number) => filterParamsUrl(pathname, searchParams, { ...query, page }, fixedType),
+		[pathname, searchParams, query, fixedType],
+	);
+
+	const url = filterParamsUrl(pathname, searchParams, query, fixedType);
+	useEffect(() => {
+		if (!remember) return;
 		try {
 			sessionStorage.setItem(`filterUrl:${pathname}`, url);
 			sessionStorage.setItem(LAST_COLLECTION_KEY, pathname);
 		} catch {}
-	}, [filters, pathname]);
+	}, [remember, pathname, url]);
 
-	return { filters, setFilters };
+	const store: FilterStore = { state: current, set, fixedType };
+	return { store, search: current.search, setSearch, pageHref, pending };
 }
 
 function getPersistedFilterUrl(pathname: string, fallback: string): string {
@@ -67,8 +65,8 @@ function getPersistedFilterUrl(pathname: string, fallback: string): string {
 }
 
 /**
- * The "Back to …" link to whichever of Explore or Events this tab last showed, with its filters.
- * `fallback` is the collection for a direct visit.
+ * The "Back to …" link to whichever of Explore or Events this tab last showed, with its filters
+ * and page. `fallback` is the collection for a direct visit.
  */
 export function getBackToCollection(fallback: string): { href: string; label: string } {
 	let path = fallback;

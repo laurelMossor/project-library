@@ -228,7 +228,8 @@ test.describe("a draft's visibility", () => {
     test("Portland Makers Guild publishes a listed event, then the setting is put back", async ({ page, browser }) => {
       const title = "Guild listed while followers only";
       try {
-        await page.goto("/explore");
+        // Start on Events: deleting the event returns to whichever collection this tab last showed.
+        await page.goto("/events");
         await switchToPage(page, "Portland Makers Guild", "admin");
         await expect(page.locator('button[aria-label="Profile menu"]')).toContainText("Portland Makers Guild");
         await page.goto("/settings/profile");

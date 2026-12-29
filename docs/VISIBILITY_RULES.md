@@ -114,7 +114,8 @@ Each invariant says where a rule is enforced.
 
    **The cookie is the browsing profile; a tab speaks as the profile it shows.** The `acting_page`
    cookie is the last profile you switched to, and a refresh or a full page load renders as that
-   profile. Known gap: an in-app link click renders the new page as the cookie's profile but keeps
+   profile. Known gap: an in-app link click, or a filter or page change on a collection, renders the
+   new page as the cookie's profile but keeps
    the nav, so a stale tab can mix two profiles until its next save, switch, or reload. A new post,
    event, comment, follow, or notification setting speaks as the tab's `as` (`speakingAction`),
    checked with `actingViewer` — a page this person can't act as is refused, never rewritten as the
@@ -169,7 +170,7 @@ Each invariant says where a rule is enforced.
    (`canViewMemberList`). The list action enforces these server-side; the UI hiding a link is not
    the gate.
 
-6. **Global collections are Listed only.** Explore uses `collectionOf({ type: "EXPLORE" }, viewer, …)`.
+6. **Global collections are Listed only.** Explore is `getCollectionPage({ type: "EXPLORE" }, viewer, query)`, over `collectionOf({ type: "EXPLORE" }, viewer, …)`.
    Unlisted and Followers-only content stays on the profile collection.
 
 7. **Content the viewer can't open 404s (never 403).** A detail or mutation route for content the
@@ -178,10 +179,11 @@ Each invariant says where a rule is enforced.
    viewable-but-not-editable). Use `requireViewableEvent` / `requireViewablePost`. Event rules
    differ (§5.3): a published Followers-only or Invite-only event shows its locked stub instead.
 
-7a. **A locked profile hides its collection everywhere.** A page's collection is served only by its
-   profile page, which renders the locked stub for non-edge viewers. There is no JSON collection
-   route; if one is ever added, it must gate on `resolveProfileAccess` (404 unless `FULL`) and use
-   the same getters — an API must not serve what the page view hides.
+7a. **A locked profile hides its collection everywhere.** A profile's collection is served only by
+   its profile page, which calls `getCollectionPage` after `resolveProfileAccess` and renders the
+   locked stub for non-edge viewers instead. There is no JSON collection route, Explore's included;
+   if one is ever added, it must gate on `resolveProfileAccess` (404 unless `FULL`) and call
+   `getCollectionPage` — an API must not serve what the page view hides.
 
 8. **Embeds carry only attribution fields.** Nested selects on another entity ship
    `publicUserEmbedFields` / `publicPageEmbedFields` (id/handle/name/avatar) — never bio, location,
@@ -255,8 +257,7 @@ Each invariant says where a rule is enforced.
 | any other post or event query | `whereVisibleTo(viewer, where)` — Can view by default. Pass a `ContentQuestion` (`view` / `collection`) as the fourth argument |
 | a host, an invitee, someone who RSVPed | nothing to call: `whereVisibleTo` adds them (§5.2) |
 | the invites that are this viewer's (the Invited tab on /events) | `liveInvitesFor(viewer)` — the same rule `invitedContent` uses; null when there can be none (§5.2) |
-| a profile's collection | `collectionOf(place, viewer, where)` — asks `collection`. A `CollectionPlace` is a person, a page, or `{ type: "EXPLORE" }` |
-| Explore | `collectionOf({ type: "EXPLORE" }, viewer, where, table)` |
+| a collection (Explore, a profile, a page) | `getCollectionPage(place, viewer, query)` for a page of cards; `collectionOf(place, viewer, where, table)` for the `where` under it. Both ask `collection`. A `CollectionPlace` is a person, a page, or `{ type: "EXPLORE" }` |
 | which notice recipients can view it | `recipientsWhoCanView(object, recipients)` — keys from `viewerKey` |
 | which voices may comment | `voicesThatCanView(userId, object)` |
 | a profile search | `profileListWhere` (returns `{}`) + strip stub fields for a private profile |
@@ -279,7 +280,7 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - [ ] **Profile detail:** gated with `resolveProfileAccess`. The stub is identity-only.
 - [ ] **Content detail:** `requireViewablePost` / `requireViewableEvent` (or `getPostVisibleTo` / `getEventVisibleTo`); can't open → **404**, except a published Followers-only or Invite-only event's locked stub (§5.3). A draft opens for a profile `isContentOwner` allows.
 - [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
-- [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. Explore uses `collectionOf({ type: "EXPLORE" }, viewer, …)`.
+- [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. A collection page (Explore, Events, a profile) is `getCollectionPage(place, viewer, query)`; Explore is the place `{ type: "EXPLORE" }`.
 - [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the visibility its form shows; the server saves that visibility or refuses. An update or reply keeps its parent's. A move carries the visibility over.
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.

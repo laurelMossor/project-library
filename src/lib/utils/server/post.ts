@@ -3,17 +3,13 @@
 
 import { ContentVisibility, type Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import type { PostItem, PostCollectionItem, PostCreateInput } from "@/lib/types/post";
+import type { PostItem, PostCreateInput } from "@/lib/types/post";
 import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fields";
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, UNAUTHED_VIEWER, profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
-import { contentSearchClauses } from "./search";
-import type { ListPaging } from "@/lib/utils/paging";
-import type { EntityRef } from "./activity";
+import { profileSettings, requireViewableEvent, requireViewablePost, whereVisibleTo } from "./visibility";
 import { canEditContent, canModerateContent, contentAuthority, eventAuthority } from "./permission";
-import { withCanPin } from "./pin";
 import { PlacementError, PlacementForbiddenError, profilePostedOn, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { decideContentChange, parseContentChange, saveContentChange, type ContentItem } from "./content-changes";
 import type { PostText } from "@/lib/types/content-change";
@@ -49,33 +45,10 @@ export async function getPostVisibleTo(id: string, viewer: ViewerContext) {
 	});
 }
 
-/** A profile's top-level posts: what belongs there, and what this viewer may see. */
-export async function getPosts(profile: EntityRef, viewer: ViewerContext): Promise<PostCollectionItem[]> {
-	const posts = await prisma.post.findMany({
-		where: collectionOf(profile, viewer, {}),
-		select: postCollectionFields,
-		orderBy: { createdAt: "desc" },
-	});
-	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(await toCollectionPosts(posts), viewer.userId, scope);
-}
-
-/** Explore's posts, newest first, a page at a time. */
-export async function listExplorePosts({ search, limit, offset }: ListPaging): Promise<PostCollectionItem[]> {
-	const posts = await prisma.post.findMany({
-		where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { AND: contentSearchClauses(search) }),
-		select: postCollectionFields,
-		orderBy: { createdAt: "desc" },
-		take: limit,
-		...(offset !== undefined ? { skip: offset } : {}),
-	});
-	return toCollectionPosts(posts);
-}
-
 type PostCollectionRow = Prisma.PostGetPayload<{ select: typeof postCollectionFields }>;
 
 /** Post rows as collection cards, with their images. */
-async function toCollectionPosts(posts: PostCollectionRow[]) {
+export async function toCollectionPosts(posts: PostCollectionRow[]) {
 	const imagesMap = await getImagesForTargetsBatch("POST", posts.map((p) => p.id));
 	// Collections hold top-level posts only, which always have an author (tombstones are event updates).
 	return posts.flatMap(({ _count, updates, userId, user, ...p }) => userId === null || user === null ? [] : [{

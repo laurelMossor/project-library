@@ -1,6 +1,7 @@
 import { EventItem } from "./event";
 import { PostCollectionItem } from "./post";
 import { hasEnded } from "../utils/event-time";
+import type { FilterParamState } from "../utils/collection-filters";
 
 
 /**
@@ -83,3 +84,20 @@ export function isPastEvent(item: CollectionItem): boolean {
 	if (!isEvent(item)) return false;
 	return hasEnded(getCollectionItemDate(item), item.eventEndDateTime);
 }
+
+/**
+ * One page of a collection, as the server rendered it (`getCollectionPage`). Lives with the types,
+ * not the server module, because the client `Collection` reads it.
+ */
+export type CollectionPageData = {
+	/** The query this page was built from, page clamped: the one source of filter state. */
+	query: FilterParamState;
+	/** This page's cards, in every view. */
+	items: CollectionItem[];
+	/** At least 1. */
+	totalPages: number;
+	/** Whether any located event belongs here, whatever the filters: shows the Map toggle. */
+	hasLocationData: boolean;
+	/** Pins already spent on this profile, for a viewer who may pin here only. */
+	pinnedCount: number | null;
+};

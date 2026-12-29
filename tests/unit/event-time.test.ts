@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { DEFAULT_EVENT_DURATION_MS, eventEndsAt, eventNoticeWorthyChange, eventOpenState, formatEventWhen, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
+import { DEFAULT_EVENT_DURATION_MS, endedWhere, eventEndsAt, eventNoticeWorthyChange, eventOpenState, formatEventWhen, hasEnded, needsCancelBeforeDelete, notEndedWhere, shouldClearEventReminder } from "@/lib/utils/event-time";
 
 const START = new Date("2026-12-13T03:00:00.000Z"); // Sat, Dec 12 · 7 PM PST
 const END = new Date("2026-12-13T05:00:00.000Z"); // 9 PM PST
@@ -55,6 +55,39 @@ describe("notEndedWhere", () => {
 		expect(startFrom.getTime()).toBe(now.getTime() - DEFAULT_EVENT_DURATION_MS);
 		expect(hasEnded(startFrom, null, now)).toBe(false);
 		expect(hasEnded(new Date(startFrom.getTime() - 1), null, now)).toBe(true);
+	});
+});
+
+describe("endedWhere", () => {
+	// Evaluate the two wheres on a row, the way Postgres would (a null column fails any comparison).
+	type Cond = { eventEndDateTime?: null | { gte?: Date; lt?: Date }; eventDateTime?: { gte?: Date; lt?: Date } };
+	const cmp = (value: Date | null, c: { gte?: Date; lt?: Date }) =>
+		value !== null && (c.gte ? value >= c.gte : true) && (c.lt ? value < c.lt : true);
+	const holds = (row: { start: Date; end: Date | null }, where: { OR: Cond[] }) => where.OR.some((cond) =>
+		(cond.eventEndDateTime === undefined || (cond.eventEndDateTime === null ? row.end === null : cmp(row.end, cond.eventEndDateTime)))
+		&& (cond.eventDateTime === undefined || cmp(row.start, cond.eventDateTime)));
+
+	const now = END;
+	const ms = (d: Date, delta: number) => new Date(d.getTime() + delta);
+	const rows = [
+		{ start: START, end: now },
+		{ start: START, end: ms(now, -1) },
+		{ start: START, end: ms(now, 1) },
+		{ start: ms(now, -DEFAULT_EVENT_DURATION_MS), end: null },
+		{ start: ms(now, -DEFAULT_EVENT_DURATION_MS - 1), end: null },
+		{ start: ms(now, 60_000), end: null },
+	];
+
+	test("is exactly the complement of notEndedWhere, on the boundaries", () => {
+		for (const row of rows) {
+			expect(holds(row, endedWhere(now))).toBe(!holds(row, notEndedWhere(now)));
+		}
+	});
+
+	test("agrees with hasEnded", () => {
+		for (const row of rows) {
+			expect(holds(row, endedWhere(now))).toBe(hasEnded(row.start, row.end, now));
+		}
 	});
 });
 

@@ -1,28 +1,26 @@
-"use client";
-
-import { useState, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
-import { ExploreCollection } from "@/lib/components/collection/ExploreCollection";
+import { Suspense } from "react";
+import { Collection } from "@/lib/components/collection/Collection";
 import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { WelcomeBanner } from "@/lib/components/onboarding/WelcomeBanner";
-import { Notice } from "@/lib/components/ui/Notice";
+import { getViewerContext } from "@/lib/utils/server/visibility";
+import { getExplorePage } from "@/lib/utils/server/collection";
+import { parseFilterParams } from "@/lib/utils/collection-filters";
+import { HiddenProfileNotice } from "./HiddenProfileNotice";
 
-export default function ExplorePage() {
-	const notice = useSearchParams().get("notice");
-	// Latch once. The filter sync rewrites the URL and drops the param; the strip still runs its timer.
-	const [showHiddenNotice, setShowHiddenNotice] = useState(false);
-	useEffect(() => {
-		if (notice === "hidden") setShowHiddenNotice(true);
-	}, [notice]);
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+export default async function ExplorePage({ searchParams }: Props) {
+	const [viewer, params] = await Promise.all([getViewerContext(), searchParams]);
+	const { data, unavailableMessage } = await getExplorePage(viewer, parseFilterParams(params));
 
 	return (
 		<>
-			{showHiddenNotice && (
-				<Notice>That page isn&apos;t available to the profile you&apos;re browsing as.</Notice>
-			)}
+			<Suspense>
+				<HiddenProfileNotice />
+			</Suspense>
 			<PageLayout>
 				<WelcomeBanner />
-				<ExploreCollection title="Explore" />
+				<Collection title="Explore" data={data} unavailableMessage={unavailableMessage} />
 			</PageLayout>
 		</>
 	);

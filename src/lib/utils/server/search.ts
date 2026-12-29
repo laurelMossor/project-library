@@ -6,17 +6,41 @@ import { loadFollowStates } from "./follow";
 import { followerColumns, followingColumns } from "./follow-edge";
 import type { EntityRef } from "./activity";
 import { profileListWhere, profileRef, profileSuggestionWhere, UNAUTHED_VIEWER, type ViewerContext } from "./visibility";
+import { escapeLike } from "@/lib/utils/text";
 
 /**
- * A post or event list's search, as clauses for its `AND`: the title or content contains the text.
- * Empty when there is no search, so the list's own filter stands alone.
+ * A post or event list's search, as clauses for its `AND`: the title or content contains the text,
+ * or it has one of `matchedTags` (from `matchingTags([search])`). Empty when there is no search,
+ * so the list's own filter stands alone.
  */
-export function contentSearchClauses(search: string | undefined) {
+export function contentSearchClauses(search: string | undefined, matchedTags: string[] = []) {
 	if (!search) return [];
+	// Prisma's `contains` is a LIKE that leaves `%` and `_` as wildcards, so they're escaped here.
+	const text = escapeLike(search);
 	return [{ OR: [
-		{ title: { contains: search, mode: "insensitive" as const } },
-		{ content: { contains: search, mode: "insensitive" as const } },
+		{ title: { contains: text, mode: "insensitive" as const } },
+		{ content: { contains: text, mode: "insensitive" as const } },
+		...(matchedTags.length > 0 ? [{ tags: { hasSome: matchedTags } }] : []),
 	] }];
+}
+
+/**
+ * The topic values on any post or event that contain one of `terms`, ignoring case. Prisma can't
+ * say "contains" on a `String[]`, so this finds the values and `hasSome` does the rest. Returns
+ * distinct values, bounded by how many topics exist, not by how many rows match. Scans both
+ * tables' tags without an index, until topics get their own table.
+ */
+export async function matchingTags(terms: string[]): Promise<string[]> {
+	const patterns = terms.map((t) => t.trim()).filter(Boolean).map((t) => `%${escapeLike(t)}%`);
+	if (patterns.length === 0) return [];
+	const rows = await prisma.$queryRaw<{ tag: string }[]>`
+		SELECT DISTINCT tag FROM (
+			SELECT unnest(tags) AS tag FROM posts
+			UNION ALL
+			SELECT unnest(tags) AS tag FROM events
+		) t
+		WHERE tag ILIKE ANY (${patterns}::text[])`;
+	return rows.map((r) => r.tag);
 }
 
 // PRIVATE profiles are discoverable in search but render as identity-only stubs — their

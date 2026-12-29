@@ -25,6 +25,20 @@ export function notEndedWhere(now = new Date()) {
 	};
 }
 
+/**
+ * Prisma where for "ended": the query form of `hasEnded`, and the exact complement of
+ * `notEndedWhere` (`eventDateTime` is never null). Not `NOT notEndedWhere`: in SQL that is NULL
+ * for an event with no end, which would drop it from both.
+ */
+export function endedWhere(now = new Date()) {
+	return {
+		OR: [
+			{ eventEndDateTime: { lt: now } },
+			{ eventEndDateTime: null, eventDateTime: { lt: new Date(now.getTime() - DEFAULT_EVENT_DURATION_MS) } },
+		],
+	};
+}
+
 function toMinute(value: Date | string | null | undefined): number | null {
 	if (value == null || value === "") return null;
 	const date = new Date(value);

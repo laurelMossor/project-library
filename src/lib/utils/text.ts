@@ -3,6 +3,11 @@ export const truncateText = (text: string, maxLength: number = 150) => {
     return text.substring(0, maxLength) + "...";
 };
 
+/** Text for a SQL LIKE pattern, matched literally: `%`, `_` and `\` escaped. */
+export function escapeLike(text: string): string {
+	return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 /** Tags as stored: each one trimmed, blanks dropped. Missing tags are an empty list. */
 export function cleanTags(tags: readonly unknown[] | null | undefined): string[] {
 	return (tags ?? []).map((tag) => String(tag).trim()).filter(Boolean);

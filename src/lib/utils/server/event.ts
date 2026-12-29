@@ -47,12 +47,8 @@ import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } fro
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ImageItem } from "@/lib/types/image";
 import type { ViewerContext } from "./visibility";
-import { collectionOf, UNAUTHED_VIEWER, liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
-import { contentSearchClauses } from "./search";
-import type { ListPaging } from "@/lib/utils/paging";
+import { liveInvitesFor, lockContentSetting, requireViewableEvent, whereVisibleTo } from "./visibility";
 import { decideContentChange, parseContentChange, saveContentChange, type ContentItem, type EventText } from "./content-changes";
-import type { EntityRef } from "./activity";
-import { withCanPin } from "./pin";
 import type { Prisma } from "@prisma/client";
 import type { CardUser } from "@/lib/types/card";
 
@@ -83,29 +79,6 @@ export async function getEventVisibleTo(id: string, viewer: ViewerContext): Prom
 	if (!event) return null;
 	const images = await getImagesForTarget("EVENT", id);
 	return toEventItem(event, images);
-}
-
-/** A profile's events: what belongs there, and what this viewer may see. */
-export async function getEvents(profile: EntityRef, viewer: ViewerContext): Promise<EventItem[]> {
-	const events = await prisma.event.findMany({
-		where: collectionOf(profile, viewer, {}, "event"),
-		select: eventCollectionFields,
-		orderBy: { createdAt: "desc" },
-	});
-	const scope = profile.type === "PAGE" ? { pageId: profile.id } : { userId: profile.id };
-	return withCanPin(await toCollectionEvents(events), viewer.userId, scope);
-}
-
-/** Explore's events, soonest first, a page at a time. */
-export async function listExploreEvents({ search, limit, offset }: ListPaging): Promise<EventItem[]> {
-	const events = await prisma.event.findMany({
-		where: collectionOf({ type: "EXPLORE" }, UNAUTHED_VIEWER, { AND: contentSearchClauses(search) }, "event"),
-		select: eventCollectionFields,
-		orderBy: { eventDateTime: "asc" },
-		take: limit,
-		...(offset !== undefined ? { skip: offset } : {}),
-	});
-	return toCollectionEvents(events);
 }
 
 /**

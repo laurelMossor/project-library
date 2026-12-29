@@ -25,15 +25,15 @@ import { notFound } from "next/navigation";
 import { findEntityByHandle } from "@/lib/utils/server/handle";
 import { getUserByHandle } from "@/lib/utils/server/user";
 import { getPageByHandle } from "@/lib/utils/server/page";
-import { getEvents } from "@/lib/utils/server/event";
-import { getPosts } from "@/lib/utils/server/post";
+import { getCollectionPage } from "@/lib/utils/server/collection";
+import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
 import { countPageMembers } from "@/lib/utils/server/permission";
 import { canPostToPage } from "@/lib/const/roles";
 import { canManageFromProfile, canViewMemberList, getViewerContext, isViewerProfile, resolveProfileAccess } from "@/lib/utils/server/visibility";
 import { followStateFor } from "@/lib/utils/server/follow";
-import { ProfileCollectionSection } from "@/lib/components/collection/ProfileCollectionSection";
+import { Collection } from "@/lib/components/collection/Collection";
 import { CenteredLayout } from "@/lib/components/layout/CenteredLayout";
 import { ProfileBody } from "@/lib/components/profile/ProfileBody";
 import { ProfileIdentityBlock } from "@/lib/components/profile/ProfileIdentityBlock";
@@ -44,16 +44,34 @@ import { getPageDisplayName } from "@/lib/types/page";
 import { getUserDisplayName } from "@/lib/types/user";
 import { truncateText } from "@/lib/utils/text";
 import { NEW_IN_OWN_PROFILE } from "@/lib/const/routes";
-import type { AboutCollectionItem } from "@/lib/types/collection";
+import type { AboutCollectionItem, CollectionPageData } from "@/lib/types/collection";
+import type { NewItemTarget } from "@/lib/components/nav-bar/NewItemModal";
 
 type Props = {
 	params: Promise<{ handle: string }>;
-	searchParams: Promise<{ edit?: string }>;
+	/** The collection's query (`edit` is read by ProfileEditClient in the client). */
+	searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+/** A profile's collection, under its header. Profiles never become "Back to Explore". */
+function ProfileCollection({ data, aboutCard, createTarget }: { data: CollectionPageData; aboutCard: AboutCollectionItem | null; createTarget?: NewItemTarget }) {
+	return (
+		<div className="mt-8 pt-8 border-t">
+			<Collection
+				data={data}
+				remember={false}
+				prependCards={aboutCard ? [aboutCard] : []}
+				createTarget={createTarget}
+				emptyMessage="There's nothing here yet."
+				showCreateLinks={false}
+			/>
+		</div>
+	);
+}
+
 // TODO: dry this up considerably
-export default async function HandleProfilePage({ params }: Props) {
-	const { handle } = await params;
+export default async function HandleProfilePage({ params, searchParams }: Props) {
+	const [{ handle }, query] = await Promise.all([params, searchParams.then((p) => parseFilterParams(p))]);
 
 	const entity = await findEntityByHandle(handle);
 	if (!entity) {
@@ -81,13 +99,11 @@ export default async function HandleProfilePage({ params }: Props) {
 
 		const userDisplayName = getUserDisplayName(user);
 
-		const [events, posts, followCounts] = await Promise.all([
-			getEvents({ type: "USER", id: user.id }, viewer),
-			getPosts({ type: "USER", id: user.id }, viewer),
+		const [collection, followCounts] = await Promise.all([
+			getCollectionPage({ type: "USER", id: user.id }, viewer, query),
 			getFollowCounts({ type: "USER", id: user.id }),
 		]);
 		const stats: ProfileStatsData = { target: { type: "user", id: user.id }, counts: followCounts };
-		const collectionItems = [...events, ...posts];
 
 		const aboutCard: AboutCollectionItem | null = user.aboutContent
 			? {
@@ -108,14 +124,7 @@ export default async function HandleProfilePage({ params }: Props) {
 						/>
 					</div>
 
-					<ProfileCollectionSection
-						items={collectionItems}
-						pinScope={{ userId: user.id }}
-						prependCards={aboutCard ? [aboutCard] : []}
-						createTarget={{ to: NEW_IN_OWN_PROFILE, name: "your profile" }}
-						emptyMessage="There's nothing here yet."
-						showCreateLinks={false}
-					/>
+					<ProfileCollection data={collection} aboutCard={aboutCard} createTarget={{ to: NEW_IN_OWN_PROFILE, name: "your profile" }} />
 				</CenteredLayout>
 			);
 		}
@@ -127,13 +136,7 @@ export default async function HandleProfilePage({ params }: Props) {
 					<ProfileBody profile={profile} stats={stats} />
 				</div>
 
-				<ProfileCollectionSection
-					items={collectionItems}
-					pinScope={{ userId: user.id }}
-					prependCards={aboutCard ? [aboutCard] : []}
-					emptyMessage="There's nothing here yet."
-					showCreateLinks={false}
-				/>
+				<ProfileCollection data={collection} aboutCard={aboutCard} />
 			</CenteredLayout>
 		);
 	}
@@ -155,9 +158,8 @@ export default async function HandleProfilePage({ params }: Props) {
 		const access = await resolveProfileAccess("PAGE", page, viewer);
 		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} followState={followState} />;
 
-		const [events, posts, followCounts, memberCount] = await Promise.all([
-			getEvents({ type: "PAGE", id: page.id }, viewer),
-			getPosts({ type: "PAGE", id: page.id }, viewer),
+		const [collection, followCounts, memberCount] = await Promise.all([
+			getCollectionPage({ type: "PAGE", id: page.id }, viewer, query),
 			getFollowCounts({ type: "PAGE", id: page.id }),
 			countPageMembers(page.id),
 		]);
@@ -168,7 +170,6 @@ export default async function HandleProfilePage({ params }: Props) {
 			memberCount,
 			canViewMembers: canViewMemberList(viewer, page.id),
 		};
-		const collectionItems = [...events, ...posts];
 		const displayName = getPageDisplayName(page);
 		// "+ Create" whenever the profile you're on may post here — the same rule as draftPlacement. Acting
 		// as a page: only on that page. Yourself: an admin, editor, or a member where allowed.
@@ -197,14 +198,7 @@ export default async function HandleProfilePage({ params }: Props) {
 						/>
 					</div>
 
-					<ProfileCollectionSection
-						items={collectionItems}
-						pinScope={{ pageId: page.id }}
-						prependCards={pageAboutCard ? [pageAboutCard] : []}
-						createTarget={createTarget}
-						emptyMessage="There's nothing here yet."
-						showCreateLinks={false}
-					/>
+					<ProfileCollection data={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
 				</CenteredLayout>
 			);
 		}
@@ -216,14 +210,7 @@ export default async function HandleProfilePage({ params }: Props) {
 					<ProfileBody profile={pageProfile} stats={stats} />
 				</div>
 
-				<ProfileCollectionSection
-					items={collectionItems}
-					pinScope={{ pageId: page.id }}
-					prependCards={pageAboutCard ? [pageAboutCard] : []}
-					createTarget={createTarget}
-					emptyMessage="There's nothing here yet."
-					showCreateLinks={false}
-				/>
+				<ProfileCollection data={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
 			</CenteredLayout>
 		);
 	}

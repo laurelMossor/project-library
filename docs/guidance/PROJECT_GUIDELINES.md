@@ -55,8 +55,8 @@ The server is the source of truth for what's on screen. There is no client-side 
 
 ## UI Component Map
 ```
-Explore page:  CollectionPage → FilteredCollection → CollectionCard
-Profile pages: ProfileCollectionSection (wraps CollectionPage for user/page profiles)
+Collections:   Collection → CollectionPage → FilteredCollection → CollectionCard
+               (Explore, Events and profiles alike; one page at a time from getCollectionPage, query in the URL)
 Identity:      ProfileTag (avatar + name + handle + badge, works for User or Page)
                IdentityMenu (nav bar account menu: active identity, View profile, Settings, Switch to, Create a page, Log out)
                ProfilePicture (handles User or Page, image or initials fallback)

@@ -3,7 +3,9 @@ import Link from "next/link";
 import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { HeadingTitle } from "@/lib/components/text/HeadingTitle";
 import { CollectionCreateButton } from "@/lib/components/collection/CollectionCreateButton";
-import { ExploreCollection } from "@/lib/components/collection/ExploreCollection";
+import { Collection } from "@/lib/components/collection/Collection";
+import { getExplorePage } from "@/lib/utils/server/collection";
+import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { MyEvents } from "@/lib/components/event/MyEvents";
 import { getViewerContext, profileRef } from "@/lib/utils/server/visibility";
 import { getActingIdentity } from "@/lib/utils/server/session";
@@ -13,11 +15,16 @@ import { firstTabWithEvents } from "@/lib/utils/my-events";
 
 export const metadata = { title: "Events" };
 
-export default async function EventsPage() {
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+export default async function EventsPage({ searchParams }: Props) {
 	// The rail's identity comes from this render too, so it always matches the lists beside it.
-	const [viewer, identity] = await Promise.all([getViewerContext(), getActingIdentity()]);
+	const [viewer, identity, params] = await Promise.all([getViewerContext(), getActingIdentity(), searchParams]);
 	const profile = profileRef(viewer);
-	const mine = profile ? await getMyEvents(viewer) : null;
+	const [mine, explore] = await Promise.all([
+		profile ? getMyEvents(viewer) : null,
+		getExplorePage(viewer, parseFilterParams(params, "event")),
+	]);
 	const entity = identity.activePage ?? identity.currentUser;
 	const hasMine = !!mine && firstTabWithEvents(mine, !viewer.actingPageId) !== null;
 
@@ -49,8 +56,10 @@ export default async function EventsPage() {
 
 				<section className="border-t pt-8">
 					<Suspense>
-						<ExploreCollection
-							type="event"
+						<Collection
+							fixedType="event"
+							data={explore.data}
+							unavailableMessage={explore.unavailableMessage}
 							headerAction={<h2 className="text-2xl font-bold">Find events</h2>}
 							searchPlaceholder="Search events..."
 						/>

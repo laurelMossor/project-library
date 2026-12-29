@@ -34,8 +34,6 @@ Format:
 |---|---|
 | `src/lib/auth.ts` | `user.login` |
 | `src/app/api/auth/signup/route.ts` | `user.signup` |
-| `src/app/api/posts/route.ts` | `post.created` |
-| `src/app/api/events/route.ts` | `event.created` (draft + published) |
 | `src/app/api/pages/route.ts` | `page.created` |
 | `src/app/api/follows/route.ts` | `follow.created` (user + page) |
 | `src/app/api/messages/route.ts` | `message.sent` |

@@ -4,57 +4,55 @@ import { FilteredCollection } from "./FilteredCollection";
 import { PaginationControls } from "./PaginationControls";
 import { EmptyState } from "./EmptyState";
 import { CollectionItem, AboutCollectionItem } from "@/lib/types/collection";
-import type { FilterStore } from "@/lib/hooks/useFilter";
-import { usePagination } from "@/lib/hooks/usePagination";
+import type { FilterStore } from "@/lib/utils/collection-filters";
 import { SearchBar } from "../search/SearchBar";
 import { HeadingTitle } from "../text/HeadingTitle";
 import { PinConfig } from "./CollectionCard";
 
 type CollectionPageProps = {
-	filteredItems: CollectionItem[];
+	/** This page's items, as the server paged them. */
+	items: CollectionItem[];
 	prependItems?: AboutCollectionItem[];
+	/** A change is on its way from the server; the current page stays up, dimmed. */
 	loading: boolean;
-	error: string;
 	search: string;
 	onSearchChange: (value: string) => void;
-	/** The filters and who owns them, plus whether the Map view has anything to show. */
+	/** The filters, plus whether the Map view has anything to show. */
 	filter: FilterStore & { hasLocationData: boolean };
+	currentPage: number;
+	totalPages: number;
+	pageHref: (page: number) => string;
 	/** Heading over the collection. Omit it for no heading (profile pages already name the owner above). */
 	title?: string;
 	/** Sits where the heading would, left of the search bar. */
 	headerAction?: ReactNode;
 	searchPlaceholder?: string;
-	itemsPerPage?: number;
 	showCreateLinks?: boolean;
 	pinConfig?: PinConfig;
 	emptyMessage?: string;
+	/** Replaces the results, for a collection that couldn't be read (rate limited). */
+	unavailableMessage?: string;
 };
 
 export function CollectionPage({
-	filteredItems,
+	items,
 	prependItems = [],
 	loading,
-	error,
 	search,
 	onSearchChange,
 	filter,
+	currentPage,
+	totalPages,
+	pageHref,
 	title,
 	headerAction,
 	searchPlaceholder,
-	itemsPerPage = 12,
 	showCreateLinks = true,
 	pinConfig,
 	emptyMessage,
+	unavailableMessage,
 }: CollectionPageProps) {
-	// Use pagination hook to slice items for current page
-	const {
-		paginatedItems,
-		currentPage,
-		totalPages,
-		nextPage,
-		previousPage,
-	} = usePagination(filteredItems, itemsPerPage);
-
+	const empty = items.length === 0 && prependItems.length === 0;
 	return (
 		<div className="max-w-6xl mx-auto w-full">
 			<div className="flex items-center justify-between gap-4 mb-4">
@@ -66,41 +64,28 @@ export function CollectionPage({
 			</div>
 
 			<FilterBoard filter={filter} />
-			{/* Loading state — only shown on initial load, not during re-fetches */}
-			{loading && filteredItems.length === 0 && (
-				<div className="text-center py-12">
-					<p>Loading collections...</p>
-				</div>
-			)}
 
-			{/* Error state */}
-			{error && (
+			{unavailableMessage ? (
 				<div className="text-center py-12">
-					<p className="text-red-500">{error}</p>
+					<p className="text-red-500">{unavailableMessage}</p>
 				</div>
-			)}
-
-			{/* Empty state — only after we've finished loading */}
-			{!loading && !error && filteredItems.length === 0 && prependItems.length === 0 && (
+			) : empty ? (
 				<EmptyState
 					collectionTypeFilter={filter.state.collectionType}
 					search={search}
 					showCreateLinks={showCreateLinks}
 					message={emptyMessage}
 				/>
-			)}
-
-			{/* Content display — show even during re-fetch to avoid flash */}
-			{!error && (filteredItems.length > 0 || prependItems.length > 0) && (
+			) : (
 				<>
 					<div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
-						<FilteredCollection items={paginatedItems} prependItems={prependItems} view={filter.state.view} pinConfig={pinConfig} />
+						<FilteredCollection items={items} prependItems={prependItems} view={filter.state.view} pinConfig={pinConfig} />
 					</div>
 					<PaginationControls
 						currentPage={currentPage}
 						totalPages={totalPages}
-						onPrevious={previousPage}
-						onNext={nextPage}
+						previousHref={currentPage > 1 ? pageHref(currentPage - 1) : null}
+						nextHref={currentPage < totalPages ? pageHref(currentPage + 1) : null}
 					/>
 				</>
 			)}

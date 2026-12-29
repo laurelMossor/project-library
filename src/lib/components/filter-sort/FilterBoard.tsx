@@ -1,4 +1,4 @@
-import { SORT_OPTIONS, type FilterStore, type SortType } from "@/lib/hooks/useFilter";
+import { SORT_OPTIONS, type FilterStore, type SortType } from "@/lib/utils/collection-filters";
 import { CollectionTypeFilters } from "./CollectionTypeFilters";
 import { ViewToggle } from "./ViewToggle";
 import { TagInputField } from "@/lib/components/inline-editable/TagInputField";

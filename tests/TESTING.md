@@ -20,7 +20,7 @@ npm run test:unit:watch  # watch mode
 No prerequisites — jsdom, `@/` path aliases, Prisma mocked where needed.
 
 Current coverage lives in `tests/unit/`: validators (`validations`), rate
-limiting (`rate-limit`), filtering (`useFilter`), permissions (`permission` —
+limiting (`rate-limit`), filtering (`collection-filters`, `use-filter-params`), permissions (`permission` —
 `canPostAsPage`/`canManagePage`/`canActAsEntity`), visibility helpers
 (`visibility`), handles (`handle-server`, `reserved-handles`), auth tokens and
 the auth route handlers (`auth-tokens`, `verify-email-route`,

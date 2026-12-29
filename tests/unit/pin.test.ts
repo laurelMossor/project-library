@@ -12,7 +12,7 @@ vi.mock("@/lib/utils/server/permission", () => ({
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
-import { MAX_PINNED_PER_PROFILE, pinnedCountInScope } from "@/lib/const/pin";
+import { MAX_PINNED_PER_PROFILE } from "@/lib/const/pin";
 import { canPinContent, otherPinnedCount, withCanPin } from "@/lib/utils/server/pin";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 import { prisma } from "@/lib/utils/server/prisma";
@@ -60,21 +60,6 @@ describe("canPinContent", () => {
 		expect(await canPinContent(null, { userId: "author", pageId: null })).toBe(false);
 		vi.mocked(canPostAsPage).mockResolvedValue(false);
 		expect(await canPinContent("stranger", { userId: "author", pageId: "page-1" })).toBe(false);
-	});
-});
-
-describe("pinnedCountInScope", () => {
-	const items = [
-		{ userId: "author", pageId: null, pinnedAt: new Date("2026-01-01") },
-		{ userId: "author", pageId: null, pinnedAt: new Date("2026-01-02") },
-		{ userId: "author", pageId: "page-1", pinnedAt: new Date("2026-01-03") },
-		{ userId: "author", pageId: "page-1", pinnedAt: new Date("2026-01-04") },
-		{ userId: "author", pageId: null, pinnedAt: null },
-	];
-
-	test("personal pins and page pins are counted apart", () => {
-		expect(pinnedCountInScope(items, { userId: "author" })).toBe(2);
-		expect(pinnedCountInScope(items, { pageId: "page-1" })).toBe(2);
 	});
 });
 
