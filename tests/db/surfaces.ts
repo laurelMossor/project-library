@@ -1,5 +1,5 @@
 import type { ViewerContext } from "@/lib/utils/server/visibility";
-import { requireViewableEvent, requireViewablePost, recipientsWhoCanOpen, voicesThatCanView, postsOnExplore, eventsOnExplore } from "@/lib/utils/server/visibility";
+import { requireViewableEvent, requireViewablePost, recipientsWhoCanView, voicesThatCanView, postsOnExplore, eventsOnExplore } from "@/lib/utils/server/visibility";
 import { getPosts, getUpdates } from "@/lib/utils/server/post";
 import { getEvents } from "@/lib/utils/server/event";
 import { hydrateNotificationRows, type NotificationRowForHydration } from "@/lib/utils/server/notification";
@@ -33,7 +33,7 @@ export async function told(
   item: MatrixItem,
   recipients: { userId: string; contextPageId: string | null; key: string }[],
 ): Promise<Set<string>> {
-  return recipientsWhoCanOpen(
+  return recipientsWhoCanView(
     { type: item.kind === "event" ? "EVENT" : "POST", id: item.id },
     recipients.map(({ userId, contextPageId }) => ({ userId, contextPageId })),
   );

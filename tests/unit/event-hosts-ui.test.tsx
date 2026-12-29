@@ -100,7 +100,7 @@ describe("hostAccessNote", () => {
 	});
 
 	test("adds that they see a Followers only event", () => {
-		expect(hostAccessNote({ lockedTierLabel: "Followers only" })).toBe("Hosts can see and edit this event, invite people and post updates. They'll see it even though it's Followers only.");
+		expect(hostAccessNote({ lockedVisibilityLabel: "Followers only" })).toBe("Hosts can see and edit this event, invite people and post updates. They'll see it even though it's Followers only.");
 	});
 });
 

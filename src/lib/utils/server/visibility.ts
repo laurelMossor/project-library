@@ -2,15 +2,15 @@
 //
 // Profile Visibility (who can see a profile) and a post's or event's visibility (who can open
 // it) are different questions. The content question is one query clause, `contentVisibleTo`,
-// used to open one item, list a collection, and decide who's notified. Each tier answers all
-// three the same way; hosts, invitees and people who RSVPed reach an event beside that, and are
-// never what lists it. Callers pass the question, and use `whereVisibleTo` or `collectionOf`
+// used to view one item (and so decide who's notified) and to show a collection. Each visibility
+// answers both the same way; hosts, invitees and people who RSVPed reach an event beside that, and
+// are never what lists it. Callers pass the question, and use `whereVisibleTo` or `collectionOf`
 // so that clause sits beside their own filter. An event update reaches exactly its event's
 // audience (VISIBILITY_RULES §5.5).
 
 import { cache } from "react";
 import { ContentVisibility, ProfileVisibility, ResourceType, type Prisma } from "@prisma/client";
-import { CONTENT_TIERS, TIERS, TIERS_ON_EXPLORE, tiersMovedBy, type PostedOnProfile, type Speaker, type TierAudience } from "@/lib/const/content-visibility";
+import { CONTENT_VISIBILITY, VISIBILITIES, VISIBILITIES_ON_EXPLORE, visibilitiesMovedBy, type PostedOnProfile, type Speaker, type VisibilityAudience } from "@/lib/const/content-visibility";
 import { isActingRole } from "@/lib/const/roles";
 import { prisma } from "./prisma";
 import { getSessionContext, type SessionContext } from "./session";
@@ -316,12 +316,12 @@ function managedByViewer(viewer: ViewerContext): ContentWhere {
   return { OR: [{ asPageId: pages }, { pageId: pages }] };
 }
 
-/** Each tier's audience, matched on the row that decides it (an update's event: `reachOf`). */
+/** Each visibility's audience, matched on the row that decides it (an update's event: `reachOf`). */
 const CONTENT_FOR_AUDIENCE = {
   EVERYONE: () => ({}),
   FOLLOWERS_AND_MEMBERS: followsOrBelongsToProfilePostedOn,
   PAGE_MANAGERS: managedByViewer,
-} satisfies Record<TierAudience, (viewer: ViewerContext) => ContentWhere>;
+} satisfies Record<VisibilityAudience, (viewer: ViewerContext) => ContentWhere>;
 
 function draftsEditableBy(viewer: ViewerContext): ContentWhere {
   return {
@@ -344,21 +344,22 @@ function hostedContent(viewer: ViewerContext, table: ContentTable): ContentWhere
 }
 
 /**
- * Every tier answers opening, listing and notifying the same way. An RSVP or an invite opens an
- * event and tells its person about it, but never lists it.
+ * Two questions, and every visibility answers both the same way: can this viewer view it (detail
+ * pages, comments, RSVPs, and which notice recipients keep it), and does it show in a collection
+ * for them (Explore, a profile, a page). An RSVP or an invite lets its person view an event, but
+ * never shows it in a collection.
  */
-export type ContentQuestion = "open" | "list" | "notify";
+export type ContentQuestion = "view" | "collection";
 
 /**
- * An invite opens the event (and its updates) and puts its person among those told, on every
- * tier, while it is live. Matched by account on the personal profile (`ownUserIds`: invited by
+ * An invite lets its person view the event (and its updates), on every visibility, while it is live. Matched by account on the personal profile (`ownUserIds`: invited by
  * profile, or an address claimed for the account), or by the emailed link's cookie
  * (`linkedInviteIds`). Never listed.
  */
 /**
  * The live invites that are this viewer's: to their profile, to an address claimed for them, or
  * opened by link in this browser. Null when none can be. The one definition of "invited" (§5.2):
- * the invited tier and the Invited tab on /events both read it.
+ * the invite check here and the Invited tab on /events both read it.
  */
 export function liveInvitesFor(viewer: ViewerContext): Prisma.EventInviteWhereInput | null {
   const linked = viewer.linkedInviteIds ?? [];
@@ -379,7 +380,7 @@ function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWher
 }
 
 /**
- * A tier's audience clause, on the row that decides it. An event update reaches exactly its
+ * A visibility's audience clause, on the row that decides it. An event update reaches exactly its
  * event's audience (§5.5), whoever wrote it, so its audience is matched on the event: a co-host's
  * update, an update after a handoff, and a tombstone all reach the event's followers.
  */
@@ -390,7 +391,7 @@ function reachOf(audience: ContentWhere, table: ContentTable): ContentWhere {
 
 /**
  * An RSVP keeps the event (rule 10): a published event this viewer RSVPed to, with any answer,
- * and its updates, open and notify on every tier. Never listed. Members match on their personal
+ * and its updates, can be viewed on every visibility. Never listed. Members match on their personal
  * profile only (`ownUserIds`); guests by the signed RSVP cookie (`guestRsvpIds`).
  */
 function rsvpedContent(viewer: ViewerContext, table: ContentTable): ContentWhere | null {
@@ -405,22 +406,22 @@ function rsvpedContent(viewer: ViewerContext, table: ContentTable): ContentWhere
   return { status: "PUBLISHED", ...(table === "event" ? eventWhere : { event: eventWhere }) };
 }
 
-/** THE rule: the posts or events this viewer may open, see in a collection, or be told about. */
-function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", question: ContentQuestion = "open"): ContentWhere {
+/** THE rule: the posts or events this viewer may view, or see in a collection. */
+function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", question: ContentQuestion = "view"): ContentWhere {
   const extra: ContentWhere[] = [];
   const hosted = hostedContent(viewer, table);
   if (hosted) extra.push(hosted);
-  if (question !== "list") {
+  if (question === "view") {
     const rsvped = rsvpedContent(viewer, table);
     if (rsvped) extra.push(rsvped);
     const invited = invitedContent(viewer, table);
     if (invited) extra.push(invited);
   }
   return { OR: [
-    ...TIERS.map((tier): ContentWhere => ({
+    ...VISIBILITIES.map((visibility): ContentWhere => ({
       status: "PUBLISHED",
-      contentVisibility: tier,
-      ...reachOf(CONTENT_FOR_AUDIENCE[CONTENT_TIERS[tier].audience](viewer), table),
+      contentVisibility: visibility,
+      ...reachOf(CONTENT_FOR_AUDIENCE[CONTENT_VISIBILITY[visibility].audience](viewer), table),
     })),
     draftsEditableBy(viewer),
     ...extra,
@@ -432,7 +433,7 @@ export function whereVisibleTo<Where extends object>(
   viewer: ViewerContext,
   where: Where,
   table: ContentTable = "post",
-  question: ContentQuestion = "open",
+  question: ContentQuestion = "view",
 ) {
   return { AND: [where, contentVisibleTo(viewer, table, question)] };
 }
@@ -463,20 +464,20 @@ export function collectionOf<Where extends object>(
   where: Where,
   table: ContentTable = "post",
 ) {
-  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer, table, "list")] };
+  return { AND: [where, CONTENT_IN_COLLECTION[profile.type](profile.id, viewer), contentVisibleTo(viewer, table, "collection")] };
 }
 
 export const postsOnExplore = () => ({
   status: "PUBLISHED" as const,
   parentPostId: null,
   eventId: null,
-  contentVisibility: { in: TIERS_ON_EXPLORE },
+  contentVisibility: { in: VISIBILITIES_ON_EXPLORE },
 });
 
 export const eventsOnExplore = () => ({
   status: "PUBLISHED" as const,
   cancelledAt: null,
-  contentVisibility: { in: TIERS_ON_EXPLORE },
+  contentVisibility: { in: VISIBILITIES_ON_EXPLORE },
 });
 
 /** Fetch a post by id and gate it. Missing and not viewable are both null (404). */
@@ -487,26 +488,26 @@ export async function requireViewablePost(id: string, viewer: ViewerContext) {
   });
 }
 
-/** What a locked event stub may show: its tier, who it's hosted by, and where it lives. Nothing else. */
+/** What a locked event stub may show: its visibility, who it's hosted by, and where it lives. Nothing else. */
 export type LockedEventStub = {
-  tier: ContentVisibility;
+  visibility: ContentVisibility;
   /** Who is speaking: the page it's posted as, or the person. */
   hostedBy: { type: "USER" | "PAGE"; id: string; handle: string; name: string };
   /** Where it lives (whose followers a Followers-only event is for), for the follow button. */
   postedOn: { type: "USER" | "PAGE"; handle: string };
 };
 
-const LOCKED_STUB_TIERS = TIERS.filter((tier) => CONTENT_TIERS[tier].lockedStub);
+const LOCKED_STUB_VISIBILITIES = VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].lockedStub);
 
 /**
  * The locked stub for an event this viewer can't open (§5.3): a published Followers-only or
  * Invite-only event. Call it only after the gate (`getEventVisibleTo`) said no. Null otherwise
- * (a draft, a missing event, an open tier), which stays a 404. Selects attribution only, never
+ * (a draft, a missing event, an open visibility), which stays a 404. Selects attribution only, never
  * the title, time, place, description or photos.
  */
 export async function getLockedEventStub(id: string): Promise<LockedEventStub | null> {
   const event = await prisma.event.findFirst({
-    where: { id, status: "PUBLISHED", contentVisibility: { in: LOCKED_STUB_TIERS } },
+    where: { id, status: "PUBLISHED", contentVisibility: { in: LOCKED_STUB_VISIBILITIES } },
     select: {
       contentVisibility: true,
       pageId: true,
@@ -521,7 +522,7 @@ export async function getLockedEventStub(id: string): Promise<LockedEventStub | 
   const asPage = page ? { type: "PAGE" as const, id: page.id, handle: page.handle, name: page.name } : null;
   const hostedBy = event.asPageId && asPage ? asPage : asUser;
   const postedOn = event.pageId && asPage ? asPage : asUser;
-  return { tier: event.contentVisibility, hostedBy, postedOn: { type: postedOn.type, handle: postedOn.handle } };
+  return { visibility: event.contentVisibility, hostedBy, postedOn: { type: postedOn.type, handle: postedOn.handle } };
 }
 
 /** Fetch an event by id and gate it. Missing and not viewable are both null (404). */
@@ -532,19 +533,18 @@ export async function requireViewableEvent(id: string, viewer: ViewerContext) {
   });
 }
 
-/** The key `recipientsWhoCanOpen` returns: one person seen as one profile (null = personal). */
+/** The key `recipientsWhoCanView` returns: one person seen as one profile (null = personal). */
 export function viewerKey(userId: string, contextPageId: string | null): string {
   return `${userId}:${contextPageId ?? ""}`;
 }
 
 /**
- * Which recipients may open this post or event, each checked as the profile the notice was sent to.
- * Pass the question (`open` / `list` / `notify`). Returns `viewerKey`s.
+ * Which recipients can view this post or event, each checked as the profile the notice was sent to.
+ * Returns `viewerKey`s.
  */
-export async function recipientsWhoCanOpen(
+export async function recipientsWhoCanView(
   object: { type: "POST" | "EVENT"; id: string },
   recipients: { userId: string; contextPageId: string | null }[],
-  question: ContentQuestion = "open",
 ): Promise<Set<string>> {
   const unique = [...new Map(recipients.map((r) => [viewerKey(r.userId, r.contextPageId), r])).values()];
   if (unique.length === 0) return new Set();
@@ -552,8 +552,8 @@ export async function recipientsWhoCanOpen(
   const checks = await Promise.all(unique.map(async (recipient) => {
     const viewer = await viewerFor(recipient.userId, recipient.contextPageId);
     const row = object.type === "EVENT"
-      ? await prisma.event.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } })
-      : await prisma.post.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table, question), select: { id: true } });
+      ? await prisma.event.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table), select: { id: true } })
+      : await prisma.post.findFirst({ where: whereVisibleTo(viewer, { id: object.id }, table), select: { id: true } });
     return row ? viewerKey(recipient.userId, recipient.contextPageId) : null;
   }));
   return new Set(checks.filter((id): id is string => id !== null));
@@ -568,7 +568,7 @@ export async function voicesThatCanView(
   object: { type: "POST" | "EVENT"; id: string },
 ): Promise<(string | null)[]> {
   const voices: (string | null)[] = [null, ...(await getManagedPageIds(userId))];
-  const viewable = await recipientsWhoCanOpen(object, voices.map((pageId) => ({ userId, contextPageId: pageId })));
+  const viewable = await recipientsWhoCanView(object, voices.map((pageId) => ({ userId, contextPageId: pageId })));
   return voices.filter((pageId) => viewable.has(viewerKey(userId, pageId)));
 }
 
@@ -626,8 +626,8 @@ const CONTENT_POSTED_ON = {
 
 /**
  * Hold a profile's Content Visibility still until this transaction ends, then read it.
- * A setting change and every save that decides a tier from that setting take this first,
- * so a save never writes a tier checked against a setting that has since changed.
+ * A setting change and every save that decides a visibility from that setting take this first,
+ * so a save never writes a visibility checked against a setting that has since changed.
  * The read comes after the lock, so it sees the latest committed setting.
  */
 export async function lockContentSetting(
@@ -639,7 +639,7 @@ export async function lockContentSetting(
   return profileSettings(profile, tx);
 }
 
-/** A profile's two visibility settings. Inside a transaction that decides a tier from them, take `lockContentSetting` instead. */
+/** A profile's two visibility settings. Inside a transaction that decides a visibility from them, take `lockContentSetting` instead. */
 export async function profileSettings(
   profile: EntityRef,
   db: Prisma.TransactionClient = prisma,
@@ -652,7 +652,7 @@ export async function profileSettings(
   return row;
 }
 
-/** R4. What moves comes from tiersMovedBy, so the SQL never restates the rule. Hold `lockContentSetting` first. */
+/** R4. What moves comes from visibilitiesMovedBy, so the SQL never restates the rule. Hold `lockContentSetting` first. */
 export async function applyContentSettingChange(
   profile: EntityRef,
   from: ContentVisibility,
@@ -660,16 +660,16 @@ export async function applyContentSettingChange(
   tx: Prisma.TransactionClient,
 ) {
   const postedOn = CONTENT_POSTED_ON[profile.type](profile.id);
-  const moving = postedOn.map(({ speaker, where }) => ({ ...where, contentVisibility: { in: tiersMovedBy(speaker, from, to) } }));
+  const moving = postedOn.map(({ speaker, where }) => ({ ...where, contentVisibility: { in: visibilitiesMovedBy(speaker, from, to) } }));
   const data = { contentVisibility: to };
   await tx.post.updateMany({ where: { OR: moving, parentPostId: null, eventId: null }, data });
   await tx.event.updateMany({ where: { OR: moving }, data });
-  const nowOnNewTier = { OR: postedOn.map(({ where }) => where), contentVisibility: to };
+  const nowOnNewVisibility = { OR: postedOn.map(({ where }) => where), contentVisibility: to };
   await tx.post.updateMany({
     where: {
       OR: [
-        ...descendantPostsWhere({ type: "POST", where: { ...nowOnNewTier, parentPostId: null, eventId: null } }),
-        ...descendantPostsWhere({ type: "EVENT", where: nowOnNewTier }),
+        ...descendantPostsWhere({ type: "POST", where: { ...nowOnNewVisibility, parentPostId: null, eventId: null } }),
+        ...descendantPostsWhere({ type: "EVENT", where: nowOnNewVisibility }),
       ],
     },
     data,

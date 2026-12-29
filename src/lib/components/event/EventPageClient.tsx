@@ -37,7 +37,7 @@ import { AddChip } from "@/lib/components/ui/AddChip";
 import { MESSAGE_CONVERSATION, EVENTS, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { contentIdentity, draftAudience, publishRefusedHint, voiceRef } from "@/lib/utils/content-identity";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { CONTENT_TIERS, draftTierField, type PostedOnProfile } from "@/lib/const/content-visibility";
+import { CONTENT_VISIBILITY, draftVisibilityField, type PostedOnProfile } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { PostPageShell } from "@/lib/components/layout/PostPageShell";
@@ -273,7 +273,7 @@ function EventPageContent({
 								placedIn={placedIn}
 								hidePostedAs={canPlace && isDraft}
 								isDraft={isDraft}
-								lockedTierLabel={CONTENT_TIERS[event.contentVisibility].lockedStub ? CONTENT_TIERS[event.contentVisibility].label : null}
+								lockedVisibilityLabel={CONTENT_VISIBILITY[event.contentVisibility].lockedStub ? CONTENT_VISIBILITY[event.contentVisibility].label : null}
 							/>
 						) : !(canPlace && isDraft) && (
 							<ProfileTag
@@ -495,7 +495,7 @@ export function EventPageClient({
 					resource={event as unknown as Record<string, unknown>}
 					onSave={async ({ fields }: SavePayload) => {
 						const sent = fields as EventUpdateData;
-						const data = { ...sent, ...draftTierField(event, sent.contentVisibility, postedOn) };
+						const data = { ...sent, ...draftVisibilityField(event, sent.contentVisibility, postedOn) };
 						const result = await saveEvent({ id: event.id, data });
 						if (!result.ok) throw new Error(result.message);
 					}}

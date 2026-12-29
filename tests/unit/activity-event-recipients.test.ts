@@ -17,7 +17,7 @@ vi.mock("@/lib/utils/server/permission", () => ({
 	getResourcePermissions: vi.fn(),
 }));
 vi.mock("@/lib/utils/server/visibility", () => ({
-	recipientsWhoCanOpen: vi.fn(async () => new Set(["alice:", "sam:"])),
+	recipientsWhoCanView: vi.fn(async () => new Set(["alice:", "sam:"])),
 	viewerKey: (userId: string, contextPageId: string | null) => `${userId}:${contextPageId ?? ""}`,
 }));
 vi.mock("@/lib/utils/server/notification", () => ({ createNotifications: vi.fn() }));
@@ -27,7 +27,7 @@ vi.mock("@/lib/utils/server/log", () => ({ logAction: vi.fn() }));
 import { resolveRecipients } from "@/lib/utils/server/activity";
 import { prisma } from "@/lib/utils/server/prisma";
 import { getEventHostUserIds, getResourcePermissions } from "@/lib/utils/server/permission";
-import { recipientsWhoCanOpen } from "@/lib/utils/server/visibility";
+import { recipientsWhoCanView } from "@/lib/utils/server/visibility";
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -95,7 +95,7 @@ describe("resolveRecipients EVENT target", () => {
 
 	test("view-gated types drop recipients who cannot open the event", async () => {
 		vi.mocked(prisma.rsvp.findMany).mockResolvedValue([{ userId: "alice" }, { userId: "sam" }, { userId: "hidden" }] as never);
-		vi.mocked(recipientsWhoCanOpen).mockResolvedValue(new Set(["alice:", "sam:"]) as never);
+		vi.mocked(recipientsWhoCanView).mockResolvedValue(new Set(["alice:", "sam:"]) as never);
 
 		const rows = await resolveRecipients(
 			NotificationType.EVENT_UPDATE,
@@ -104,10 +104,9 @@ describe("resolveRecipients EVENT target", () => {
 			{ type: NotificationObject.EVENT, id: "ev1" },
 		);
 		expect(rows.map((r) => r.recipientUserId).sort()).toEqual(["alice", "sam"]);
-		expect(recipientsWhoCanOpen).toHaveBeenCalledWith(
+		expect(recipientsWhoCanView).toHaveBeenCalledWith(
 			{ type: "EVENT", id: "ev1" },
 			expect.any(Array),
-			"notify",
 		);
 	});
 });
@@ -124,7 +123,7 @@ describe("resolveRecipients PAGE_ACTIVITY", () => {
 			return [] as never;
 		});
 		// Members hear page activity in their personal bell (contextPageId null).
-		vi.mocked(recipientsWhoCanOpen).mockResolvedValue(new Set(["editor:"]) as never);
+		vi.mocked(recipientsWhoCanView).mockResolvedValue(new Set(["editor:"]) as never);
 
 		const rows = await resolveRecipients(
 			NotificationType.PAGE_ACTIVITY,
@@ -132,10 +131,9 @@ describe("resolveRecipients PAGE_ACTIVITY", () => {
 			{ type: "USER", id: "creator" },
 			{ type: NotificationObject.EVENT, id: "ev1" },
 		);
-		expect(recipientsWhoCanOpen).toHaveBeenCalledWith(
+		expect(recipientsWhoCanView).toHaveBeenCalledWith(
 			{ type: "EVENT", id: "ev1" },
 			expect.any(Array),
-			"notify",
 		);
 		expect(rows.map((r) => r.recipientUserId)).toEqual(["editor"]);
 	});

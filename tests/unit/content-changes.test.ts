@@ -91,7 +91,7 @@ describe("decideContentChange", () => {
 		expect(canEditContent).not.toHaveBeenCalled();
 	});
 
-	test("switching from the page to yourself lowers a listed draft before a sent tier is considered", async () => {
+	test("switching from the page to yourself lowers a listed draft before a sent visibility is considered", async () => {
 		const current = draft({ pageId: "page-1", asPageId: "page-1", contentVisibility: "LISTED" });
 		const next = await decideContentChange("u1", current, ...spread(parseContentChange("post", { asPageId: null })));
 		expect(next.asPageId).toBeNull();

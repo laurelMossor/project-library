@@ -5,49 +5,49 @@
 import type { ContentVisibility, ProfileVisibility } from "@prisma/client";
 
 /**
- * Who a tier is for: who can open it, see it in a collection, and be told about it — one answer
+ * Who a visibility is for: who can view it, see it in a collection, and be told about it — one answer
  * for all three (`contentVisibleTo`). Each audience is no larger than the one before it, in `order`
  * (pinned by a test): everyone, then the followers and members of where it lives, then that page's
- * admins and editors. Hosts, invitees and people who RSVPed reach an event on any tier, beside this.
+ * admins and editors. Hosts, invitees and people who RSVPed reach an event on any visibility, beside this.
  */
-export type TierAudience = "EVERYONE" | "FOLLOWERS_AND_MEMBERS" | "PAGE_MANAGERS";
+export type VisibilityAudience = "EVERYONE" | "FOLLOWERS_AND_MEMBERS" | "PAGE_MANAGERS";
 
-/** Smallest last. The tier-order test checks `CONTENT_TIERS` against this. */
-export const AUDIENCE_ORDER = ["EVERYONE", "FOLLOWERS_AND_MEMBERS", "PAGE_MANAGERS"] as const satisfies readonly TierAudience[];
+/** Smallest last. The visibility-order test checks `CONTENT_VISIBILITY` against this. */
+export const AUDIENCE_ORDER = ["EVERYONE", "FOLLOWERS_AND_MEMBERS", "PAGE_MANAGERS"] as const satisfies readonly VisibilityAudience[];
 
-type Tier = {
+type VisibilityRow = {
 	order: number;
-	audience: TierAudience;
+	audience: VisibilityAudience;
 	onExplore: boolean;
 	/** Someone outside the audience who has the link sees a locked stub, not a 404 (events only, §5.3). */
 	lockedStub: boolean;
-	/** A profile's Content Visibility setting — not an event-only tier. */
+	/** A profile's Content Visibility setting — not an event-only visibility. */
 	profileSetting: boolean;
 	group: "PUBLIC" | "PRIVATE";
 	label: string;
 };
 
-export const CONTENT_TIERS = {
+export const CONTENT_VISIBILITY = {
 	LISTED:         { order: 0, audience: "EVERYONE",              onExplore: true,  lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Listed" },
 	UNLISTED:       { order: 1, audience: "EVERYONE",              onExplore: false, lockedStub: false, profileSetting: true,  group: "PUBLIC",  label: "Unlisted" },
 	FOLLOWERS_ONLY: { order: 2, audience: "FOLLOWERS_AND_MEMBERS", onExplore: false, lockedStub: true,  profileSetting: true,  group: "PRIVATE", label: "Followers only" },
 	INVITE_ONLY:    { order: 3, audience: "PAGE_MANAGERS",         onExplore: false, lockedStub: true,  profileSetting: false, group: "PRIVATE", label: "Invite only" },
-} as const satisfies Record<ContentVisibility, Tier>;
+} as const satisfies Record<ContentVisibility, VisibilityRow>;
 
 /** Widest first. `order` is the only definition of wider and narrower. */
-export const TIERS = (Object.keys(CONTENT_TIERS) as ContentVisibility[]).sort((a, b) => CONTENT_TIERS[a].order - CONTENT_TIERS[b].order);
-export const TIERS_ON_EXPLORE = TIERS.filter((tier) => CONTENT_TIERS[tier].onExplore);
-export const PROFILE_SETTING_TIERS = TIERS.filter((tier) => CONTENT_TIERS[tier].profileSetting);
-export const POST_TIERS = PROFILE_SETTING_TIERS;
-export const EVENT_TIERS = TIERS;
-export const isTier = (value: unknown): value is ContentVisibility => typeof value === "string" && Object.hasOwn(CONTENT_TIERS, value);
-export const narrowerTier = (a: ContentVisibility, b: ContentVisibility) => (CONTENT_TIERS[a].order > CONTENT_TIERS[b].order ? a : b);
+export const VISIBILITIES = (Object.keys(CONTENT_VISIBILITY) as ContentVisibility[]).sort((a, b) => CONTENT_VISIBILITY[a].order - CONTENT_VISIBILITY[b].order);
+export const VISIBILITIES_ON_EXPLORE = VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].onExplore);
+export const PROFILE_SETTING_VISIBILITIES = VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].profileSetting);
+export const POST_VISIBILITIES = PROFILE_SETTING_VISIBILITIES;
+export const EVENT_VISIBILITIES = VISIBILITIES;
+export const isContentVisibility = (value: unknown): value is ContentVisibility => typeof value === "string" && Object.hasOwn(CONTENT_VISIBILITY, value);
+export const narrowerVisibility = (a: ContentVisibility, b: ContentVisibility) => (CONTENT_VISIBILITY[a].order > CONTENT_VISIBILITY[b].order ? a : b);
 
 // ── Which Content Visibility a profile may have (R7) ─────────────
-// A public profile may use any tier. A private profile may only be Followers only (R7).
+// A public profile may use any visibility. A private profile may only be Followers only (R7).
 const CONTENT_SETTINGS_FOR_PROFILE = {
-	PUBLIC: PROFILE_SETTING_TIERS,
-	PRIVATE: PROFILE_SETTING_TIERS.filter((tier) => CONTENT_TIERS[tier].group === "PRIVATE"),
+	PUBLIC: PROFILE_SETTING_VISIBILITIES,
+	PRIVATE: PROFILE_SETTING_VISIBILITIES.filter((visibility) => CONTENT_VISIBILITY[visibility].group === "PRIVATE"),
 } satisfies Record<ProfileVisibility, readonly ContentVisibility[]>;
 export const contentSettingsFor = (profile: ProfileVisibility): readonly ContentVisibility[] => CONTENT_SETTINGS_FOR_PROFILE[profile];
 /** The Content Visibility a profile ends up with: what was wanted, or the allowed one reaching fewest people. The form shows this; the server saves it through `contentVisibilityToSave`. */
@@ -62,21 +62,21 @@ export type Speaker = "PROFILE_ITSELF" | "PERSON_ON_PAGE";
 /** The only place that tells the two apart. */
 export const whoIsSpeaking = (c: { pageId: string | null; asPageId: string | null }): Speaker => (c.pageId !== null && c.asPageId === null ? "PERSON_ON_PAGE" : "PROFILE_ITSELF");
 
-const WIDEST_TIER_ALLOWED = {
-	PROFILE_ITSELF: () => TIERS[0],
+const WIDEST_VISIBILITY_ALLOWED = {
+	PROFILE_ITSELF: () => VISIBILITIES[0],
 	PERSON_ON_PAGE: (contentSetting: ContentVisibility) => contentSetting,
 } satisfies Record<Speaker, (contentSetting: ContentVisibility) => ContentVisibility>;
-export const widestTierAllowed = (speaker: Speaker, contentSetting: ContentVisibility) => WIDEST_TIER_ALLOWED[speaker](contentSetting);
-export const limitTier = (tier: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility) => narrowerTier(tier, widestTierAllowed(speaker, contentSetting));
+export const widestVisibilityAllowed = (speaker: Speaker, contentSetting: ContentVisibility) => WIDEST_VISIBILITY_ALLOWED[speaker](contentSetting);
+export const limitVisibility = (visibility: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility) => narrowerVisibility(visibility, widestVisibilityAllowed(speaker, contentSetting));
 /** Whether a visibility is allowed where it's posted to (R3). A sent one that isn't is refused, never lowered (R9). */
-export const isTierAllowed = (tier: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility) => limitTier(tier, speaker, contentSetting) === tier;
+export const isVisibilityAllowed = (visibility: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility) => limitVisibility(visibility, speaker, contentSetting) === visibility;
 
 /**
  * What a draft form's save sends as its visibility: the one the picker shows (R9). Only a top-level
  * draft chooses one; an update or reply follows its parent, and a published item is locked.
  * `postedOn` is null when there is nothing to choose (a member post whose author lost their role).
  */
-export function draftTierField(
+export function draftVisibilityField(
 	content: {
 		status: "DRAFT" | "PUBLISHED";
 		contentVisibility: ContentVisibility;
@@ -90,37 +90,37 @@ export function draftTierField(
 ): { contentVisibility?: ContentVisibility } {
 	if (!postedOn || !isTopLevelDraft(content)) return {};
 	const speaker = whoIsSpeaking({ pageId: content.pageId, asPageId: content.asPageId ?? null });
-	return { contentVisibility: limitTier(chosen ?? content.contentVisibility, speaker, postedOn.contentSetting) };
+	return { contentVisibility: limitVisibility(chosen ?? content.contentVisibility, speaker, postedOn.contentSetting) };
 }
 
 /** Carry a visibility from one Content Visibility to another (a Content Visibility change, or a draft posted somewhere else):
  *  change it if it matched, then lower it to what's allowed. Always in that order. */
-export const carryTierOver = (c: { tier: ContentVisibility; speaker: Speaker; from: ContentVisibility; to: ContentVisibility }) =>
-	limitTier(c.tier === c.from ? c.to : c.tier, c.speaker, c.to);
+export const carryVisibilityOver = (c: { visibility: ContentVisibility; speaker: Speaker; from: ContentVisibility; to: ContentVisibility }) =>
+	limitVisibility(c.visibility === c.from ? c.to : c.visibility, c.speaker, c.to);
 /** The visibilities a Content Visibility change changes. Each lands on `to` (pinned by a test), so one bulk update is enough. */
-export const tiersMovedBy = (speaker: Speaker, from: ContentVisibility, to: ContentVisibility) =>
-	TIERS.filter((tier) => carryTierOver({ tier, speaker, from, to }) !== tier);
+export const visibilitiesMovedBy = (speaker: Speaker, from: ContentVisibility, to: ContentVisibility) =>
+	VISIBILITIES.filter((visibility) => carryVisibilityOver({ visibility, speaker, from, to }) !== visibility);
 
-const TIER_DESCRIPTIONS = {
+const VISIBILITY_DESCRIPTIONS = {
 	LISTED:         { USER: () => "Anyone. Shows on Explore and your profile.",                   PAGE: (page: string) => `Anyone. Shows on Explore and ${page}.` },
 	UNLISTED:       { USER: () => "Anyone with the link. Shows on your profile, not on Explore.", PAGE: (page: string) => `Anyone with the link. Shows on ${page}, not on Explore.` },
 	FOLLOWERS_ONLY: { USER: () => "Only people who follow you.",                                  PAGE: (page: string) => `Only followers and members of ${page}.` },
 	INVITE_ONLY:    { USER: () => "Only people you invite. Not on Explore.",                      PAGE: (page: string) => `Only people you invite. Not on Explore. ${page}'s admins and editors can see it too.` },
 } satisfies Record<ContentVisibility, Record<"USER" | "PAGE", (name: string) => string>>;
 
-export const tierDescription = (tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) =>
-	TIER_DESCRIPTIONS[tier][postedOn.type](postedOn.name || "this page");
+export const visibilityDescription = (visibility: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) =>
+	VISIBILITY_DESCRIPTIONS[visibility][postedOn.type](postedOn.name || "this page");
 
 /** A profile as it's posted to: who, by name, and its Content Visibility. Null where there is nothing to choose. */
 export type PostedOnProfile = { type: "USER" | "PAGE"; name: string; contentSetting: ContentVisibility };
 
 /** One visibility as a picker option, worded for where it's posted. */
-export function tierOption(tier: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) {
+export function visibilityOption(visibility: ContentVisibility, postedOn: { type: "USER" | "PAGE"; name: string }) {
 	return {
-		value: tier,
-		label: CONTENT_TIERS[tier].label,
-		description: tierDescription(tier, postedOn),
-		group: CONTENT_TIERS[tier].group === "PRIVATE" ? ("Private" as const) : ("Public" as const),
+		value: visibility,
+		label: CONTENT_VISIBILITY[visibility].label,
+		description: visibilityDescription(visibility, postedOn),
+		group: CONTENT_VISIBILITY[visibility].group === "PRIVATE" ? ("Private" as const) : ("Public" as const),
 	};
 }
 

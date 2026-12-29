@@ -2,24 +2,24 @@ import { describe, expect, test } from "vitest";
 import type { ContentVisibility } from "@prisma/client";
 import {
   AUDIENCE_ORDER,
-  CONTENT_TIERS,
+  CONTENT_VISIBILITY,
   allowedContentSetting,
-  carryTierOver,
-  draftTierField,
-  isTier,
-  isTierAllowed,
-  tiersMovedBy,
+  carryVisibilityOver,
+  draftVisibilityField,
+  isContentVisibility,
+  isVisibilityAllowed,
+  visibilitiesMovedBy,
   whoIsSpeaking,
   contentVisibilityToSave,
   isTopLevelDraft,
   NEW_PROFILE_VISIBILITY,
-  tierOption,
+  visibilityOption,
   type Speaker,
 } from "@/lib/const/content-visibility";
 
 type Row = [ContentVisibility, Speaker, ContentVisibility, ContentVisibility, ContentVisibility];
 
-/** tier, speaker, from, to, result. The whole cartesian product, written out. */
+/** visibility, speaker, from, to, result. The whole cartesian product, written out. */
 const CARRY: Row[] = [
   ["LISTED", "PROFILE_ITSELF", "LISTED", "LISTED", "LISTED"],
   ["LISTED", "PROFILE_ITSELF", "LISTED", "UNLISTED", "UNLISTED"],
@@ -77,27 +77,27 @@ const CARRY: Row[] = [
   ["FOLLOWERS_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY", "FOLLOWERS_ONLY"],
 ];
 
-describe("carryTierOver", () => {
-  test.each(CARRY)("%s as %s from %s to %s → %s", (tier, speaker, from, to, expected) => {
-    const once = carryTierOver({ tier, speaker, from, to });
+describe("carryVisibilityOver", () => {
+  test.each(CARRY)("%s as %s from %s to %s → %s", (visibility, speaker, from, to, expected) => {
+    const once = carryVisibilityOver({ visibility, speaker, from, to });
     expect(once).toBe(expected);
-    expect(carryTierOver({ tier: once, speaker, from, to })).toBe(once);
+    expect(carryVisibilityOver({ visibility: once, speaker, from, to })).toBe(once);
     if (speaker === "PERSON_ON_PAGE") {
-      expect(CONTENT_TIERS[once].order).toBeGreaterThanOrEqual(CONTENT_TIERS[to].order);
+      expect(CONTENT_VISIBILITY[once].order).toBeGreaterThanOrEqual(CONTENT_VISIBILITY[to].order);
     }
   });
 
-  test("every tier a change moves lands on the new Content Visibility", () => {
-    const tiers: ContentVisibility[] = ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"];
+  test("every visibility a change moves lands on the new Content Visibility", () => {
+    const visibilities: ContentVisibility[] = ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"];
     const speakers: Speaker[] = ["PROFILE_ITSELF", "PERSON_ON_PAGE"];
     for (const speaker of speakers) {
-      for (const from of tiers) {
-        for (const to of tiers) {
-          const moving = tiersMovedBy(speaker, from, to);
-          const byRow = tiers.filter((tier) => carryTierOver({ tier, speaker, from, to }) !== tier);
+      for (const from of visibilities) {
+        for (const to of visibilities) {
+          const moving = visibilitiesMovedBy(speaker, from, to);
+          const byRow = visibilities.filter((visibility) => carryVisibilityOver({ visibility, speaker, from, to }) !== visibility);
           expect(moving).toEqual(byRow);
-          for (const tier of moving) {
-            expect(carryTierOver({ tier, speaker, from, to })).toBe(to);
+          for (const visibility of moving) {
+            expect(carryVisibilityOver({ visibility, speaker, from, to })).toBe(to);
           }
         }
       }
@@ -105,45 +105,45 @@ describe("carryTierOver", () => {
   });
 });
 
-describe("isTierAllowed and allowedContentSetting", () => {
-  test("the profile itself may use any tier; a member post may not pass its page", () => {
-    for (const tier of ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"] as const) {
-      expect(isTierAllowed(tier, "PROFILE_ITSELF", "FOLLOWERS_ONLY")).toBe(true);
-      expect(isTierAllowed(tier, "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(tier === "FOLLOWERS_ONLY");
-      expect(isTierAllowed(tier, "PERSON_ON_PAGE", "LISTED")).toBe(true);
+describe("isVisibilityAllowed and allowedContentSetting", () => {
+  test("the profile itself may use any visibility; a member post may not pass its page", () => {
+    for (const visibility of ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"] as const) {
+      expect(isVisibilityAllowed(visibility, "PROFILE_ITSELF", "FOLLOWERS_ONLY")).toBe(true);
+      expect(isVisibilityAllowed(visibility, "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(visibility === "FOLLOWERS_ONLY");
+      expect(isVisibilityAllowed(visibility, "PERSON_ON_PAGE", "LISTED")).toBe(true);
     }
-    expect(isTierAllowed("LISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(false);
-    expect(isTierAllowed("UNLISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(true);
+    expect(isVisibilityAllowed("LISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(false);
+    expect(isVisibilityAllowed("UNLISTED", "PERSON_ON_PAGE", "UNLISTED")).toBe(true);
   });
 
-  test("a private profile may only be followers only, and an unknown value is not a tier", () => {
+  test("a private profile may only be followers only, and an unknown value is not a visibility", () => {
     expect(allowedContentSetting("PUBLIC", "LISTED")).toBe("LISTED");
     expect(allowedContentSetting("PRIVATE", "UNLISTED")).toBe("FOLLOWERS_ONLY");
     expect(allowedContentSetting("PRIVATE", "LISTED")).toBe("FOLLOWERS_ONLY");
     expect(allowedContentSetting("PRIVATE", "FOLLOWERS_ONLY")).toBe("FOLLOWERS_ONLY");
     expect(allowedContentSetting("PUBLIC", "INVITE_ONLY")).toBe("FOLLOWERS_ONLY");
-    expect(isTier("FOLLOWERS_ONLY")).toBe(true);
-    expect(isTier("INVITE_ONLY")).toBe(true);
-    expect(isTier("PRIVATE")).toBe(false);
+    expect(isContentVisibility("FOLLOWERS_ONLY")).toBe(true);
+    expect(isContentVisibility("INVITE_ONLY")).toBe(true);
+    expect(isContentVisibility("PRIVATE")).toBe(false);
   });
 
   test("invite-only is allowed on an event and is not a profile Content Visibility", () => {
-    expect(isTierAllowed("INVITE_ONLY", "PROFILE_ITSELF", "LISTED")).toBe(true);
-    expect(isTierAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "LISTED")).toBe(true);
+    expect(isVisibilityAllowed("INVITE_ONLY", "PROFILE_ITSELF", "LISTED")).toBe(true);
+    expect(isVisibilityAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "LISTED")).toBe(true);
   });
 
   // Finding 2's decision (§5.1): anyone may make an invite-only event, a member on a
   // Followers-only page too, because Invite only reaches fewer people than the page does.
   test("a member may make an invite-only event on a Followers-only page", () => {
-    expect(isTierAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(true);
+    expect(isVisibilityAllowed("INVITE_ONLY", "PERSON_ON_PAGE", "FOLLOWERS_ONLY")).toBe(true);
   });
 });
 
-describe("the tier table", () => {
-  const tiers = Object.entries(CONTENT_TIERS) as [ContentVisibility, (typeof CONTENT_TIERS)[ContentVisibility]][];
+describe("the visibility table", () => {
+  const visibilities = Object.entries(CONTENT_VISIBILITY) as [ContentVisibility, (typeof CONTENT_VISIBILITY)[ContentVisibility]][];
 
-  test("each tier's audience is no wider than the one before it, so the order compares audiences", () => {
-    const byOrder = [...tiers].sort(([, a], [, b]) => a.order - b.order);
+  test("each visibility's audience is no wider than the one before it, so the order compares audiences", () => {
+    const byOrder = [...visibilities].sort(([, a], [, b]) => a.order - b.order);
     for (let i = 1; i < byOrder.length; i++) {
       expect(
         AUDIENCE_ORDER.indexOf(byOrder[i][1].audience),
@@ -154,7 +154,7 @@ describe("the tier table", () => {
   });
 
   test("the locked stub shows for exactly Followers only and Invite only", () => {
-    expect(tiers.filter(([, tier]) => tier.lockedStub).map(([name]) => name).sort()).toEqual(["FOLLOWERS_ONLY", "INVITE_ONLY"]);
+    expect(visibilities.filter(([, visibility]) => visibility.lockedStub).map(([name]) => name).sort()).toEqual(["FOLLOWERS_ONLY", "INVITE_ONLY"]);
   });
 
   test("who is speaking is posting-as, not a role", () => {
@@ -166,13 +166,13 @@ describe("the tier table", () => {
   test("a draft form sends the visibility its picker shows, and only for a top-level draft", () => {
     const memberDraft = { status: "DRAFT" as const, contentVisibility: "LISTED" as const, pageId: "page", asPageId: null };
     const followersPage = { contentSetting: "FOLLOWERS_ONLY" as const };
-    expect(draftTierField(memberDraft, undefined, followersPage)).toEqual({ contentVisibility: "FOLLOWERS_ONLY" });
-    expect(draftTierField(memberDraft, "UNLISTED", { contentSetting: "LISTED" })).toEqual({ contentVisibility: "UNLISTED" });
-    expect(draftTierField({ ...memberDraft, asPageId: "page" }, "LISTED", followersPage)).toEqual({ contentVisibility: "LISTED" });
-    expect(draftTierField({ ...memberDraft, status: "PUBLISHED" }, "UNLISTED", followersPage)).toEqual({});
-    expect(draftTierField({ ...memberDraft, parentPostId: "parent" }, "UNLISTED", followersPage)).toEqual({});
-    expect(draftTierField({ ...memberDraft, eventId: "event" }, "UNLISTED", followersPage)).toEqual({});
-    expect(draftTierField(memberDraft, "UNLISTED", null)).toEqual({});
+    expect(draftVisibilityField(memberDraft, undefined, followersPage)).toEqual({ contentVisibility: "FOLLOWERS_ONLY" });
+    expect(draftVisibilityField(memberDraft, "UNLISTED", { contentSetting: "LISTED" })).toEqual({ contentVisibility: "UNLISTED" });
+    expect(draftVisibilityField({ ...memberDraft, asPageId: "page" }, "LISTED", followersPage)).toEqual({ contentVisibility: "LISTED" });
+    expect(draftVisibilityField({ ...memberDraft, status: "PUBLISHED" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftVisibilityField({ ...memberDraft, parentPostId: "parent" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftVisibilityField({ ...memberDraft, eventId: "event" }, "UNLISTED", followersPage)).toEqual({});
+    expect(draftVisibilityField(memberDraft, "UNLISTED", null)).toEqual({});
   });
 });
 
@@ -216,14 +216,14 @@ describe("contentVisibilityToSave", () => {
   });
 });
 
-describe("tierOption", () => {
+describe("visibilityOption", () => {
   test("names the page and groups by audience", () => {
-    expect(tierOption("FOLLOWERS_ONLY", { type: "PAGE", name: "Makers" })).toMatchObject({
+    expect(visibilityOption("FOLLOWERS_ONLY", { type: "PAGE", name: "Makers" })).toMatchObject({
       value: "FOLLOWERS_ONLY",
-      label: CONTENT_TIERS.FOLLOWERS_ONLY.label,
+      label: CONTENT_VISIBILITY.FOLLOWERS_ONLY.label,
       group: "Private",
     });
-    expect(tierOption("LISTED", { type: "USER", name: "Sam" }).group).toBe("Public");
+    expect(visibilityOption("LISTED", { type: "USER", name: "Sam" }).group).toBe("Public");
   });
 });
 

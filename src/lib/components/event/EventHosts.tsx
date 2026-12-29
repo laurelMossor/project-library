@@ -26,22 +26,22 @@ type Props = {
 	placedIn?: { handle: string; name: string } | null;
 	/** Drafts show the posting identity in the Posting as picker, so the row skips it. */
 	hidePostedAs?: boolean;
-	/** For the note under the add box: a new host sees the event even while it's a draft, or on a tier they couldn't otherwise open. */
+	/** For the note under the add box: a new host sees the event even while it's a draft, or on a visibility they couldn't otherwise open. */
 	isDraft?: boolean;
-	/** The tier's label when strangers see only its locked stub (Followers only, Invite only); else null. */
-	lockedTierLabel?: string | null;
+	/** The visibility's label when strangers see only its locked stub (Followers only, Invite only); else null. */
+	lockedVisibilityLabel?: string | null;
 };
 
 /** What adding a host gives them, so the person adding knows before they pick (§5.4). */
-export function hostAccessNote({ isDraft = false, lockedTierLabel = null }: { isDraft?: boolean; lockedTierLabel?: string | null }): string {
+export function hostAccessNote({ isDraft = false, lockedVisibilityLabel = null }: { isDraft?: boolean; lockedVisibilityLabel?: string | null }): string {
 	const base = "Hosts can see and edit this event, invite people and post updates.";
 	if (isDraft) return `${base} They'll see it even though it's a draft.`;
-	if (lockedTierLabel) return `${base} They'll see it even though it's ${lockedTierLabel}.`;
+	if (lockedVisibilityLabel) return `${base} They'll see it even though it's ${lockedVisibilityLabel}.`;
 	return base;
 }
 
 /** The event's hosts, in the author's place under the time. */
-export function EventHosts({ eventId, hosts, voice, canEdit, placedIn = null, hidePostedAs = false, isDraft = false, lockedTierLabel = null }: Props) {
+export function EventHosts({ eventId, hosts, voice, canEdit, placedIn = null, hidePostedAs = false, isDraft = false, lockedVisibilityLabel = null }: Props) {
 	const { currentUser } = useActiveProfile();
 	const { run: addHost, pending: adding, error: addError, clearError: clearAddError } = useAction(addEventHostAction);
 	const { run: removeHost, pending: removing, error: removeError, clearError: clearRemoveError } = useAction(removeEventHostAction);
@@ -118,7 +118,7 @@ export function EventHosts({ eventId, hosts, voice, canEdit, placedIn = null, hi
 							onSelect={(result) => void onAdd(searchResultUser(result))}
 							disabled={adding}
 						/>
-						<p className="text-xs text-warm-grey">{hostAccessNote({ isDraft, lockedTierLabel })}</p>
+						<p className="text-xs text-warm-grey">{hostAccessNote({ isDraft, lockedVisibilityLabel })}</p>
 						<button
 							type="button"
 							onClick={() => setAddingOpen(false)}

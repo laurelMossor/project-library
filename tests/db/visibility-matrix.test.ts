@@ -354,7 +354,7 @@ describe("an invite-only event on a page", () => {
     const { getLockedEventStub } = await import("@/lib/utils/server/visibility");
     const stub = await getLockedEventStub(eventId);
     expect(stub).toEqual({
-      tier: "INVITE_ONLY",
+      visibility: "INVITE_ONLY",
       hostedBy: { type: "USER", id: world.users.author.id, handle: "author", name: "author" },
       postedOn: { type: "PAGE", handle: "page" },
     });

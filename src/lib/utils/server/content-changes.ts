@@ -2,7 +2,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { AttachmentTarget, ContentVisibility, PermissionRole, ResourceType, type Prisma } from "@prisma/client";
-import { carryTierOver, isTierAllowed, whoIsSpeaking, CONTENT_TIERS, type Speaker } from "@/lib/const/content-visibility";
+import { carryVisibilityOver, isVisibilityAllowed, whoIsSpeaking, CONTENT_VISIBILITY, type Speaker } from "@/lib/const/content-visibility";
 import { descendantPostsWhere } from "./content-tree";
 import { profilePostedOn, resolveContentPlacement, type ContentPlacement } from "./content-placement";
 import { assertStatusTransition } from "./content-status";
@@ -144,9 +144,9 @@ function pinnedAtAfter(current: Date | null, pinned: boolean, now: Date): Date |
 }
 
 /** A sent visibility is kept exactly, or refused. Never lowered. */
-function tierAsSent(tier: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility): ContentVisibility {
-	if (isTierAllowed(tier, speaker, contentSetting)) return tier;
-	throw new DomainError(`Member posts on this page can't be ${CONTENT_TIERS[tier].label} while it's set to ${CONTENT_TIERS[contentSetting].label}.`);
+function visibilityAsSent(visibility: ContentVisibility, speaker: Speaker, contentSetting: ContentVisibility): ContentVisibility {
+	if (isVisibilityAllowed(visibility, speaker, contentSetting)) return visibility;
+	throw new DomainError(`Member posts on this page can't be ${CONTENT_VISIBILITY[visibility].label} while it's set to ${CONTENT_VISIBILITY[contentSetting].label}.`);
 }
 
 type Step = <Text extends object>(item: ContentItem<Text>, input: StepInput<Text>) => ContentItem<Text>;
@@ -158,8 +158,8 @@ const NEXT_ROW_STEPS: Step[] = [
 		? {
 			...item,
 			...placement,
-			contentVisibility: carryTierOver({
-				tier: item.contentVisibility,
+			contentVisibility: carryVisibilityOver({
+				visibility: item.contentVisibility,
 				speaker: whoIsSpeaking(placement),
 				from: settings.before,
 				to: settings.after,
@@ -168,7 +168,7 @@ const NEXT_ROW_STEPS: Step[] = [
 		: item),
 	(item, { change, settings }) => (change.contentVisibility === undefined
 		? item
-		: { ...item, contentVisibility: tierAsSent(change.contentVisibility, whoIsSpeaking(item), settings.after) }),
+		: { ...item, contentVisibility: visibilityAsSent(change.contentVisibility, whoIsSpeaking(item), settings.after) }),
 	(item, { publishes }) => (publishes ? { ...item, status: "PUBLISHED" } : item),
 	(item, { change, now }) => (change.pinned === undefined ? item : { ...item, pinnedAt: pinnedAtAfter(item.pinnedAt, change.pinned, now) }),
 ];
@@ -177,14 +177,14 @@ function nextRow<Text extends object>(current: ContentItem<Text>, input: StepInp
 	return NEXT_ROW_STEPS.reduce((item, step) => step(item, input), current);
 }
 
-type ColumnGroup = "text" | "placement" | "tier" | "status" | "pin";
+type ColumnGroup = "text" | "placement" | "visibility" | "status" | "pin";
 type Permission = "editIt" | "pinIt" | "placeIt";
 
-/** Who may change which columns, and when. `tier` is `isTopLevelDraft` (content-visibility.ts) as a save rule. */
+/** Who may change which columns, and when. `visibility` is `isTopLevelDraft` (content-visibility.ts) as a save rule. */
 const COLUMN_RULES: Record<ColumnGroup, { needs: Permission; allowedWhile: readonly ("DRAFT" | "PUBLISHED")[]; onUpdatesAndReplies: boolean; label: string }> = {
 	text:      { needs: "editIt",  allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "The text" },
 	placement: { needs: "placeIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Post to and Posting as" },
-	tier:      { needs: "editIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: false, label: "Visibility" },
+	visibility: { needs: "editIt", allowedWhile: ["DRAFT"],             onUpdatesAndReplies: false, label: "Visibility" },
 	status:    { needs: "editIt", allowedWhile: ["DRAFT"],              onUpdatesAndReplies: true,  label: "Publishing" },
 	pin:       { needs: "pinIt",  allowedWhile: ["DRAFT", "PUBLISHED"], onUpdatesAndReplies: true,  label: "Pinning" },
 };
@@ -193,7 +193,7 @@ const COLUMN_GROUP: Record<string, ColumnGroup> = {
 	title: "text", content: "text", tags: "text", topics: "text",
 	eventDateTime: "text", eventEndDateTime: "text", eventTimezone: "text", location: "text", latitude: "text", longitude: "text", capacity: "text",
 	pageId: "placement", asPageId: "placement", showOnAuthorProfile: "placement",
-	contentVisibility: "tier",
+	contentVisibility: "visibility",
 	status: "status",
 	pinnedAt: "pin",
 };
@@ -301,7 +301,7 @@ export async function decideContentChange<Text extends object>(
 	return next;
 }
 
-const PLACEMENT_AND_TIER_COLUMNS = ["pageId", "asPageId", "showOnAuthorProfile", "contentVisibility"] as const;
+const PLACEMENT_AND_VISIBILITY_COLUMNS = ["pageId", "asPageId", "showOnAuthorProfile", "contentVisibility"] as const;
 
 function pick(columns: Record<string, unknown>, names: readonly string[]): Record<string, unknown> {
 	const picked: Record<string, unknown> = {};
@@ -312,8 +312,8 @@ function pick(columns: Record<string, unknown>, names: readonly string[]): Recor
 }
 
 /**
- * Carry a placement or tier change down to the updates. A post's replies copy all of it. An
- * event's updates copy only where it lives and its tier: they speak as their own author, never
+ * Carry a placement or visibility change down to the updates. A post's replies copy all of it. An
+ * event's updates copy only where it lives and its visibility: they speak as their own author, never
  * as the event's page, and never show on a profile (§5.5).
  */
 async function copyToUpdates(tx: Prisma.TransactionClient, next: ContentItem<unknown>, columns: Record<string, unknown>) {
@@ -379,18 +379,18 @@ export async function saveContentChange<Text extends object>(
 	const publishing = columns.status === "PUBLISHED";
 	if (publishing) await assertPublishable(next);
 	const where = publishing ? { id: next.id, status: "DRAFT" as const } : { id: next.id };
-	const placementAndTier = pick(columns, PLACEMENT_AND_TIER_COLUMNS);
-	// The tier was checked against a setting read before this write. Check it again under the
+	const placementAndVisibility = pick(columns, PLACEMENT_AND_VISIBILITY_COLUMNS);
+	// The visibility was checked against a setting read before this write. Check it again under the
 	// lock a setting change holds, so a change that landed in between refuses the save (R3, R9).
-	const recheckTier = !next.isUpdateOrReply && (publishing || Object.keys(placementAndTier).length > 0);
+	const recheckVisibility = !next.isUpdateOrReply && (publishing || Object.keys(placementAndVisibility).length > 0);
 	const written = await prisma.$transaction(async (tx) => {
-		if (recheckTier) {
+		if (recheckVisibility) {
 			const { contentVisibility: setting } = await lockContentSetting(tx, profilePostedOn(next));
-			tierAsSent(next.contentVisibility, whoIsSpeaking(next), setting);
+			visibilityAsSent(next.contentVisibility, whoIsSpeaking(next), setting);
 		}
 		const { count } = await UPDATE_ROW[next.kind](tx, where, columns);
 		if (count === 1) {
-			await copyToUpdates(tx, next, placementAndTier);
+			await copyToUpdates(tx, next, placementAndVisibility);
 			if (next.kind === "event") await syncEventCreatorHost(tx, current, next);
 		}
 		return count === 1;

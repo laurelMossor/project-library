@@ -31,7 +31,7 @@ const DELETED_EMAIL_SUFFIX = "@deleted.invalid";
  */
 type EventVoice = "event" | "author" | "none";
 
-// Every attendee hears its event's news, whatever the event's tier: an RSVP keeps the event
+// Every attendee hears its event's news, whatever the event's visibility: an RSVP keeps the event
 // (VISIBILITY_RULES rule 10). Members are still gated through NOTIFICATION_POLICY.
 const NEWS: Record<string, { kind: EventEmailKind; audience: EventAudience; voice: EventVoice }> = {
 	"event.update": { kind: "update", audience: "ATTENDEES", voice: "author" },
@@ -122,7 +122,7 @@ export function countCancellationAudience(eventId: string, cancellerUserId: stri
  * Notify members (bell + digest) and anonymous attendees (one-shot email) about an event
  * moment. `actorUserId` is the person who acted (null: no one did); the notice names them or the
  * event's page by `NEWS`, and never tells them. Never throws. Skips @deleted.invalid addresses.
- * Guests hear every kind whatever the event's tier, because an RSVP keeps the event (rule 10).
+ * Guests hear every kind whatever the event's visibility, because an RSVP keeps the event (rule 10).
  */
 export async function notifyEventAttendees(
 	action: keyof typeof NEWS,

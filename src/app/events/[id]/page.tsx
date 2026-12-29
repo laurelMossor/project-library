@@ -47,7 +47,7 @@ async function LockedEventOr404({ id, viewer }: { id: string; viewer: ViewerCont
 	]);
 	return (
 		<LockedEventPreview
-			tier={stub.tier}
+			visibility={stub.visibility}
 			postedOn={profile}
 			hostedByName={hostedBy.handle !== postedOn.handle ? hostedBy.name : null}
 			membership={membership}

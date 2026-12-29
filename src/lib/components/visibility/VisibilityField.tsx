@@ -9,11 +9,11 @@ import {
 	allowedContentSetting,
 	contentSettingsFor,
 	contentVisibilityToSave,
-	CONTENT_TIERS,
-	isTierAllowed,
+	CONTENT_VISIBILITY,
+	isVisibilityAllowed,
 	NEW_PROFILE_VISIBILITY,
-	tierOption,
-	tiersMovedBy,
+	visibilityOption,
+	visibilitiesMovedBy,
 	type SentVisibility,
 } from "@/lib/const/content-visibility";
 
@@ -35,7 +35,7 @@ export function shownVisibilityFields(
 }
 
 /**
- * What a Content Visibility change will move, in words. Worked out from `tiersMovedBy`, the rule the
+ * What a Content Visibility change will move, in words. Worked out from `visibilitiesMovedBy`, the rule the
  * save applies, so the two can't disagree. On a page, a member post can't be wider than the setting,
  * so narrowing it also moves member posts that only the old setting allowed.
  */
@@ -46,17 +46,17 @@ export function moveNotice(c: {
 	to: ContentVisibility;
 }): string | null {
 	if (c.from === c.to) return null;
-	const oldLabel = CONTENT_TIERS[c.from].label;
-	const newLabel = CONTENT_TIERS[c.to].label;
+	const oldLabel = CONTENT_VISIBILITY[c.from].label;
+	const newLabel = CONTENT_VISIBILITY[c.to].label;
 	const own = c.isPrivate
 		? `Your ${oldLabel} posts and events will become ${newLabel}.`
 		: `Posts and events that are ${oldLabel} will become ${newLabel}.`;
 	if (c.profileType !== "PAGE") return own;
-	const ownMoves = tiersMovedBy("PROFILE_ITSELF", c.from, c.to);
-	const memberMoves = tiersMovedBy("PERSON_ON_PAGE", c.from, c.to)
-		.filter((tier) => !ownMoves.includes(tier) && isTierAllowed(tier, "PERSON_ON_PAGE", c.from));
+	const ownMoves = visibilitiesMovedBy("PROFILE_ITSELF", c.from, c.to);
+	const memberMoves = visibilitiesMovedBy("PERSON_ON_PAGE", c.from, c.to)
+		.filter((visibility) => !ownMoves.includes(visibility) && isVisibilityAllowed(visibility, "PERSON_ON_PAGE", c.from));
 	if (memberMoves.length === 0) return own;
-	const labels = memberMoves.map((tier) => CONTENT_TIERS[tier].label).join(" or ");
+	const labels = memberMoves.map((visibility) => CONTENT_VISIBILITY[visibility].label).join(" or ");
 	return `${own} Member posts that are ${labels} will also become ${newLabel}.`;
 }
 
@@ -107,7 +107,7 @@ export function VisibilityField({
 	const content = useInlineField<ContentVisibility>("contentVisibility", initialContentVisibility);
 
 	const shownContent = allowedContentSetting(profileField.value, content.value);
-	const contentOptions = contentSettingsFor(profileField.value).map((tier) => tierOption(tier, profile));
+	const contentOptions = contentSettingsFor(profileField.value).map((visibility) => visibilityOption(visibility, profile));
 
 	const notice = showMoveNotice
 		? moveNotice({

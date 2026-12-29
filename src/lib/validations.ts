@@ -4,7 +4,7 @@ import type { EventCreateInput, EventUpdateInput } from "./types/event";
 import type { PostCreateInput, PostUpdateInput } from "./types/post";
 import type { RsvpCreateInput } from "./types/rsvp";
 import { ALL_ROLES } from "./const/roles";
-import { isTier, PROFILE_SETTING_TIERS } from "./const/content-visibility";
+import { isContentVisibility,PROFILE_SETTING_VISIBILITIES } from "./const/content-visibility";
 import { ANSWER_STATUSES } from "./const/rsvp";
 import { isReservedHandle } from "./const/reserved-handles";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS, type MessagingIdentityRef } from "./const/messaging";
@@ -210,8 +210,8 @@ function validateVisibilityPair(data: { profileVisibility?: unknown; contentVisi
 		}
 	}
 	if (data.contentVisibility !== undefined && data.contentVisibility !== null) {
-		if (!(PROFILE_SETTING_TIERS as readonly unknown[]).includes(data.contentVisibility)) {
-			return { valid: false, error: `contentVisibility must be one of ${PROFILE_SETTING_TIERS.join(", ")}` };
+		if (!(PROFILE_SETTING_VISIBILITIES as readonly unknown[]).includes(data.contentVisibility)) {
+			return { valid: false, error: `contentVisibility must be one of ${PROFILE_SETTING_VISIBILITIES.join(", ")}` };
 		}
 	}
 	return { valid: true };
@@ -665,7 +665,7 @@ const CONTENT_CHANGE_TYPES: Record<string, (value: unknown) => boolean> = {
 	showOnAuthorProfile: isAbsentOr(isBoolean),
 	status: isAbsentOr((value) => value === "DRAFT" || value === "PUBLISHED"),
 	pinned: isAbsentOr(isBoolean),
-	contentVisibility: isAbsentOr(isTier),
+	contentVisibility: isAbsentOr(isContentVisibility),
 	title: isAbsentOr(isStringOrNull),
 	content: isAbsentOr(isString),
 	tags: isAbsentOr(isStringArray),

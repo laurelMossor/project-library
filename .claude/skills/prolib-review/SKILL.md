@@ -120,7 +120,7 @@ stable invariants, which are the high-value catches:
   - A new post or event takes the Content Visibility of where it is posted
     (`getContentSetting(profilePostedOn(...))`). An update or reply copies its parent.
     A top-level draft may send the visibility its form shows; the server saves that
-    tier or refuses (`tierAsSent`). It does not substitute a different one. Create
+    visibility or refuses (`visibilityAsSent`). It does not substitute a different one. Create
     still does not accept a client visibility. `contentVisibility` has **no schema
     default**, so a raw `prisma.*.create` without it fails.
   - A Content Visibility change moves matching posts and events through
@@ -209,7 +209,7 @@ regression?"** — never line coverage for its own sake.
 step 3** plus the security properties this codebase guards — and an invariant
 with **no test at all** is the strongest finding this review produces. Watch for:
 visibility gates **and a Content Visibility change** (`applyContentSettingChange`,
-`contentVisibilityToSave`, a draft's sent tier), permission gates, identity scoping (`pageId: null` on
+`contentVisibilityToSave`, a draft's sent visibility), permission gates, identity scoping (`pageId: null` on
 a user's own-content query, `asPageId` on conversation queries), draft-status
 filtering, no-enumeration auth responses, and the mass-assignment whitelist.
 Prefer a **unit test at the enforcement point** (mocked Prisma — fast, exact)

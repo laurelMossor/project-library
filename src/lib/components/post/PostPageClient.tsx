@@ -32,7 +32,7 @@ import { PencilIcon } from "@/lib/components/icons/icons";
 import { EXPLORE_PAGE, EVENT_DETAIL, MESSAGE_CONVERSATION, PUBLIC_PROFILE } from "@/lib/const/routes";
 import { contentIdentity, draftAudience, voiceRef } from "@/lib/utils/content-identity";
 import { TierLabel } from "@/lib/components/visibility/TierLabel";
-import { draftTierField, type PostedOnProfile } from "@/lib/const/content-visibility";
+import { draftVisibilityField, type PostedOnProfile } from "@/lib/const/content-visibility";
 import type { ContentVisibility } from "@prisma/client";
 import { getBackToCollection } from "@/lib/hooks/useFilterParams";
 import { useInlineEditSession } from "@/lib/hooks/useInlineEditSession";
@@ -352,7 +352,7 @@ export function PostPageClient({ post, images, comments, canEdit, canModerate, i
 					resource={post as unknown as Record<string, unknown>}
 					onSave={async ({ fields }) => {
 						const sent = fields as PostUpdateData;
-						const data = { ...sent, ...draftTierField(post, sent.contentVisibility, postedOn) };
+						const data = { ...sent, ...draftVisibilityField(post, sent.contentVisibility, postedOn) };
 						const result = await savePost({ id: post.id, data });
 						if (!result.ok) throw new Error(result.message);
 					}}

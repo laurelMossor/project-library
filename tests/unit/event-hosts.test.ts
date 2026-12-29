@@ -1,7 +1,7 @@
 /**
  * Host grant/revoke: viewable first (404), then edit (403). The last personal host cannot leave.
  * The owner leaving hands the event to the next host who may post where it lives (§5.6); only
- * the owner changes — the tier and every update's author stay.
+ * the owner changes — the visibility and every update's author stay.
  */
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import type { ViewerContext } from "@/lib/utils/server/visibility";
@@ -192,7 +192,7 @@ describe("eventSuccessor", () => {
 });
 
 describe("passPersonalEventTo", () => {
-	test("writes only the event's owner: no tier change, no update rewritten", async () => {
+	test("writes only the event's owner: no visibility change, no update rewritten", async () => {
 		await passPersonalEventTo("ev1", "sam", tx as never);
 
 		expect(tx.event.updateMany).toHaveBeenCalledWith({ where: { id: "ev1", asPageId: null }, data: { userId: "sam" } });

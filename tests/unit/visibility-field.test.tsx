@@ -69,7 +69,7 @@ describe("moveNotice", () => {
 });
 
 describe("VisibilityField", () => {
-	test("groups the public tiers and the private one", () => {
+	test("groups the public visibilities and the private one", () => {
 		renderField();
 		expect(screen.getAllByText("Public").length).toBeGreaterThan(0);
 		expect(screen.getAllByText("Private").length).toBeGreaterThan(0);

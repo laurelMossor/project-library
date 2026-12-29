@@ -5,7 +5,7 @@
 >
 > Three questions stay apart, each with one home:
 > - **Who may see it:** `src/lib/utils/server/visibility.ts`. Every gate lives here.
-> - **How widely someone may post:** the tier table and tier rules in `src/lib/const/content-visibility.ts` (pure, safe to import on the client).
+> - **How widely someone may post:** the visibility table and visibility rules in `src/lib/const/content-visibility.ts` (pure, safe to import on the client).
 > - **Who may act** (edit, post as a page, host, manage): `src/lib/utils/server/permission.ts`.
 >
 > Making permissions configurable later changes one helper or one table row, never the gates. When
@@ -21,8 +21,8 @@ Three fields decide who sees what.
 | Field | On | Values | Decides |
 |-------|----|--------|---------|
 | `profileVisibility` (**Profile Visibility**) | User, Page | Public, Private | who sees the profile: the full profile or the locked stub |
-| `contentVisibility` (**Content Visibility**) | User, Page | Listed, Unlisted, Followers only | the tier a new post or event starts at |
-| `contentVisibility` (the item's **tier**) | Post, Event | the three above, plus Invite only for events | who can open this item, who it is listed for and told about, and whether it is on Explore |
+| `contentVisibility` (**Content Visibility**) | User, Page | Listed, Unlisted, Followers only | the visibility a new post or event starts at |
+| `contentVisibility` (the item's **visibility**) | Post, Event | the three above, plus Invite only for events | who can view it, and which collections show it, Explore included |
 
 Profile Visibility and Content Visibility are separate settings. Only the person, or a page's admins (invariant 11), changes them.
 
@@ -31,56 +31,56 @@ Profile Visibility and Content Visibility are separate settings. Only the person
 - **Public:** the full profile. Found in search, and can be suggested (invariant 5a).
 - **Private:** still found in search, but it renders a **locked stub**: name, handle, avatar, and a request-to-connect button. No headline, bio, location, or content. Follows need approval. A private profile's Content Visibility is always Followers only (R7).
 
-### Tiers
+### Visibilities
 
-A tier answers two questions:
-- **Open:** who the link opens for.
-- **Audience:** who it is listed for and told about. In code these are the `list` and `notify` questions; Open is `open`.
+A visibility answers two questions:
+- **Can view:** who can open it.
+- **Shows in a collection:** whose collections list it. In code: `view` and `collection`. Notifications ask `view`.
 
-| Tier | Open | Audience | Explore |
+| Visibility | Can view | Shows in a collection | Explore |
 |------|------|----------|---------|
 | Listed | anyone | anyone | yes |
 | Unlisted | anyone | anyone | no |
 | Followers only | followers and members | followers and members | no |
-| Invite only (events) | hosts, invitees, people who RSVPed, and the page's admins and editors (§5.3) | hosts, invitees, people who RSVPed | no |
+| Invite only (events) | hosts, invitees, people who RSVPed, and the page's admins and editors (§5.3) | hosts, and the page's admins and editors | no |
 
-- Detail pages, comments, RSVPs, and the comment voice picker ask Open. Profile and page collections and notifications ask Audience. Explore shows Listed only (invariant 6).
+- Detail pages, comments, RSVPs, the comment voice picker and notifications ask Can view. Profile and page collections ask Shows in a collection. Explore shows Listed only (invariant 6).
 - Followers only on a page means its followers and its members.
-- Wider and narrower follow the table's order (`order` in `CONTENT_TIERS`), which compares audiences. Order is its own column because Listed and Unlisted have the same audience.
-- The table is code: `CONTENT_TIERS` in `content-visibility.ts`. A new tier won't compile until every column is answered. Its audience must be no larger than the tier above it.
-- Invite only is for events, never a Content Visibility. The picker groups the tiers as Public (Listed, Unlisted) and Private (Followers only, Invite only).
+- Wider and narrower follow the table's order (`order` in `CONTENT_VISIBILITY`), which compares audiences. Order is its own column because Listed and Unlisted have the same audience.
+- The table is code: `CONTENT_VISIBILITY` in `content-visibility.ts`. A new visibility won't compile until every column is answered. Its audience must be no larger than the visibility above it.
+- Invite only is for events, never a Content Visibility. The picker groups the visibilities as Public (Listed, Unlisted) and Private (Followers only, Invite only).
 
 ### The rules
 
 Code comments cite these as R1–R10.
 
-1. **Every post and event has one tier.** It starts at the Content Visibility of where it is posted (`getContentSetting(profilePostedOn(…))`). It can change while a draft and locks at publish. A draft opens only for whoever may edit it, whatever its tier.
-2. **Posting as the profile itself may use any tier**, wider or narrower than its Content Visibility. Users and pages work the same way. For a page, that is anyone who can post as it: admins and editors.
+1. **Every post and event has one visibility.** It starts at the Content Visibility of where it is posted (`getContentSetting(profilePostedOn(…))`). It can change while a draft and locks at publish. A draft opens only for whoever may edit it, whatever its visibility.
+2. **Posting as the profile itself may use any visibility**, wider or narrower than its Content Visibility. Users and pages work the same way. For a page, that is anyone who can post as it: admins and editors.
 3. **A member post never reaches more people than its page's Content Visibility.** This goes by who it is posted as, not by role, so a role change never means recalculating posts. An admin who wants a wider event on a Followers-only page posts it as the page. A member can't post Listed on an Unlisted page, because that would put the page's name on Explore. Event rules differ (§5.3): anyone may make an event Invite only.
-4. **Changing a Content Visibility moves exactly what matches it.** Every top-level post and event on the old value, draft or published, moves to the new one. Then R3's limit applies. Updates and replies copy their parent. Narrowing a page's setting brings matching member posts down, and widening it widens them. A person's setting never moves a page's posts, and a page's setting never moves a person's own posts. A Profile Visibility change moves posts only through the Content Visibility it leads to. Going back to Public keeps the Content Visibility and approves pending follow requests. Nothing is sent when a tier changes this way. A notification someone already got stays; if they can no longer open the item, it shows no title and leads to Not found.
-5. **An update or reply has its parent's tier,** and is posted to and as the same place. It publishes only after its parent. Event rules differ (§5.5): an event update always speaks as its author.
+4. **Changing a Content Visibility moves exactly what matches it.** Every top-level post and event on the old value, draft or published, moves to the new one. Then R3's limit applies. Updates and replies copy their parent. Narrowing a page's setting brings matching member posts down, and widening it widens them. A person's setting never moves a page's posts, and a page's setting never moves a person's own posts. A Profile Visibility change moves posts only through the Content Visibility it leads to. Going back to Public keeps the Content Visibility and approves pending follow requests. Nothing is sent when a visibility changes this way. A notification someone already got stays; if they can no longer open the item, it shows no title and leads to Not found.
+5. **An update or reply has its parent's visibility,** and is posted to and as the same place. It publishes only after its parent. Event rules differ (§5.5): an event update always speaks as its author.
 6. **Opening an event does not open its page.** Someone who can open an event on a private page sees the event. The page's name leads to the locked stub, and only its name, handle, and photo come with the event (invariant 8).
 7. **A private profile's Content Visibility is Followers only. A public profile may use all three.** `contentVisibilityToSave` works out the setting when either one is saved, so making a profile Private can change its Content Visibility, and that change moves posts (R4). One item on a private profile can still be wider on purpose: it opens for anyone, and Listed puts it on Explore.
 8. **Publishing uses the same check as creating:** the person may still post there. An update or reply gets the same check.
-9. **The server saves what the form shows.** Save and Publish on a draft send the tier the picker shows. The server saves that tier or refuses with a reason (`isTierAllowed`, `tierAsSent`). It never saves a different one.
-10. **An RSVP, with any answer, keeps the event:** it opens on any tier, and never lists. Event rules differ (§5.2, §5.8).
+9. **The server saves what the form shows.** Save and Publish on a draft send the visibility the picker shows. The server saves that visibility or refuses with a reason (`isVisibilityAllowed`, `visibilityAsSent`). It never saves a different one.
+10. **An RSVP, with any answer, keeps the event:** it can be viewed on any visibility, and never shows in a collection. Event rules differ (§5.2, §5.8).
 
-### How a tier is worked out: move, then limit
+### How a visibility is worked out: move, then limit
 
-Always in this order, and nothing else in the code decides a tier.
+Always in this order, and nothing else in the code decides a visibility.
 
-- **Move:** if the tier equals the old Content Visibility, it takes the new one. Otherwise it stays.
+- **Move:** if the visibility equals the old Content Visibility, it takes the new one. Otherwise it stays.
 - **Limit:** a member post comes down to its page's Content Visibility.
 
 | Helper | Does |
 |--------|------|
-| `whoIsSpeaking(item)` | the only place that tells `PROFILE_ITSELF` (any tier) from `PERSON_ON_PAGE` (a member post, up to the page's setting) |
-| `carryTierOver` | move, then limit: a setting change, or a draft whose Post to or Posting as changed |
-| `limitTier` / `isTierAllowed` | the limit alone |
-| `widestTierAllowed` | what the picker greys out |
-| `tiersMovedBy` | builds the bulk updates for a setting change, so SQL never restates the rule |
+| `whoIsSpeaking(item)` | the only place that tells `PROFILE_ITSELF` (any visibility) from `PERSON_ON_PAGE` (a member post, up to the page's setting) |
+| `carryVisibilityOver` | move, then limit: a setting change, or a draft whose Post to or Posting as changed |
+| `limitVisibility` / `isVisibilityAllowed` | the limit alone |
+| `widestVisibilityAllowed` | what the picker greys out |
+| `visibilitiesMovedBy` | builds the bulk updates for a setting change, so SQL never restates the rule |
 
-Changing Post to or Posting as on a draft carries its tier over this way. That save sends only the move, and the form shows the result before the next save.
+Changing Post to or Posting as on a draft carries its visibility over this way. That save sends only the move, and the form shows the result before the next save.
 
 ### Where it lives is not who's speaking
 
@@ -135,21 +135,21 @@ Each invariant says where a rule is enforced.
    drafts this profile could open (`draftsEditableBy`, the clause `isContentOwner` states for one
    row), so an editor sees the page's drafts and a member sees their own draft on the page.
 
-2. **Content-authoritative enforcement.** `whereVisibleTo` reads the post's or event's own tier.
-   Profile Visibility governs the profile view, and Content Visibility the tier new content starts
+2. **Content-authoritative enforcement.** `whereVisibleTo` reads the post's or event's own visibility.
+   Profile Visibility governs the profile view, and Content Visibility the visibility new content starts
    at. Neither re-gates content that already exists.
 
 3. **A new post or event takes the Content Visibility of where it is posted** (R1). `createPost` and
    `createEvent` do this. An update or reply copies its parent (`copyToUpdates` in
-   `content-changes.ts` keeps them in step). A top-level draft may send the tier its form shows;
-   the server saves that tier or refuses (R9). A move carries it over. `contentVisibility` has no
+   `content-changes.ts` keeps them in step). A top-level draft may send the visibility its form shows;
+   the server saves that visibility or refuses (R9). A move carries it over. `contentVisibility` has no
    schema default, so a raw `prisma.*.create` without it fails.
 
 4. **A Content Visibility change moves matching posts** (R4). `applyContentSettingChange` runs in
    the profile save's transaction, and only when the stored Content Visibility actually changes.
-   The profile save, a draft save that writes a tier or a placement or publishes, and a create that
+   The profile save, a draft save that writes a visibility or a placement or publishes, and a create that
    can be born published all hold `lockContentSetting` and read the setting after it, so no save
-   writes a tier checked against a setting that has since changed. Auto-approving pending follows
+   writes a visibility checked against a setting that has since changed. Auto-approving pending follows
    and joins is keyed on Profile Visibility becoming Public, not on content.
 
 5. **Profiles are discoverable; private profiles reveal only identity.** `profileListWhere` returns
@@ -253,19 +253,19 @@ Each invariant says where a rule is enforced.
 | `canEdit` on collection cards | `withCanEdit(items, viewer, kind)` — `isContentOwner` per row; an event row counts its co-hosts |
 | opening one post / event | `requireViewablePost` / `requireViewableEvent` (missing and hidden are both null) |
 | an event the viewer can't open | `getLockedEventStub(id)` → `LockedEventStub` — attribution only, for a published Followers-only or Invite-only event; null means 404 (§5.3) |
-| any other post or event query | `whereVisibleTo(viewer, where)` — Open by default. Pass a `ContentQuestion` (`open` / `list` / `notify`) as the fourth argument |
+| any other post or event query | `whereVisibleTo(viewer, where)` — Can view by default. Pass a `ContentQuestion` (`view` / `collection`) as the fourth argument |
 | a host, an invitee, someone who RSVPed | nothing to call: `whereVisibleTo` adds them (§5.2) |
 | the invites that are this viewer's (the Invited tab on /events) | `liveInvitesFor(viewer)` — the same rule `invitedContent` uses; null when there can be none (§5.2) |
-| a profile's collection | `collectionOf(profile, viewer, where)` — asks `list` |
+| a profile's collection | `collectionOf(profile, viewer, where)` — asks `collection` |
 | Explore | `postsOnExplore()` / `eventsOnExplore()` |
-| who may be told | `recipientsWhoCanOpen(object, recipients, "notify")` — keys from `viewerKey` |
+| which notice recipients can view it | `recipientsWhoCanView(object, recipients)` — keys from `viewerKey` |
 | which voices may comment | `voicesThatCanView(userId, object)` |
 | a profile search | `profileListWhere` (returns `{}`) + strip stub fields for a private profile |
 | profiles we suggest | `profileSuggestionWhere` (public only) |
 | where a draft is posted, for its picker | `postedOnProfileFor(content, viewer)` → `PostedOnProfile` (const/content-visibility.ts) — null when a member post's author no longer has a role |
-| working out a tier | `carryTierOver` / `limitTier` / `widestTierAllowed` / `tiersMovedBy` (§0) |
-| a profile's Content Visibility changed | `applyContentSettingChange(profile, from, to, tx)` — only the posts and events on the old tier |
-| deciding or changing a tier from a profile's setting, in a transaction | `lockContentSetting(tx, profile)` — holds the setting still and reads it |
+| working out a visibility | `carryVisibilityOver` / `limitVisibility` / `widestVisibilityAllowed` / `visibilitiesMovedBy` (§0) |
+| a profile's Content Visibility changed | `applyContentSettingChange(profile, from, to, tx)` — only the posts and events on the old visibility |
+| deciding or changing a visibility from a profile's setting, in a transaction | `lockContentSetting(tx, profile)` — holds the setting still and reads it |
 | reading a profile's two settings, outside such a transaction | `profileSettings(profile, db?)` — `not_found` when the profile is gone |
 
 The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pageViewer`. Don't assemble the lists by hand.
@@ -281,10 +281,10 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - [ ] **Content detail:** `requireViewablePost` / `requireViewableEvent` (or `getPostVisibleTo` / `getEventVisibleTo`); can't open → **404**, except a published Followers-only or Invite-only event's locked stub (§5.3). A draft opens for a profile `isContentOwner` allows.
 - [ ] **Create / comment / follow / notification settings:** built on `speakingAction`. The voice is the handler's `viewer`, checked from the tab's `as` — never the cookie, and never an unchecked client `asPageId`.
 - [ ] **Content list:** `whereVisibleTo` or `collectionOf` beside the caller's filter. Explore uses `postsOnExplore` / `eventsOnExplore`.
-- [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the tier its form shows; the server saves that tier or refuses. An update or reply keeps its parent's. A move carries the tier over.
+- [ ] **Create/PATCH content:** a new post or event takes the Content Visibility of where it is posted. A top-level draft may send the visibility its form shows; the server saves that visibility or refuses. An update or reply keeps its parent's. A move carries the visibility over.
 - [ ] **Embeds** use the attribution-only selectors.
 - [ ] **Relationship lists** gate on the parent profile first.
-- [ ] **Events:** Event rules differ (§5). Attendee names and emails only for hosts and the page's admins and editors (§5.8). Guest cookies are read only through `getViewerContext` (§5.2). Who gets told asks `notify`, never `open` (§5.3). Event permission checks go through `eventAuthority`, and a post's through `contentAuthority` (§5.4). Event notices go through `event-news.ts` with the acting person's id, never an actor (§5.3).
+- [ ] **Events:** Event rules differ (§5). Attendee names and emails only for hosts and the page's admins and editors (§5.8). Guest cookies are read only through `getViewerContext` (§5.2). Each notice picks its own recipients, and Can view only removes the ones who can't open the item (§5.3). Event permission checks go through `eventAuthority`, and a post's through `contentAuthority` (§5.4). Event notices go through `event-news.ts` with the acting person's id, never an actor (§5.3).
 - [ ] **Messaging:** page access via `getManagedPageIds`/`canPostAsPage`; `asPageId` verified on every method.
 - [ ] **Conversations (DM or group):** participant check → 404 otherwise; messages floored at join time;
       a page message's human sender only for that page's managers; page leave is ADMIN-only.
@@ -295,11 +295,11 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 
 ## 4. Anti-patterns that have bitten this codebase
 
-- **Creating content without inheriting its tier.** A create route that sets `contentVisibility`
-  itself instead of taking it from where it is posted gave private-parented content a Listed tier
+- **Creating content without inheriting its visibility.** A create route that sets `contentVisibility`
+  itself instead of taking it from where it is posted gave private-parented content a Listed visibility
   that leaked to feeds. Route through the `createPost` / `createEvent` utils. (The top finding of
   the 2026-07-03 audit.)
-- **Saving a different tier than the draft form shows.** The server keeps the sent tier or refuses. It does not lower it.
+- **Saving a different visibility than the draft form shows.** The server keeps the sent visibility or refuses. It does not lower it.
 - **`getEventById` / `getUserByHandle` / `getPageById` do NOT gate** — low-level fetchers; the
   caller must gate.
 - **Using `getPagesForUser` to authorize page access** — it includes plain MEMBER. Use
@@ -307,7 +307,7 @@ The shape of a viewer is `ViewerContext`. Build one with `personalViewer` or `pa
 - **Gating one HTTP method but not its sibling** (GET vs PATCH), or the SSR page but not its JSON API.
 - **Rendering a private profile's headline/location** in the stub or search results.
 - **Returning 403 for forbidden content** — leaks existence; return 404.
-- **Asking Open when you mean Audience.** On Invite only they are different answers. Gating a page announcement with `open` once told a whole page about an invite-only event. Who gets told asks `notify`.
+- **Letting visibility pick who's told.** Gating a page announcement on visibility alone once told a whole page about an invite-only event. Each notice picks its own recipients, and Can view only removes the ones who can't open the item.
 - **Building an event's authority by hand.** `{ ...event, eventId: event.id }` at each caller is how comment moderation left hosts out. Use `eventAuthority`.
 
 ---
@@ -319,17 +319,17 @@ Events follow everything above unless this section says otherwise. This section 
 ### 5.1 An event is not its page
 
 - An event posted on a page lives there and starts at the page's Content Visibility (R1). Opening the event never opens the page or its other content (R6). Someone who can open the event only because they host it, were invited, or RSVPed sees that event and its updates, and nothing else of the page. A private page shows them its locked stub.
-- Page roles still count on the page's own events. The page's admins and editors (`canPostAsPage`) can open, list, moderate, cancel, and delete every event on the page, invite-only ones included. Plain members get what the event's tier gives them.
+- Page roles still count on the page's own events. The page's admins and editors (`canPostAsPage`) can open, list, moderate, cancel, and delete every event on the page, invite-only ones included. Plain members get what the event's visibility gives them.
 
 ### 5.2 Hosts, invitees and RSVPs
 
-Three kinds of people get more than an event's tier gives them:
+Three kinds of people get more than an event's visibility gives them:
 
-| Who | Open | Listed for them | Told about it | Enforced by |
+| Who | Can view | Shows in a collection (for them) | Told about it | Enforced by |
 |-----|------|-----------------|---------------|-------------|
-| A host (§5.4) | on any tier | yes | yes | `hostedEventIds` on the viewer → `hostedContent` |
-| An invitee, while the invite is live | on any tier | no | yes | `invitedContent` — by account (`userId`), by a claimed address (`claimedUserId`), or by the signed link (`linkedInviteIds`), through `liveInvitesFor` |
-| Someone who RSVPed, with any answer | on any tier, even after the event is narrowed | no | by answer (§5.8) | `rsvpedContent` |
+| A host (§5.4) | on any visibility | yes | yes | `hostedEventIds` on the viewer → `hostedContent` |
+| An invitee, while the invite is live | on any visibility | no | yes | `invitedContent` — by account (`userId`), by a claimed address (`claimedUserId`), or by the signed link (`linkedInviteIds`), through `liveInvitesFor` |
+| Someone who RSVPed, with any answer | on any visibility, even after the event is narrowed | no | by answer (§5.8) | `rsvpedContent` |
 
 - A member gets these on their personal profile only (`ownUserIds`), not while acting as a page.
 - A signed-in invitee is recognized by their account, or by an address invite their account claimed (at signup, `claimEventEmailInvites`, or when the host typed an address that already had an account). A guest without an account is recognized by a signed cookie that an emailed link sets. The cookie is sent only on `/events/{id}` paths. That's why a guest sees an event's updates on the event page, not on `/posts/{id}`.
@@ -338,11 +338,11 @@ Three kinds of people get more than an event's tier gives them:
 - Never build these lists by hand. The Invited tab on /events reads `liveInvitesFor`, so a removed invite or a cancelled event leaves it. Its Going tab also counts an RSVP made signed out with the account's email, the same match the event page makes (`getRsvpByEmail`); accepted risk: anyone can type an address, but it only lists events the person can already open.
 - A signed link works for whoever holds it, the same as the RSVP link. An invite's link stops working once the invite is removed (§5.7).
 
-### 5.3 Tiers on events
+### 5.3 Visibilities on events
 
-- Events may use all four tiers (`EVENT_TIERS`). Posts may not use Invite only (`POST_TIERS`). The only exception is an event's update, which copies its event's tier (DB CHECK `posts_invite_only_event_updates`).
+- Events may use all four visibilities (`EVENT_VISIBILITIES`). Posts may not use Invite only (`POST_VISIBILITIES`). The only exception is an event's update, which copies its event's visibility (DB CHECK `posts_invite_only_event_updates`).
 - **Listed and Unlisted events open for anyone with the link**, signed in or not. That is how hosts share an event with people who aren't on the site.
-- **An event the link can't open shows its locked stub, never a 404.** This applies to a published Followers-only or Invite-only event (`CONTENT_TIERS[tier].lockedStub`), for anyone who can't open it, through `getLockedEventStub` and `LockedEventPreview`. It works the way a private profile shows its stub.
+- **An event the link can't open shows its locked stub, never a 404.** This applies to a published Followers-only or Invite-only event (`CONTENT_VISIBILITY[visibility].lockedStub`), for anyone who can't open it, through `getLockedEventStub` and `LockedEventPreview`. It works the way a private profile shows its stub.
   - The stub shows who is hosting the event (attribution fields only, invariant 8) and who it is for.
   - It shows nothing else: no title, time, place, description, or photos.
   - **Followers only:** "Only followers of {profile} can see this event," with a follow button. A follow request is needed if the profile is private. Following opens it.
@@ -350,13 +350,13 @@ Three kinds of people get more than an event's tier gives them:
   - A draft still 404s, and posts still 404 (invariant 7).
 - **Followers only** opens for followers and members of where it is posted (§0), plus hosts and people who RSVPed (§5.2).
 - **Invite only:**
-  - **Open:** hosts, invitees, people who RSVPed (§5.2), and the admins and editors of the page it is on (its audience is `PAGE_MANAGERS`). Anyone else with the link sees the stub.
-  - **Listed for:** on a profile, only hosts and the admins and editors of the page it is on, through the same tier clause. Never on Explore (`eventsOnExplore`).
+  - **Can view:** hosts, invitees, people who RSVPed (§5.2), and the admins and editors of the page it is on (its audience is `PAGE_MANAGERS`). Anyone else with the link sees the stub.
+  - **Shows in a collection (for them):** on a profile, only hosts and the admins and editors of the page it is on, through the same visibility clause. Never on Explore (`eventsOnExplore`).
   - **Told about it:** hosts, invitees, and people who RSVPed (`invitedContent`, `rsvpedContent`). Publishing one on a page tells the page's admins and editors, not its members.
   - Hidden from search engines (`robots` in `src/app/events/[id]/page.tsx`). Link previews show only what a signed-out visitor can open (`generateMetadata` on that page), so a stub's preview carries no title, description, or image, and is `noindex`. Event ids are hard to guess (cuid2).
-- **Anyone may choose Invite only anywhere:** on their own profile, as a page, or as a member posting to any page, Followers only included. Its audience is the smallest of any tier, so it is always within R3's limit. Invitees outside the page are people the host named one by one, not an audience the page broadcasts to. A Content Visibility change never moves an invite-only event, since Invite only is never a Content Visibility.
-- The tier order (`narrowerTier`, `limitTier`, `carryTierOver`, `tiersMovedBy`) compares audiences (`AUDIENCE_ORDER`), and Invite only is last. A test pins the order (`content-visibility.test.ts`).
-- Anything that decides who gets told asks `notify`, never `open`: `whereVisibleTo(…, "notify")`, `recipientsWhoCanOpen(object, recipients, "notify")`, and `viewGated` in `NOTIFICATION_POLICY` (`activity.ts`), `PAGE_ACTIVITY` included.
+- **Anyone may choose Invite only anywhere:** on their own profile, as a page, or as a member posting to any page, Followers only included. Its audience is the smallest of any visibility, so it is always within R3's limit. Invitees outside the page are people the host named one by one, not an audience the page broadcasts to. A Content Visibility change never moves an invite-only event, since Invite only is never a Content Visibility.
+- The visibility order (`narrowerVisibility`, `limitVisibility`, `carryVisibilityOver`, `visibilitiesMovedBy`) compares audiences (`AUDIENCE_ORDER`), and Invite only is last. A test pins the order (`content-visibility.test.ts`).
+- Each notice picks its own recipients, and Can view only removes the ones who can't open the item: `recipientsWhoCanView(object, recipients)` and `viewGated` in `NOTIFICATION_POLICY` (`activity.ts`), `PAGE_ACTIVITY` included.
 - A cancelled event never shows on Explore (`eventsOnExplore`).
 
 **Who an event notice names.** A notice names the person who acted, by their id, never the profile switcher's page (§2). `event-news.ts` works out the voice from the event row, one rule for every event notice (`NEWS` and `PERSON_NEWS` voices, `eventActor`):
@@ -394,7 +394,7 @@ Three kinds of people get more than an event's tier gives them:
 ### 5.5 Updates: the author is always the author
 
 - **Whoever posts an update is its author and its byline, always.** This holds on a personal event, a member's event, and an event posted as a page. An update never speaks as the page (`parentOf` in `post.ts` gives it `asPageId: null`).
-- An update lives where its event lives and copies its tier (`copyToUpdates` copies only `pageId` and `contentVisibility`, R5). Its audience is matched on its event (`reachOf`), so it reaches exactly the event's audience, whoever wrote it.
+- An update lives where its event lives and copies its visibility (`copyToUpdates` copies only `pageId` and `contentVisibility`, R5). Its audience is matched on its event (`reachOf`), so it reaches exactly the event's audience, whoever wrote it.
 - Hosting is enough to post an update: an event update skips the page's posting check (`resolveContentPlacement`), which still applies to replies.
 - Only the author edits an update's words. Hosts, and on a page event the page's admins and editors, can delete it.
 - Leaving an empty draft discards it only for the person who started it, or an editor of the page it's posted as (`canPlaceContent`). Another host leaving it never does. Any host can still delete it.
@@ -404,7 +404,7 @@ Three kinds of people get more than an event's tier gives them:
 ### 5.6 Handing an event on
 
 - A personal event whose owner stops hosting or deletes their account passes to the longest-standing remaining host who may still post where it lives (`eventSuccessor` chooses, `passPersonalEventTo` moves it). Any host qualifies for an event on someone's own profile. For a member's event on a page, only a host the page lets post qualifies (`canPostToPage`).
-- **Only the owner changes.** `passPersonalEventTo` writes only the event's owner. The tier stays: an event on a profile may use any tier, and R4 already holds a member's event to the page. Updates keep their authors (§5.5). On a handed-on personal event, Followers only now means the new owner's followers.
+- **Only the owner changes.** `passPersonalEventTo` writes only the event's owner. The visibility stays: an event on a profile may use any visibility, and R4 already holds a member's event to the page. Updates keep their authors (§5.5). On a handed-on personal event, Followers only now means the new owner's followers.
 - **No host qualifies.** Leaving is refused: "No other host can post to {page}. Add one who can, or cancel the event." Deleting the account deletes the event if nobody is coming, and otherwise refuses: "Cancel it or add a host first." (`eventsNeedingCancel`). Cancelling always works, so nothing gets stuck.
 - An event posted as a page is never handed on. The page keeps it.
 

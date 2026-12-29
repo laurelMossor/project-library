@@ -19,7 +19,7 @@ type Props = {
 	};
 	onPostTo: (next: { pageId: string | null; showOnAuthorProfile: boolean }) => void;
 	visibility: ContentVisibility;
-	onVisibilityChange: (tier: ContentVisibility) => void;
+	onVisibilityChange: (visibility: ContentVisibility) => void;
 	/** Where the draft will be posted. Absent means no visibility picker. */
 	postedOn?: PostedOnProfile | null;
 };

@@ -6,12 +6,12 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 import type { ContentVisibility } from "@prisma/client";
-import { carryTierOver, type Speaker } from "@/lib/const/content-visibility";
+import { carryVisibilityOver, type Speaker } from "@/lib/const/content-visibility";
 import { prisma } from "@/lib/utils/server/prisma";
 import { updateProfileWithCascade } from "@/lib/utils/server/profile-update";
 import { resetDatabase } from "../helpers/reset-db";
 
-const TIERS: ContentVisibility[] = ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"];
+const VISIBILITIES: ContentVisibility[] = ["LISTED", "UNLISTED", "FOLLOWERS_ONLY"];
 const WHEN = new Date("2026-08-01T18:00:00.000Z");
 
 let n = 0;
@@ -46,7 +46,7 @@ async function makePage(ownerId: string, contentVisibility: ContentVisibility) {
 	});
 }
 
-type Row = { id: string; tier: ContentVisibility; speaker: Speaker; childId: string };
+type Row = { id: string; visibility: ContentVisibility; speaker: Speaker; childId: string };
 
 async function seedOn(
 	ownerId: string,
@@ -54,7 +54,7 @@ async function seedOn(
 	speaker: Speaker,
 ): Promise<Row[]> {
 	const rows: Row[] = [];
-	for (const tier of TIERS) {
+	for (const visibility of VISIBILITIES) {
 		for (const status of ["DRAFT", "PUBLISHED"] as const) {
 			const post = await prisma.post.create({
 				data: {
@@ -62,7 +62,7 @@ async function seedOn(
 					...place,
 					content: "post",
 					status,
-					contentVisibility: tier,
+					contentVisibility: visibility,
 				},
 				select: { id: true },
 			});
@@ -73,7 +73,7 @@ async function seedOn(
 					parentPostId: post.id,
 					content: "reply",
 					status,
-					contentVisibility: tier,
+					contentVisibility: visibility,
 				},
 				select: { id: true },
 			});
@@ -85,7 +85,7 @@ async function seedOn(
 					location: "Here",
 					eventDateTime: WHEN,
 					status,
-					contentVisibility: tier,
+					contentVisibility: visibility,
 				},
 				select: { id: true },
 			});
@@ -96,12 +96,12 @@ async function seedOn(
 					eventId: event.id,
 					content: "update",
 					status,
-					contentVisibility: tier,
+					contentVisibility: visibility,
 				},
 				select: { id: true },
 			});
-			rows.push({ id: post.id, tier, speaker, childId: reply.id });
-			rows.push({ id: event.id, tier, speaker, childId: update.id });
+			rows.push({ id: post.id, visibility, speaker, childId: reply.id });
+			rows.push({ id: event.id, visibility, speaker, childId: update.id });
 		}
 	}
 	return rows;
@@ -120,14 +120,14 @@ beforeAll(async () => {
 
 describe("applyContentSettingChange", () => {
 	test("a user and a page, every from and to, both ways of posting, posts and events", async () => {
-		for (const from of TIERS) {
-			for (const to of TIERS) {
+		for (const from of VISIBILITIES) {
+			for (const to of VISIBILITIES) {
 				if (from === to) continue;
 				const owner = await makeUser(from);
 				const personal = await seedOn(owner.id, { pageId: null, asPageId: null }, "PROFILE_ITSELF");
 				await updateProfileWithCascade("USER", owner.id, {}, { contentVisibility: to });
 				for (const row of personal) {
-					const expected = carryTierOver({ tier: row.tier, speaker: row.speaker, from, to });
+					const expected = carryVisibilityOver({ visibility: row.visibility, speaker: row.speaker, from, to });
 					const post = await prisma.post.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
 					const event = await prisma.event.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
 					expect(post?.contentVisibility ?? event?.contentVisibility).toBe(expected);
@@ -141,7 +141,7 @@ describe("applyContentSettingChange", () => {
 				const asMember = await seedOn(host.id, { pageId: page.id, asPageId: null }, "PERSON_ON_PAGE");
 				await updateProfileWithCascade("PAGE", page.id, {}, { contentVisibility: to });
 				for (const row of [...asPage, ...asMember]) {
-					const expected = carryTierOver({ tier: row.tier, speaker: row.speaker, from, to });
+					const expected = carryVisibilityOver({ visibility: row.visibility, speaker: row.speaker, from, to });
 					const post = await prisma.post.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
 					const event = await prisma.event.findUnique({ where: { id: row.id }, select: { contentVisibility: true } });
 					expect(post?.contentVisibility ?? event?.contentVisibility).toBe(expected);

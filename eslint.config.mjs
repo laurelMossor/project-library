@@ -4,16 +4,16 @@ import tsparser from "@typescript-eslint/parser";
 import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 
-const TIER = "/^(LISTED|UNLISTED|FOLLOWERS_ONLY)$/";
-const tierMessage = "Don't compare tiers. Use CONTENT_TIERS or a helper in src/lib/const/content-visibility.ts, or whereVisibleTo in visibility.ts.";
-const tierRules = [
+const VISIBILITY = "/^(LISTED|UNLISTED|FOLLOWERS_ONLY)$/";
+const visibilityMessage = "Don't compare visibilities. Use CONTENT_VISIBILITY or a helper in src/lib/const/content-visibility.ts, or whereVisibleTo in visibility.ts.";
+const visibilityRules = [
 	{
-		selector: `BinaryExpression[operator=/^[!=]==?$/][right.value=${TIER}], BinaryExpression[operator=/^[!=]==?$/][left.value=${TIER}]`,
-		message: tierMessage,
+		selector: `BinaryExpression[operator=/^[!=]==?$/][right.value=${VISIBILITY}], BinaryExpression[operator=/^[!=]==?$/][left.value=${VISIBILITY}]`,
+		message: visibilityMessage,
 	},
 	{
 		selector: "BinaryExpression > MemberExpression[object.name='ContentVisibility']",
-		message: tierMessage,
+		message: visibilityMessage,
 	},
 ];
 
@@ -129,10 +129,10 @@ export default [
 			],
 		},
 	},
-	// Tiers, roles and app paths are data; re-exports hide owners.
+	// Visibilities, roles and app paths are data; re-exports hide owners.
 	{
 		files: ["src/**"],
-		rules: restrict(tierRules, roleRules, routeRules, reexportRules),
+		rules: restrict(visibilityRules, roleRules, routeRules, reexportRules),
 	},
 	// UI saves go through Server Actions (src/lib/actions, built on authedAction/publicAction),
 	// never a client fetch with a mutating method. Covers all UI code; route handlers are the
@@ -141,7 +141,7 @@ export default [
 	{
 		files: UI_FILES,
 		ignores: ["src/app/api/**"],
-		rules: restrict([mutatingFetchRule], tierRules, roleRules, routeRules, reexportRules),
+		rules: restrict([mutatingFetchRule], visibilityRules, roleRules, routeRules, reexportRules),
 	},
 	// The owners of each rule are exempt from that rule only.
 	{
@@ -150,10 +150,10 @@ export default [
 	},
 	{
 		files: ["src/lib/const/roles.ts", "src/lib/utils/server/permission.ts"],
-		rules: restrict(tierRules, routeRules, reexportRules),
+		rules: restrict(visibilityRules, routeRules, reexportRules),
 	},
 	{
 		files: ["src/lib/const/routes.ts", "src/proxy.ts"],
-		rules: restrict(tierRules, roleRules, reexportRules),
+		rules: restrict(visibilityRules, roleRules, reexportRules),
 	},
 ];

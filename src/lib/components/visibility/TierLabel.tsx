@@ -1,9 +1,9 @@
 import type { ContentVisibility } from "@prisma/client";
-import { CONTENT_TIERS } from "@/lib/const/content-visibility";
+import { CONTENT_VISIBILITY } from "@/lib/const/content-visibility";
 
 /** Followers only, for anyone who can see the item. Unlisted, only for someone who may edit it. */
 export function TierLabel({ tier, canEdit }: { tier: ContentVisibility; canEdit?: boolean }) {
-	const info = CONTENT_TIERS[tier];
+	const info = CONTENT_VISIBILITY[tier];
 	const show = info.group === "PRIVATE" || (!info.onExplore && canEdit);
 	if (!show) return null;
 	return (

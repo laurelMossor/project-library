@@ -457,7 +457,7 @@ async function requireEventAuthority(
 }
 
 /**
- * Hand a personal event to another host. Only the owner changes (§5.6): the tier stays, and every
+ * Hand a personal event to another host. Only the owner changes (§5.6): the visibility stays, and every
  * update keeps its own author.
  */
 export async function passPersonalEventTo(

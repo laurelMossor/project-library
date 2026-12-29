@@ -3,12 +3,12 @@
 import { useState } from "react";
 import type { ContentVisibility } from "@prisma/client";
 import {
-	CONTENT_TIERS,
-	EVENT_TIERS,
-	POST_TIERS,
-	isTierAllowed,
-	limitTier,
-	tierOption,
+	CONTENT_VISIBILITY,
+	EVENT_VISIBILITIES,
+	POST_VISIBILITIES,
+	isVisibilityAllowed,
+	limitVisibility,
+	visibilityOption,
 	type PostedOnProfile,
 	type Speaker,
 } from "@/lib/const/content-visibility";
@@ -17,7 +17,7 @@ import { VisibilitySelector } from "./VisibilitySelector";
 
 type Props = {
 	value: ContentVisibility;
-	onChange: (tier: ContentVisibility) => void;
+	onChange: (visibility: ContentVisibility) => void;
 	postedOn: PostedOnProfile;
 	speaker: Speaker;
 	/** Events may be invite-only; posts may not. */
@@ -26,13 +26,13 @@ type Props = {
 
 /** Who can see this draft. A choice the new place doesn't allow shows as the most it allows. */
 export function ContentVisibilityPicker({ value, onChange, postedOn, speaker, kind = "post" }: Props) {
-	const shown = limitTier(value, speaker, postedOn.contentSetting);
+	const shown = limitVisibility(value, speaker, postedOn.contentSetting);
 	const [open, setOpen] = useState(false);
-	const settingLabel = CONTENT_TIERS[postedOn.contentSetting].label;
-	const options = (kind === "event" ? EVENT_TIERS : POST_TIERS).map((tier) => ({
-		...tierOption(tier, postedOn),
-		label: `${CONTENT_TIERS[tier].label}${tier === postedOn.contentSetting ? " (default)" : ""}`,
-		disabledReason: isTierAllowed(tier, speaker, postedOn.contentSetting)
+	const settingLabel = CONTENT_VISIBILITY[postedOn.contentSetting].label;
+	const options = (kind === "event" ? EVENT_VISIBILITIES : POST_VISIBILITIES).map((visibility) => ({
+		...visibilityOption(visibility, postedOn),
+		label: `${CONTENT_VISIBILITY[visibility].label}${visibility === postedOn.contentSetting ? " (default)" : ""}`,
+		disabledReason: isVisibilityAllowed(visibility, speaker, postedOn.contentSetting)
 			? undefined
 			: `${postedOn.name || "This page"} is set to ${settingLabel}.`,
 	}));
@@ -43,7 +43,7 @@ export function ContentVisibilityPicker({ value, onChange, postedOn, speaker, ki
 			optionCount={options.length}
 			open={open}
 			onOpenChange={setOpen}
-			trigger={<span className="text-sm text-rich-brown">{CONTENT_TIERS[shown].label}</span>}
+			trigger={<span className="text-sm text-rich-brown">{CONTENT_VISIBILITY[shown].label}</span>}
 		>
 			<VisibilitySelector
 				value={shown}

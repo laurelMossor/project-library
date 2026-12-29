@@ -15,7 +15,7 @@ import { ACTING_ROLES, ADMIN_ONLY, ALL_ROLES } from "@/lib/const/roles";
 import { createNotifications } from "./notification";
 import { enqueueEmails } from "./email-outbox";
 import { NOTIFICATION_TYPE_TO_CATEGORY } from "./notification-category";
-import { recipientsWhoCanOpen, viewerKey, type ContentQuestion } from "./visibility";
+import { recipientsWhoCanView, viewerKey } from "./visibility";
 import { prisma } from "./prisma";
 import { AUDIENCE_RSVP_STATUSES, type EventAudience } from "@/lib/const/rsvp";
 
@@ -86,11 +86,11 @@ const AUDIENCE_ROLES: Record<PageAudience, readonly PermissionRole[]> = {
 
 /**
  * Per-type delivery policy. Exhaustive over NotificationType, so a new type is a compile error here
- * until its audience is decided. `viewGated`: false, or the content question to ask (`open` / `list`
- * / `notify`). A tag or a page post must never leak a PRIVATE post/event, or deep-link someone into
+ * until its audience is decided. `viewGated`: drop the recipients who can't view the object. Each
+ * notice picks its own recipients; viewing only removes the ones who couldn't open it. A tag or a page post must never leak a PRIVATE post/event, or deep-link someone into
  * a 404. Owner-targeted types skip this: the owner can always see their own content.
  */
-const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience; eventAudience?: EventAudience; viewGated: false | ContentQuestion }> = {
+const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience; eventAudience?: EventAudience; viewGated: boolean }> = {
 	[NotificationType.COMMENT]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.FOLLOW_REQUEST]: { pageAudience: "ADMINS", viewGated: false },
 	[NotificationType.JOIN_REQUEST]: { pageAudience: "ADMINS", viewGated: false },
@@ -100,13 +100,13 @@ const NOTIFICATION_POLICY: Record<NotificationType, { pageAudience: PageAudience
 	[NotificationType.REQUEST_APPROVED]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.MEMBER_INVITE]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.ROLE_CHANGED]: { pageAudience: "MANAGERS", viewGated: false },
-	[NotificationType.MENTION]: { pageAudience: "MANAGERS", viewGated: "open" },
-	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: "notify" },
-	[NotificationType.EVENT_UPDATE]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
-	[NotificationType.EVENT_CHANGED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: "notify" },
+	[NotificationType.MENTION]: { pageAudience: "MANAGERS", viewGated: true },
+	[NotificationType.PAGE_ACTIVITY]: { pageAudience: "MEMBERS", viewGated: true },
+	[NotificationType.EVENT_UPDATE]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: true },
+	[NotificationType.EVENT_CHANGED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: true },
 	[NotificationType.EVENT_CANCELLED]: { pageAudience: "MEMBERS", eventAudience: "ATTENDEES", viewGated: false },
 	[NotificationType.SPOT_OPENED]: { pageAudience: "MANAGERS", viewGated: false },
-	[NotificationType.EVENT_REMINDER]: { pageAudience: "MEMBERS", eventAudience: "GOING", viewGated: "notify" },
+	[NotificationType.EVENT_REMINDER]: { pageAudience: "MEMBERS", eventAudience: "GOING", viewGated: true },
 	[NotificationType.EVENT_HOST_ADDED]: { pageAudience: "MANAGERS", viewGated: false },
 	[NotificationType.EVENT_INVITED]: { pageAudience: "MANAGERS", viewGated: false },
 };
@@ -196,10 +196,9 @@ export async function resolveRecipients(
 	// Non-owner recipients only hear about objects they can see (see NOTIFICATION_POLICY).
 	if (policy.viewGated) {
 		if (!object || "role" in object || object.type === NotificationObject.PAGE) return [];
-		const viewers = await recipientsWhoCanOpen(
+		const viewers = await recipientsWhoCanView(
 			{ type: object.type, id: object.id },
 			recipients.map((r) => ({ userId: r.recipientUserId, contextPageId: r.contextPageId })),
-			policy.viewGated,
 		);
 		recipients = recipients.filter((r) => viewers.has(viewerKey(r.recipientUserId, r.contextPageId)));
 	}
