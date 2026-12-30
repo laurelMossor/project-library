@@ -75,11 +75,13 @@ export const eventWithUserFields = {
   },
 } as const;
 
-/** Event fields for collection views — includes update count and most recent update */
+/**
+ * Event fields for collection views, with the most recent update. The update and comment counts
+ * are read apart, for the cards shown only (`collectionCounts`): Prisma's `_count` here counted
+ * across the whole posts table on every read.
+ */
 export const eventCollectionFields = {
   ...eventWithUserFields,
-  // updates count is PUBLISHED-only; comments have no status, so count them all.
-  _count: { select: { updates: { where: { status: "PUBLISHED" as const } }, comments: true } },
   updates: {
     where: { status: "PUBLISHED" as const },
     take: 1,
@@ -197,11 +199,9 @@ export const postWithUserFields = {
   },
 } as const;
 
-/** Post fields for collection views — includes update count and most recent update */
+/** Post fields for collection views, with the most recent update. Counts as for `eventCollectionFields`. */
 export const postCollectionFields = {
   ...postWithUserFields,
-  // updates count is PUBLISHED-only; comments have no status, so count them all.
-  _count: { select: { updates: { where: { status: "PUBLISHED" as const } }, comments: true } },
   updates: {
     where: { status: "PUBLISHED" as const },
     take: 1,
@@ -246,22 +246,3 @@ export const commentWithAuthorFields = {
 
 /** Comment shape as returned by commentWithAuthorFields query */
 export type CommentFromQuery = Prisma.CommentGetPayload<{ select: typeof commentWithAuthorFields }>;
-
-// ========================
-// Collection card meta
-// ========================
-
-type RecentUpdate = { id: string; title: string | null; content: string; createdAt: Date };
-
-/**
- * The card-meta half of a *CollectionFields query result: the engagement counts plus the
- * single most-recent update. Centralized so a new count (comments was the second) is one edit,
- * not one per collection fetcher. Callers strip `_count`/`updates` from their spread and merge
- * this in: `const { _count, updates, ...rest } = row; return { ...rest, ...toCollectionMeta(row) }`.
- */
-export function toCollectionMeta(row: { _count: { updates: number; comments: number }; updates: RecentUpdate[] }) {
-  return {
-    _count: { updates: row._count.updates, comments: row._count.comments },
-    recentUpdate: row.updates[0] ?? null,
-  };
-}

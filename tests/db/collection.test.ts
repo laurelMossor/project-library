@@ -528,6 +528,34 @@ describe("who you follow", () => {
 	});
 });
 
+describe("card counts", () => {
+	test("each card counts its own published updates and its comments, and shows its latest update", async () => {
+		const user = await makeUser();
+		const post = await makePost(user.id, { createdAt: ago(2) });
+		const quiet = await makePost(user.id, { createdAt: ago(3) });
+		const event = await makeEvent(user.id, ahead(1), { createdAt: ago(1) });
+		const update = (data: { parentPostId?: string; eventId?: string }, status: "PUBLISHED" | "DRAFT", title: string, createdAt: Date) =>
+			prisma.post.create({ data: { userId: user.id, title, content: "u", status, contentVisibility: "LISTED", createdAt, ...data } });
+		await update({ parentPostId: post }, "PUBLISHED", "first", ago(1.5));
+		await update({ parentPostId: post }, "PUBLISHED", "latest", ago(1));
+		await update({ parentPostId: post }, "DRAFT", "draft", ago(0.5));
+		await update({ eventId: event }, "PUBLISHED", "event news", ago(0.5));
+		await prisma.comment.createMany({
+			data: [
+				{ authorId: user.id, postId: post, content: "a" },
+				{ authorId: user.id, eventId: event, content: "b" },
+				{ authorId: user.id, eventId: event, content: "c" },
+			],
+		});
+
+		const items = (await page({ type: "USER", id: user.id }, UNAUTHED_VIEWER)).items;
+		const byId = new Map(items.map((item) => [item.id, item]));
+		expect(byId.get(post)).toMatchObject({ _count: { updates: 2, comments: 1 }, recentUpdate: { title: "latest" } });
+		expect(byId.get(event)).toMatchObject({ _count: { updates: 1, comments: 2 }, recentUpdate: { title: "event news" } });
+		expect(byId.get(quiet)).toMatchObject({ _count: { updates: 0, comments: 0 }, recentUpdate: null });
+	});
+});
+
 describe("map view", () => {
 	test("is the same page as grid view, and the toggle follows located events whatever the filters", async () => {
 		const user = await makeUser();

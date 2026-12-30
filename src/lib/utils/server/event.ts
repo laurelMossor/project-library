@@ -41,7 +41,8 @@ import { removeStoragePaths } from "./storage";
 import { isValidCoordinate, isValidTimezone, normalizeEmail, parseNumber, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
 import { cleanTags } from "@/lib/utils/text";
 import { logAction } from "./log";
-import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery, toCollectionMeta } from "./fields";
+import { eventWithUserFields, eventCollectionFields, EventCollectionRow, EventFromQuery } from "./fields";
+import { collectionCounts, countsFor, toCollectionMeta } from "./collection-meta";
 import { publicUserEmbedFields } from "./user";
 import { getImagesForTarget, getImagesForTargetsBatch, detachAllForTargets } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
@@ -63,10 +64,11 @@ function toEventItem(event: EventFromQuery, images: ImageItem[]): EventItem {
 
 /** Rows from an `eventCollectionFields` query as cards: images, update and comment counts. */
 export async function toCollectionEvents(rows: EventCollectionRow[]): Promise<EventItem[]> {
-	const imagesMap = await getImagesForTargetsBatch("EVENT", rows.map((row) => row.id));
-	return rows.map(({ _count, updates, ...event }) => ({
+	const ids = rows.map((row) => row.id);
+	const [imagesMap, counts] = await Promise.all([getImagesForTargetsBatch("EVENT", ids), collectionCounts("event", ids)]);
+	return rows.map(({ updates, ...event }) => ({
 		...toEventItem(event, imagesMap.get(event.id) || []),
-		...toCollectionMeta({ _count, updates }),
+		...toCollectionMeta(countsFor(counts, event.id), updates),
 	}));
 }
 

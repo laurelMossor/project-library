@@ -4,7 +4,8 @@
 import { ContentVisibility } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { PostItem, PostCreateInput } from "@/lib/types/post";
-import { postWithUserFields, toCollectionMeta, type PostCollectionRow } from "./fields";
+import { postWithUserFields, type PostCollectionRow } from "./fields";
+import { collectionCounts, countsFor, toCollectionMeta } from "./collection-meta";
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
@@ -45,17 +46,18 @@ export async function getPostVisibleTo(id: string, viewer: ViewerContext) {
 	});
 }
 
-/** Post rows as collection cards, with their images. */
+/** Post rows as collection cards, with their images and their update and comment counts. */
 export async function toCollectionPosts(posts: PostCollectionRow[]) {
-	const imagesMap = await getImagesForTargetsBatch("POST", posts.map((p) => p.id));
+	const ids = posts.map((p) => p.id);
+	const [imagesMap, counts] = await Promise.all([getImagesForTargetsBatch("POST", ids), collectionCounts("post", ids)]);
 	// Collections hold top-level posts only, which always have an author (tombstones are event updates).
-	return posts.flatMap(({ _count, updates, userId, user, ...p }) => userId === null || user === null ? [] : [{
+	return posts.flatMap(({ updates, userId, user, ...p }) => userId === null || user === null ? [] : [{
 		...p,
 		userId,
 		user,
 		type: COLLECTION_TYPES.POST as "post",
 		images: imagesMap.get(p.id) || [],
-		...toCollectionMeta({ _count, updates }),
+		...toCollectionMeta(countsFor(counts, p.id), updates),
 	}]);
 }
 
