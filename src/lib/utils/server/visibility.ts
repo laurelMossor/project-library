@@ -370,8 +370,9 @@ function invitedContent(viewer: ViewerContext, table: ContentTable): ContentWher
  * event's audience (§5.5), whoever wrote it, so its audience is matched on the event: a co-host's
  * update, an update after a handoff, and a tombstone all reach the event's followers.
  */
-function reachOf(audience: ContentWhere, table: ContentTable): ContentWhere {
-  if (table === "event" || Object.keys(audience).length === 0) return audience;
+function reachOf(audience: ContentWhere, table: ContentTable, question: ContentQuestion): ContentWhere {
+  // A collection holds top-level posts only (`TOP_LEVEL_POST`), so no update's event decides there.
+  if (table === "event" || question === "collection" || Object.keys(audience).length === 0) return audience;
   return { OR: [{ eventId: null, ...audience }, { event: audience }] };
 }
 
@@ -407,7 +408,7 @@ function contentVisibleTo(viewer: ViewerContext, table: ContentTable = "post", q
     ...VISIBILITIES.map((visibility): ContentWhere => ({
       status: "PUBLISHED",
       contentVisibility: visibility,
-      ...reachOf(CONTENT_FOR_AUDIENCE[CONTENT_VISIBILITY[visibility].audience](viewer), table),
+      ...reachOf(CONTENT_FOR_AUDIENCE[CONTENT_VISIBILITY[visibility].audience](viewer), table, question),
     })),
     draftsEditableBy(viewer),
     ...extra,
@@ -462,7 +463,7 @@ function belongsTo(place: CollectionPlace, viewer: ViewerContext, table: Content
           const who = CONTENT_VISIBILITY[visibility].explore;
           if (!who) return [];
           const audience: (viewer: ViewerContext) => ContentWhere = CONTENT_FOR_AUDIENCE[who];
-          return [{ contentVisibility: visibility, ...reachOf(audience(viewer), table) }];
+          return [{ contentVisibility: visibility, ...reachOf(audience(viewer), table, "collection") }];
         }),
       };
   }
