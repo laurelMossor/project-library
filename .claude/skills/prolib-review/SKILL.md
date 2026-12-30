@@ -324,6 +324,13 @@ typecheck of touched files). Don't run `npm run validate` and don't ask the user
 it either — it's the CI merge gate and runs automatically on every PR. Don't silently
 auto-apply `/code-review --fix`.
 
+### 11. Ticket status
+
+Tickets for the reviewed work sit in **`Review`** on the ProLib Tickets board while this
+runs. Once every agreed finding is fixed (or filed as its own ticket) and the fixes are
+verified, move them to **`QA`** for `/prolib-qa`. Leave them in `Review` while findings are
+open.
+
 ---
 
 ## Keeping this skill from rotting (read once)

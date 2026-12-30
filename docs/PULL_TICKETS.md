@@ -19,7 +19,7 @@ The Notion MCP `notion-search` tool does **semantic** relevance ranking, not pro
 |---|---|---|
 | `Name` | title | (free text) |
 | `Priority` | select | `P0`, `P1`, `P2`, `P3`, `Backlog` |
-| `Status` | status | `Not started`, `QA`, `In progress`, `Blocked`, `On Hold`, `Done` |
+| `Status` | status | `Not started`, `In progress`, `Review`, `QA`, `Blocked`, `Done` |
 | `Epic` | select | `🎭 SPATS`, `👩‍💻 OPEN_SOURCE`, `🐞 BUGS`, `🌳 TOPICS`, `📜 DOCUMENTATION`, `💡 IDEAS`, `✨ POLISH`, `🥩 MEATUP`, `⌘ NETWERK` |
 | `Multi-select` | multi_select | `Feature`, `Design`, `Flair`, `Interface`, `Post`, `Bug`, `Event`, `User`, `Messaging`, `Topics`, `Backend`, `Collections`, `Pages`, `Docs`, `Testing & Security`, `External` |
 
@@ -93,7 +93,7 @@ Replace `<filter-json>` with one of the recipes below. The `RAW`/`DB_ID` lines e
   ```
   A malformed filter returns `0 results` silently — not an error.
 - **Status uses `"status"`, not `"select"`** in the filter body even though it looks like a select in Notion.
-- **Status `does_not_equal: "Done"`** captures all four active states (Not started / In progress / Blocked / On Hold) in one filter.
+- **Status `does_not_equal: "Done"`** captures every open state (Not started / In progress / Review / QA / Blocked) in one filter. `Review` means built on a branch and waiting for code review; `QA` means reviewed and waiting to be checked in the app.
 - **Epic strings include the emoji** — `"🎭 SPATS"` not `"SPATS"`.
 - **Pagination:** Default page size is 100 (max). Most queries fit in one page; if not, the response includes `next_cursor` for pagination.
 

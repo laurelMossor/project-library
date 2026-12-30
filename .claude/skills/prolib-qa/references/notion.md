@@ -108,8 +108,8 @@ curl -s -X PATCH "https://api.notion.com/v1/blocks/$PAGE_ID/children" \
 ### 2. Move Status
 
 `Status` is a `status`-type property — use `"status"`, not `"select"`. Pass → `Done`;
-fail → `In progress` (or whatever the user directs). Valid values: `Not started`, `QA`,
-`In progress`, `Blocked`, `On Hold`, `Done`.
+fail → `In progress` (or whatever the user directs). Valid values: `Not started`,
+`In progress`, `Review` (built, waiting for code review), `QA`, `Blocked`, `Done`.
 
 ```bash
 curl -s -X PATCH "https://api.notion.com/v1/pages/$PAGE_ID" \

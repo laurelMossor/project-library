@@ -43,7 +43,7 @@ Keeping the **Notion — ProLib Tickets** database (`2d6453d0-29b0-80e9-9ebf-fce
 
 - **Fetch first** (`notion-fetch`) to get the exact property names/schema and current content, then update with `notion-update-page` (`update_properties` for Status/Priority, `insert_content`/`update_content` for body and acceptance criteria).
 - Write **grounded** acceptance criteria — tie each to the real route/helper/test and note what was verified (e.g. "`GET /api/pages/{id}` → 404 anon / 200 member"), not aspirational prose. This is for granular criteria. **Product criteria** from a story map are high-level requirements in Laurel's words: leave them as written.
-- Move Status as work lands (e.g. → `QA` when implemented, with AC the user can check against the running app).
+- Move Status as work lands: → `Review` when it's implemented on a branch and waiting for code review (`/prolib-review`), with AC already drafted; → `QA` once review findings are resolved, so the user can check the AC against the running app; → `Done` after a clean QA pass.
 - Notion writes are surfaced to the user for awareness; if a write is blocked by the permission classifier mid-task, say what you're updating and why rather than silently dropping it.
 
 ## Verifying memory before citing
