@@ -144,8 +144,14 @@ async function toItems(rows: Row[]): Promise<CollectionItem[]> {
  * - Events: upcoming soonest first, an event under way counting as upcoming, then ended, most
  *   recent first. Upcoming reads in two parts, under way and starting later, so neither reads
  *   past every ended event to find its first row.
+ * `cursor` is where this read starts, not `query.cursor`: page 1 builds its sections with none.
  */
-function sectionsFor(query: FilterParamState, now: Date, listed: (table: Table, ...extra: object[]) => object): Section[] {
+function sectionsFor(
+	query: FilterParamState,
+	cursor: PageCursor | null,
+	now: Date,
+	listed: (table: Table, ...extra: object[]) => object,
+): Section[] {
 	if (query.collectionType !== "event") {
 		const tables: Table[] = query.collectionType === "all" ? ["post", "event"] : ["post"];
 		return [{
@@ -156,7 +162,6 @@ function sectionsFor(query: FilterParamState, now: Date, listed: (table: Table, 
 	}
 	const started = { eventDateTime: { lt: now } };
 	// A page that starts after an event still to come is past every event under way.
-	const cursor = query.cursor;
 	const pastUnderWay = cursor?.direction === "after" && cursor.position.section === "upcoming" && cursor.position.at >= now;
 	return [
 		{
@@ -211,7 +216,7 @@ export async function getCollectionPage(
 	// member's profile.
 	const pinnedHere = scope && { ...pinScopeColumns(scope), pinnedAt: { not: null } };
 	const listed = (table: Table, ...extra: object[]) => where(table, ...(pinnedHere ? [{ NOT: pinnedHere }] : []), ...extra);
-	const sections = sectionsFor(query, now, listed);
+	const sectionsFrom = (cursor: PageCursor | null) => sectionsFor(query, cursor, now, listed);
 	const tables: Table[] = query.collectionType === "all" ? ["post", "event"] : [query.collectionType];
 	const size = COLLECTION_PAGE_SIZE;
 	const link = (page: number, direction: PageCursor["direction"], row: PlacedRow): PageLink =>
@@ -220,7 +225,7 @@ export async function getCollectionPage(
 	const firstPage = async (): Promise<Paged> => {
 		const [pins, rows] = await Promise.all([
 			pinnedHere ? readSection(PIN_ORDER, tables.map((table) => ({ table, where: where(table, pinnedHere) })), null) : [],
-			walk(sections, null, "after", size + 1),
+			walk(sectionsFrom(null), null, "after", size + 1),
 		]);
 		// Pins are capped at 3. At least one row stays, so Next has a bookmark.
 		const shown = rows.slice(0, Math.max(1, size - pins.length));
@@ -235,7 +240,7 @@ export async function getCollectionPage(
 	};
 
 	const pageAt = async (cursor: PageCursor): Promise<Paged> => {
-		const read = await walk(sections, cursor.position, cursor.direction, size + 1);
+		const read = await walk(sectionsFrom(cursor), cursor.position, cursor.direction, size + 1);
 		const more = read.length > size;
 		// Nothing past the bookmark, or the start reached going back: page 1.
 		if (cursor.direction === "after" ? read.length === 0 : !more) return firstPage();
@@ -252,7 +257,7 @@ export async function getCollectionPage(
 	};
 
 	const asked = query.cursor;
-	const cursor = asked && sections.some((s) => s.key === asked.position.section) ? asked : null;
+	const cursor = asked && sectionsFrom(null).some((s) => s.key === asked.position.section) ? asked : null;
 	const [paged, located, canPin, pinnedCount] = await Promise.all([
 		cursor ? pageAt(cursor) : firstPage(),
 		prisma.event.findFirst({

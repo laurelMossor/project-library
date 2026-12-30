@@ -247,6 +247,21 @@ describe("the events tab", () => {
 		expect(ids((await page(place, UNAUTHED_VIEWER, { type: "event" })).items)).toEqual([longRunning, justStarted, soon, over]);
 	});
 
+	test("a bookmark past an upcoming event that leads nowhere shows page 1 with the event under way", async () => {
+		const user = await makeUser();
+		const underWay = await makeEvent(user.id, ago(HOUR), { end: ahead(1) });
+		const upcoming: string[] = [];
+		for (let i = 0; i < 12; i++) upcoming.push(await makeEvent(user.id, ahead(i + 1)));
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const one = await page(place, UNAUTHED_VIEWER, { type: "event" });
+		expect(ids(one.items)).toEqual([underWay, ...upcoming.slice(0, 11)]);
+		await prisma.event.delete({ where: { id: upcoming[11] } });
+		const shown = await follow(place, UNAUTHED_VIEWER, one, one.next);
+		expect(shown.query).toMatchObject({ page: 1, cursor: null });
+		expect(ids(shown.items)).toEqual([underWay, ...upcoming.slice(0, 11)]);
+	});
+
 	test("a page that runs out of upcoming events goes on to ended ones, and Previous comes back", async () => {
 		const user = await makeUser();
 		const upcoming: string[] = [];
