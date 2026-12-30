@@ -20,8 +20,10 @@ type CollectionPageProps = {
 	/** The filters, plus whether the Map view has anything to show. */
 	filter: FilterStore & { hasLocationData: boolean };
 	currentPage: number;
-	totalPages: number;
-	pageHref: (page: number) => string;
+	/** Null on page 1. */
+	previousHref: string | null;
+	/** Null on the last page. */
+	nextHref: string | null;
 	/** Heading over the collection. Omit it for no heading (profile pages already name the owner above). */
 	title?: string;
 	/** Sits where the heading would, left of the search bar. */
@@ -42,8 +44,8 @@ export function CollectionPage({
 	onSearchChange,
 	filter,
 	currentPage,
-	totalPages,
-	pageHref,
+	previousHref,
+	nextHref,
 	title,
 	headerAction,
 	searchPlaceholder,
@@ -81,12 +83,7 @@ export function CollectionPage({
 					<div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
 						<FilteredCollection items={items} prependItems={prependItems} view={filter.state.view} pinConfig={pinConfig} />
 					</div>
-					<PaginationControls
-						currentPage={currentPage}
-						totalPages={totalPages}
-						previousHref={currentPage > 1 ? pageHref(currentPage - 1) : null}
-						nextHref={currentPage < totalPages ? pageHref(currentPage + 1) : null}
-					/>
+					<PaginationControls currentPage={currentPage} previousHref={previousHref} nextHref={nextHref} />
 				</>
 			)}
 		</div>

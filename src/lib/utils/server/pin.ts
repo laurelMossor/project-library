@@ -3,7 +3,7 @@
 
 import { prisma } from "./prisma";
 import { canPostAsPage } from "./permission";
-import { inPinScope, MAX_PINNED_PER_PROFILE, PIN_CAP_MESSAGE, type PinScope } from "@/lib/const/pin";
+import { inPinScope, MAX_PINNED_PER_PROFILE, PIN_CAP_MESSAGE, pinScopeColumns, type PinScope } from "@/lib/const/pin";
 import { DomainError } from "./domain-error";
 
 /** How many other items are already pinned on this profile. Excludes the item being pinned. */
@@ -11,9 +11,7 @@ export async function otherPinnedCount(
 	scope: PinScope,
 	exclude: { postId?: string; eventId?: string },
 ): Promise<number> {
-	const where = "pageId" in scope
-		? { pageId: scope.pageId, pinnedAt: { not: null } }
-		: { userId: scope.userId, pageId: null, pinnedAt: { not: null } };
+	const where = { ...pinScopeColumns(scope), pinnedAt: { not: null } };
 	const [posts, events] = await Promise.all([
 		prisma.post.count({
 			where: exclude.postId ? { ...where, id: { not: exclude.postId } } : where,

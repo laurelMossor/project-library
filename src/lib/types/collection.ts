@@ -2,6 +2,7 @@ import { EventItem } from "./event";
 import { PostCollectionItem } from "./post";
 import { hasEnded } from "../utils/event-time";
 import type { FilterParamState } from "../utils/collection-filters";
+import type { PageLink } from "../utils/paging";
 
 
 /**
@@ -90,12 +91,17 @@ export function isPastEvent(item: CollectionItem): boolean {
  * not the server module, because the client `Collection` reads it.
  */
 export type CollectionPageData = {
-	/** The query this page was built from, page clamped: the one source of filter state. */
+	/**
+	 * The query this page was built from, as served (page 1 with no bookmark when the bookmark led
+	 * nowhere): the one source of filter state.
+	 */
 	query: FilterParamState;
 	/** This page's cards, in every view. */
 	items: CollectionItem[];
-	/** At least 1. */
-	totalPages: number;
+	/** Where Previous goes. Null on page 1. */
+	previous: PageLink | null;
+	/** Where Next goes. Null on the last page. */
+	next: PageLink | null;
 	/** Whether any located event belongs here, whatever the filters: shows the Map toggle. */
 	hasLocationData: boolean;
 	/** Pins already spent on this profile, for a viewer who may pin here only. */

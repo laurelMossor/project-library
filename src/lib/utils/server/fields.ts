@@ -215,6 +215,9 @@ export const postCollectionFields = {
   },
 };
 
+/** A row from a postCollectionFields query, before `toCollectionPosts` maps it to a card. */
+export type PostCollectionRow = Prisma.PostGetPayload<{ select: typeof postCollectionFields }>;
+
 /** Post shape as returned by postWithUserFields query */
 export type PostFromQuery = Prisma.PostGetPayload<{ select: typeof postWithUserFields }>;
 

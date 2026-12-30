@@ -1,6 +1,7 @@
 /**
- * One page of a collection (`getCollectionPage`): order, paging across segments, filters, pins.
+ * One page of a collection (`getCollectionPage`): order, paging by bookmark, filters, pins.
  * Explore is global, so each Explore test narrows it to its own rows with a unique search word.
+ * Pages are reached the way a click reaches them: through the URL of a Previous or Next link.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 
@@ -9,8 +10,9 @@ import { prisma } from "@/lib/utils/server/prisma";
 import { getCollectionPage } from "@/lib/utils/server/collection";
 import { personalViewer, UNAUTHED_VIEWER, viewerFor, type CollectionPlace, type ViewerContext } from "@/lib/utils/server/visibility";
 import type { ContentVisibility } from "@prisma/client";
-import { parseFilterParams } from "@/lib/utils/collection-filters";
-import type { CollectionItem } from "@/lib/types/collection";
+import { filterParamsUrl, parseFilterParams } from "@/lib/utils/collection-filters";
+import { encodePosition, type PageLink } from "@/lib/utils/paging";
+import type { CollectionItem, CollectionPageData } from "@/lib/types/collection";
 import { resetDatabase } from "../helpers/reset-db";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -34,9 +36,25 @@ async function makeUser() {
 	});
 }
 
+async function makePage(adminId: string, memberIds: string[] = []) {
+	n += 1;
+	const page = await prisma.page.create({
+		data: { createdByUserId: adminId, name: `Coll page ${n}`, handle: `collpage${n}`, contentVisibility: "LISTED" },
+		select: { id: true },
+	});
+	await prisma.permission.createMany({
+		data: [
+			{ userId: adminId, resourceId: page.id, resourceType: "PAGE" as const, role: "ADMIN" as const },
+			...memberIds.map((userId) => ({ userId, resourceId: page.id, resourceType: "PAGE" as const, role: "MEMBER" as const })),
+		],
+	});
+	return page;
+}
+
 type RowOptions = { title?: string; content?: string; tags?: string[]; createdAt?: Date; pinnedAt?: Date | null };
 
-async function makePost(userId: string, options: RowOptions = {}) {
+/** A post, posted by its author on their own profile or, with `onPage`, on a page they belong to. */
+async function makePost(userId: string, options: RowOptions & { onPage?: string } = {}) {
 	const post = await prisma.post.create({
 		data: {
 			userId,
@@ -46,6 +64,7 @@ async function makePost(userId: string, options: RowOptions = {}) {
 			contentVisibility: "LISTED",
 			tags: options.tags ?? [],
 			pinnedAt: options.pinnedAt ?? null,
+			...(options.onPage ? { pageId: options.onPage, showOnAuthorProfile: true } : {}),
 			...(options.createdAt ? { createdAt: options.createdAt } : {}),
 		},
 		select: { id: true },
@@ -53,13 +72,14 @@ async function makePost(userId: string, options: RowOptions = {}) {
 	return post.id;
 }
 
-async function makeEvent(userId: string, start: Date, options: RowOptions & { latitude?: number; longitude?: number } = {}) {
+async function makeEvent(userId: string, start: Date, options: RowOptions & { end?: Date; latitude?: number; longitude?: number } = {}) {
 	const event = await prisma.event.create({
 		data: {
 			userId,
 			title: options.title ?? "An event",
 			content: options.content ?? "Come",
 			eventDateTime: start,
+			eventEndDateTime: options.end ?? null,
 			location: "Hall",
 			status: "PUBLISHED",
 			contentVisibility: "LISTED",
@@ -79,50 +99,127 @@ const page = (place: CollectionPlace, viewer: ViewerContext, raw: Record<string,
 
 const ids = (items: CollectionItem[]) => items.map((item) => item.id);
 
-/** Every page, in order. */
-async function allPages(place: CollectionPlace, viewer: ViewerContext, raw: Record<string, string> = {}) {
-	const first = await page(place, viewer, raw);
-	const rest = await Promise.all(
-		Array.from({ length: first.totalPages - 1 }, (_, i) => page(place, viewer, { ...raw, page: String(i + 2) })),
-	);
-	return [first, ...rest].flatMap((p) => ids(p.items));
+/** The page a Previous or Next link leads to, read through its URL as a click would. */
+async function follow(place: CollectionPlace, viewer: ViewerContext, from: CollectionPageData, link: PageLink | null) {
+	if (!link) throw new Error("this page has no such link");
+	const url = filterParamsUrl("/c", new URLSearchParams(), { ...from.query, page: link.page, cursor: link.cursor });
+	return page(place, viewer, Object.fromEntries(new URL(url, "http://x").searchParams));
 }
+
+/** Every page from page 1, by Next. */
+async function walkPages(place: CollectionPlace, viewer: ViewerContext, raw: Record<string, string> = {}) {
+	const pages = [await page(place, viewer, raw)];
+	while (pages[pages.length - 1].next) {
+		const last = pages[pages.length - 1];
+		pages.push(await follow(place, viewer, last, last.next));
+	}
+	return pages;
+}
+
+/** Every item, page after page. */
+const allPages = async (place: CollectionPlace, viewer: ViewerContext, raw: Record<string, string> = {}) =>
+	(await walkPages(place, viewer, raw)).flatMap((p) => ids(p.items));
 
 const ago = (days: number) => new Date(Date.now() - days * DAY);
 const ahead = (days: number) => new Date(Date.now() + days * DAY);
+const HOUR = 1 / 24;
 
 beforeAll(async () => {
 	await resetDatabase(process.env.DATABASE_URL!);
 });
 
 describe("paging", () => {
-	test("13 posts are a page of 12 and a page of 1, with no overlap; a page past the end is the last", async () => {
+	test("13 posts are a page of 12 and a page of 1, with no overlap; Next stops there", async () => {
 		const user = await makeUser();
 		for (let i = 0; i < 13; i++) await makePost(user.id, { createdAt: ago(13 - i) });
 		const place: CollectionPlace = { type: "USER", id: user.id };
 
 		const one = await page(place, UNAUTHED_VIEWER);
-		const two = await page(place, UNAUTHED_VIEWER, { page: "2" });
 		expect(one.items).toHaveLength(12);
+		expect(one.query).toMatchObject({ page: 1, cursor: null });
+		expect(one.previous).toBeNull();
+		const two = await follow(place, UNAUTHED_VIEWER, one, one.next);
+		expect(two.query.page).toBe(2);
 		expect(two.items).toHaveLength(1);
-		expect(one.totalPages).toBe(2);
 		expect(ids(one.items)).not.toContain(two.items[0].id);
+		expect(two.next).toBeNull();
+		expect(two.previous).toEqual({ page: 1, cursor: null });
+	});
 
-		const past = await page(place, UNAUTHED_VIEWER, { page: "5" });
-		expect(past.query.page).toBe(2);
-		expect(ids(past.items)).toEqual(ids(two.items));
+	test("Previous from page 3 is page 2 again, and Previous from page 2 is page 1 with no bookmark", async () => {
+		const user = await makeUser();
+		for (let i = 0; i < 30; i++) await makePost(user.id, { createdAt: ago(30 - i) });
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const [one, two, three] = await walkPages(place, UNAUTHED_VIEWER);
+		expect(three.query.page).toBe(3);
+		expect(three.items).toHaveLength(6);
+		const back = await follow(place, UNAUTHED_VIEWER, three, three.previous);
+		expect(back.query.page).toBe(2);
+		expect(back.query.cursor?.direction).toBe("before");
+		expect(ids(back.items)).toEqual(ids(two.items));
+		expect(back.next).toEqual(two.next);
+		expect(back.previous).toEqual({ page: 1, cursor: null });
+		expect(ids((await follow(place, UNAUTHED_VIEWER, back, back.previous)).items)).toEqual(ids(one.items));
+	});
+
+	test("40 posts made in the same millisecond page with no repeat or gap, both ways", async () => {
+		const user = await makeUser();
+		const at = ago(1);
+		const made: string[] = [];
+		for (let i = 0; i < 40; i++) made.push(await makePost(user.id, { createdAt: at }));
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const pages = await walkPages(place, UNAUTHED_VIEWER);
+		expect(pages.map((p) => p.items.length)).toEqual([12, 12, 12, 4]);
+		const shown = pages.flatMap((p) => ids(p.items));
+		expect([...shown].sort()).toEqual([...made].sort());
+		const back = await follow(place, UNAUTHED_VIEWER, pages[3], pages[3].previous);
+		expect(ids(back.items)).toEqual(ids(pages[2].items));
+	});
+
+	test("a bookmark on a row deleted since still continues from its place", async () => {
+		const user = await makeUser();
+		for (let i = 0; i < 20; i++) await makePost(user.id, { createdAt: ago(20 - i) });
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const [one, two] = await walkPages(place, UNAUTHED_VIEWER);
+		await prisma.post.delete({ where: { id: one.items[11].id } });
+		expect(ids((await follow(place, UNAUTHED_VIEWER, one, one.next)).items)).toEqual(ids(two.items));
+	});
+
+	test("a bookmark that leads nowhere shows page 1: past the end, back past the start, or another tab's", async () => {
+		const user = await makeUser();
+		for (let i = 0; i < 5; i++) await makePost(user.id, { createdAt: ago(5 - i) });
+		const place: CollectionPlace = { type: "USER", id: user.id };
+		const one = await page(place, UNAUTHED_VIEWER);
+		const oldest = one.items[one.items.length - 1];
+		const newest = one.items[0];
+		const tokenOf = (item: CollectionItem, section: "created" | "upcoming") =>
+			encodePosition({ section, at: new Date(item.createdAt), table: "post", id: item.id });
+
+		for (const raw of [
+			{ page: "4", after: tokenOf(oldest, "created") } as Record<string, string>,
+			{ page: "4", before: tokenOf(newest, "created") },
+			{ page: "4", after: tokenOf(oldest, "upcoming") },
+		]) {
+			const shown = await page(place, UNAUTHED_VIEWER, raw);
+			expect(shown.query, JSON.stringify(raw)).toMatchObject({ page: 1, cursor: null });
+			expect(ids(shown.items)).toEqual(ids(one.items));
+			expect(shown.previous).toBeNull();
+		}
 	});
 });
 
 describe("the events tab", () => {
-	test("an upcoming event is first, even behind 55 past ones", async () => {
+	test("an upcoming event is first, even behind 55 past ones, and every one is on some page", async () => {
 		const user = await makeUser();
 		for (let i = 0; i < 55; i++) await makeEvent(user.id, ago(i + 1), { title: `bugfiftyfive past ${i}` });
 		const upcoming = await makeEvent(user.id, ahead(3), { title: "bugfiftyfive upcoming" });
 
 		const explore = await page(EXPLORE, UNAUTHED_VIEWER, { type: "event", search: "bugfiftyfive" });
 		expect(explore.items[0].id).toBe(upcoming);
-		expect(explore.totalPages).toBe(5);
+		expect(await allPages(EXPLORE, UNAUTHED_VIEWER, { type: "event", search: "bugfiftyfive" })).toHaveLength(56);
 	});
 
 	test("upcoming soonest first, then ended most recent first, across pages with no repeat or gap", async () => {
@@ -133,10 +230,37 @@ describe("the events tab", () => {
 		for (let i = 0; i < 10; i++) ended.push(await makeEvent(user.id, ago(i + 1)));
 		const place: CollectionPlace = { type: "USER", id: user.id };
 
-		const one = await page(place, UNAUTHED_VIEWER, { type: "event" });
+		const [one, two, ...rest] = await walkPages(place, UNAUTHED_VIEWER, { type: "event" });
 		expect(ids(one.items)).toEqual([...upcoming, ended[0], ended[1]]);
-		const two = await page(place, UNAUTHED_VIEWER, { type: "event", page: "2" });
 		expect(ids(two.items)).toEqual(ended.slice(2));
+		expect(rest).toEqual([]);
+	});
+
+	test("an event under way leads upcoming: started an hour ago, ending tomorrow, or with no end yet", async () => {
+		const user = await makeUser();
+		const soon = await makeEvent(user.id, ahead(1));
+		const longRunning = await makeEvent(user.id, ago(3), { end: ahead(1) });
+		const justStarted = await makeEvent(user.id, ago(HOUR));
+		const over = await makeEvent(user.id, ago(3 * HOUR));
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		expect(ids((await page(place, UNAUTHED_VIEWER, { type: "event" })).items)).toEqual([longRunning, justStarted, soon, over]);
+	});
+
+	test("a page that runs out of upcoming events goes on to ended ones, and Previous comes back", async () => {
+		const user = await makeUser();
+		const upcoming: string[] = [];
+		const ended: string[] = [];
+		for (let i = 0; i < 15; i++) upcoming.push(await makeEvent(user.id, ahead(i + 1)));
+		for (let i = 0; i < 15; i++) ended.push(await makeEvent(user.id, ago(i + 1)));
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const [one, two, three] = await walkPages(place, UNAUTHED_VIEWER, { type: "event" });
+		expect(ids(two.items)).toEqual([...upcoming.slice(12), ...ended.slice(0, 9)]);
+		expect(ids(three.items)).toEqual(ended.slice(9));
+		const back = await follow(place, UNAUTHED_VIEWER, three, three.previous);
+		expect(ids(back.items)).toEqual(ids(two.items));
+		expect(ids(one.items)).toEqual(upcoming.slice(0, 12));
 	});
 });
 
@@ -154,6 +278,24 @@ describe("all: posts and events by when they were made", () => {
 		expect(first).toEqual(again);
 		expect(first).toHaveLength(16);
 		expect(new Set(first).size).toBe(16);
+	});
+
+	test("Previous across a post/event tie shows the same page as before", async () => {
+		const user = await makeUser();
+		const at = ago(1);
+		for (let i = 0; i < 20; i++) {
+			await makePost(user.id, { createdAt: at });
+			await makeEvent(user.id, ahead(i + 1), { createdAt: at });
+		}
+		const place: CollectionPlace = { type: "USER", id: user.id };
+		const pages = await walkPages(place, UNAUTHED_VIEWER);
+		expect(pages.map((p) => p.items.length)).toEqual([12, 12, 12, 4]);
+		// Page 2 holds the last posts and the first events: the tie between tables runs through it.
+		expect(new Set(pages[1].items.map((item) => item.type))).toEqual(new Set(["post", "event"]));
+		for (const i of [2, 3]) {
+			const back = await follow(place, UNAUTHED_VIEWER, pages[i], pages[i].previous);
+			expect(ids(back.items)).toEqual(ids(pages[i - 1].items));
+		}
 	});
 
 	test("newest first by default, oldest reverses it", async () => {
@@ -198,6 +340,32 @@ describe("pins", () => {
 
 		const explore = await page(EXPLORE, UNAUTHED_VIEWER, { search: "pinword" });
 		expect(ids(explore.items)).toEqual([newer, pinnedEvent, older]);
+	});
+
+	test("pins lead page 1 only, and the rest of the profile pages on from there", async () => {
+		const user = await makeUser();
+		const pinned = await makePost(user.id, { createdAt: ago(30), pinnedAt: ago(1) });
+		const rest: string[] = [];
+		for (let i = 0; i < 14; i++) rest.push(await makePost(user.id, { createdAt: ago(14 - i) }));
+		const place: CollectionPlace = { type: "USER", id: user.id };
+
+		const [one, two, ...more] = await walkPages(place, UNAUTHED_VIEWER);
+		expect(ids(one.items)).toEqual([pinned, ...rest.slice(3).reverse()]);
+		expect(ids(two.items)).toEqual(rest.slice(0, 3).reverse());
+		expect(more).toEqual([]);
+		expect(ids((await follow(place, UNAUTHED_VIEWER, two, two.previous)).items)).toEqual(ids(one.items));
+	});
+
+	test("a page's pin on a member's post leads the page, and keeps its date order on the member's profile", async () => {
+		const admin = await makeUser();
+		const member = await makeUser();
+		const guild = await makePage(admin.id, [member.id]);
+		const pagePinned = await makePost(member.id, { onPage: guild.id, createdAt: ago(3), pinnedAt: ago(1) });
+		const later = await makePost(member.id, { onPage: guild.id, createdAt: ago(2) });
+		const personal = await makePost(member.id, { createdAt: ago(1) });
+
+		expect(ids((await page({ type: "PAGE", id: guild.id }, UNAUTHED_VIEWER)).items)).toEqual([pagePinned, later]);
+		expect(ids((await page({ type: "USER", id: member.id }, UNAUTHED_VIEWER)).items)).toEqual([personal, later, pagePinned]);
 	});
 
 	test("pinnedCount is for the profile's own person only", async () => {
@@ -257,21 +425,6 @@ describe("search and topics", () => {
 describe("who you follow", () => {
 	const PERSON = (id: string): CollectionPlace => ({ type: "USER", id });
 	const as = (userId: string, pageId: string | null = null) => viewerFor(userId, pageId);
-
-	async function makePage(adminId: string, memberIds: string[] = []) {
-		n += 1;
-		const page = await prisma.page.create({
-			data: { createdByUserId: adminId, name: `Coll page ${n}`, handle: `collpage${n}`, contentVisibility: "LISTED" },
-			select: { id: true },
-		});
-		await prisma.permission.createMany({
-			data: [
-				{ userId: adminId, resourceId: page.id, resourceType: "PAGE" as const, role: "ADMIN" as const },
-				...memberIds.map((userId) => ({ userId, resourceId: page.id, resourceType: "PAGE" as const, role: "MEMBER" as const })),
-			],
-		});
-		return page;
-	}
 
 	const setVisibility = (table: "post" | "event", id: string, contentVisibility: ContentVisibility) =>
 		table === "post"

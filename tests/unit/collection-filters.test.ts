@@ -7,15 +7,31 @@ import {
   parseFilterParams,
   SORT_OPTIONS,
 } from "@/lib/utils/collection-filters";
+import { encodePosition, type CollectionPosition } from "@/lib/utils/paging";
+
+const position: CollectionPosition = { section: "created", at: new Date("2026-12-01T10:00:00.250Z"), table: "event", id: "e1" };
+const token = encodePosition(position);
 
 describe("parseFilterParams", () => {
-  test("a bare URL is the defaults, page 1, no search", () => {
-    expect(parseFilterParams({})).toEqual({ ...DEFAULT_FILTER_STATE, search: "", page: 1 });
+  test("a bare URL is the defaults, page 1, no search, no bookmark", () => {
+    expect(parseFilterParams({})).toEqual({ ...DEFAULT_FILTER_STATE, search: "", page: 1, cursor: null });
   });
 
   test("reads each filter", () => {
     expect(parseFilterParams({ type: "event", sort: "oldest", view: "map", tags: "wood, art,", search: " zine ", page: "3" }))
-      .toEqual({ collectionType: "event", sort: "oldest", view: "map", tags: ["wood", "art"], search: "zine", page: 3 });
+      .toEqual({ collectionType: "event", sort: "oldest", view: "map", tags: ["wood", "art"], search: "zine", page: 3, cursor: null });
+  });
+
+  test("reads the bookmark from after, or else before", () => {
+    expect(parseFilterParams({ page: "3", after: token }).cursor).toEqual({ direction: "after", position });
+    expect(parseFilterParams({ page: "3", before: token }).cursor).toEqual({ direction: "before", position });
+    expect(parseFilterParams({ after: token, before: encodePosition({ ...position, id: "e2" }) }).cursor)
+      .toEqual({ direction: "after", position });
+  });
+
+  test("a bookmark it can't read is none", () => {
+    expect(parseFilterParams({ page: "3", after: "c.soon.p.e1" }).cursor).toBeNull();
+    expect(parseFilterParams({ page: "3", after: "c.soon.p.e1", before: token }).cursor).toBeNull();
   });
 
   test("values the URL can't hold fall back to the defaults", () => {
@@ -65,9 +81,18 @@ describe("filterParamsUrl", () => {
     expect(filterParamsUrl("/events", new URLSearchParams(), parseFilterParams({}, "event"), "event")).toBe("/events");
   });
 
+  test("writes the bookmark under its direction, and drops one it no longer holds", () => {
+    expect(filterParamsUrl("/explore", new URLSearchParams(), state({ page: "2", after: token })))
+      .toBe(`/explore?page=2&after=${token}`);
+    expect(filterParamsUrl("/explore", new URLSearchParams(`page=3&before=${token}`), state({ view: "list" })))
+      .toBe("/explore?view=list");
+  });
+
   test("round-trips through parseFilterParams", () => {
-    const query = state({ type: "post", sort: "oldest", view: "list", tags: "wood,art", search: "zine", page: "4" });
-    const url = new URL(filterParamsUrl("/explore", new URLSearchParams(), query), "http://x");
-    expect(parseFilterParams(Object.fromEntries(url.searchParams))).toEqual(query);
+    for (const direction of ["after", "before"]) {
+      const query = state({ type: "post", sort: "oldest", view: "list", tags: "wood,art", search: "zine", page: "4", [direction]: token });
+      const url = new URL(filterParamsUrl("/explore", new URLSearchParams(), query), "http://x");
+      expect(parseFilterParams(Object.fromEntries(url.searchParams))).toEqual(query);
+    }
   });
 });

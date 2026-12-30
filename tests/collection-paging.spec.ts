@@ -1,9 +1,10 @@
 /**
- * Collections page on the server: Previous / Next are links, the query lives in the URL, and a
- * filter change renders the collection again. These need a real router, which the unit test mocks.
+ * Collections page on the server: Previous / Next are links carrying a bookmark, the query lives in
+ * the URL, and a filter change renders the collection again. These need a real router, which the
+ * unit test mocks.
  *
- * Fixture: 14 Listed posts by sam, newer than anything seeded, so Explore and sam's profile both
- * run to a second page with only these on page 1.
+ * Fixture: 30 Listed posts by sam, newer than anything seeded, so Explore and sam's profile both
+ * run to a third page with only these on pages 1 and 2.
  */
 import "./env";
 import { test, expect, type Page } from "@playwright/test";
@@ -11,7 +12,10 @@ import { prisma } from "../src/lib/utils/server/prisma";
 import { STORAGE_STATE, USERS } from "./helpers/auth";
 
 const PREFIX = "Paging card";
-const COUNT = 14;
+const COUNT = 30;
+
+/** The page label: "Page 2", with no total. */
+const label = (page: Page, n: number) => page.getByText(`Page ${n}`, { exact: true });
 
 async function cardTitles(page: Page): Promise<string[]> {
 	return page.getByText(new RegExp(`^${PREFIX} \\d+$`)).allInnerTexts();
@@ -44,10 +48,11 @@ test.describe("Explore pages", () => {
 		expect(first).toHaveLength(12);
 
 		await page.getByRole("link", { name: "Next page" }).click();
-		await page.waitForURL(/[?&]page=2/);
-		await expect(page.getByText("Page 2 of", { exact: false })).toBeVisible();
+		await page.waitForURL(/[?&]page=2&after=/);
+		await expect(label(page, 2)).toBeVisible();
 		await expect(page.getByText(`${PREFIX} ${COUNT}`, { exact: true })).toHaveCount(0);
 		const second = await cardTitles(page);
+		expect(second).toHaveLength(12);
 		expect(second.filter((title) => first.includes(title))).toEqual([]);
 
 		await page.goBack();
@@ -55,16 +60,44 @@ test.describe("Explore pages", () => {
 		await expect(page.getByText(`${PREFIX} ${COUNT}`, { exact: true })).toBeVisible();
 	});
 
-	test("a filter change on page 2 goes back to page 1, and the sort shows its new value at once", async ({ page }) => {
-		await page.goto("/explore?page=2");
-		await expect(page.getByText("Page 2 of", { exact: false })).toBeVisible({ timeout: 20_000 });
+	test("Previous comes back the way Next went, and page 1 is the plain Explore URL", async ({ page }) => {
+		await page.goto("/explore");
+		const next = page.getByRole("link", { name: "Next page" });
+		await expect(next).toBeVisible({ timeout: 20_000 });
+		await next.click();
+		await expect(label(page, 2)).toBeVisible();
+		const second = await cardTitles(page);
+		await next.click();
+		await page.waitForURL(/[?&]page=3&after=/);
+		await expect(label(page, 3)).toBeVisible();
+
+		const previous = page.getByRole("link", { name: "Previous page" });
+		await previous.click();
+		await page.waitForURL(/[?&]page=2&before=/);
+		await expect(label(page, 2)).toBeVisible();
+		expect(await cardTitles(page)).toEqual(second);
+
+		await previous.click();
+		await page.waitForURL((url) => url.pathname === "/explore" && url.search === "");
+		await expect(label(page, 1)).toBeVisible();
+		await expect(page.getByText(`${PREFIX} ${COUNT}`, { exact: true })).toBeVisible();
+	});
+
+	test("a filter change on page 2 goes back to page 1 with no bookmark, and the sort shows its new value at once", async ({ page }) => {
+		await page.goto("/explore");
+		const next = page.getByRole("link", { name: "Next page" });
+		await expect(next).toBeVisible({ timeout: 20_000 });
+		await next.click();
+		await expect(label(page, 2)).toBeVisible();
 
 		const sort = page.locator("select").first();
 		await sort.selectOption("oldest");
 		await expect(sort).toHaveValue("oldest");
 		await page.waitForURL(/sort=oldest/);
-		expect(new URL(page.url()).searchParams.has("page")).toBe(false);
-		await expect(page.getByText("Page 1 of", { exact: false })).toBeVisible();
+		const params = new URL(page.url()).searchParams;
+		expect(params.has("page")).toBe(false);
+		expect(params.has("after")).toBe(false);
+		await expect(label(page, 1)).toBeVisible();
 		await expect(sort).toHaveValue("oldest");
 		// Oldest first: the newest fixture card is no longer on page 1.
 		await expect(page.getByText(`${PREFIX} ${COUNT}`, { exact: true })).toHaveCount(0);
@@ -78,8 +111,8 @@ test.describe("profile pages", () => {
 		await expect(next).toBeVisible({ timeout: 20_000 });
 		await next.scrollIntoViewIfNeeded();
 		await next.click();
-		await page.waitForURL(/[?&]page=2/);
-		await expect(page.getByText("Page 2 of", { exact: false })).toBeVisible();
+		await page.waitForURL(/[?&]page=2&after=/);
+		await expect(label(page, 2)).toBeVisible();
 		// The collection brings its own top into view, which sits below the profile header.
 		await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
 	});

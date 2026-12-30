@@ -16,8 +16,11 @@ vi.mock("next/navigation", () => ({
 
 import { getBackToCollection, useFilterParams } from "@/lib/hooks/useFilterParams";
 import { parseFilterParams } from "@/lib/utils/collection-filters";
+import { encodePosition, type CollectionPosition } from "@/lib/utils/paging";
 
 const query = (raw: Record<string, string> = {}) => parseFilterParams(raw);
+const position: CollectionPosition = { section: "upcoming", at: new Date("2026-12-01T10:00:00.000Z"), table: "event", id: "e1" };
+const token = encodePosition(position);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -32,22 +35,22 @@ describe("useFilterParams", () => {
     expect(result.current.store.state).toMatchObject({ view: "list", tags: ["art", "tech"] });
   });
 
-  test("a filter change navigates in place, keeps other params, and goes back to page 1", () => {
-    params = new URLSearchParams("edit=true&page=3");
-    const { result } = renderHook(() => useFilterParams(query({ page: "3" })));
+  test("a filter change navigates in place, keeps other params, and goes back to page 1 with no bookmark", () => {
+    params = new URLSearchParams(`edit=true&page=3&after=${token}`);
+    const { result } = renderHook(() => useFilterParams(query({ page: "3", after: token })));
     act(() => result.current.store.set({ sort: "oldest" }));
     expect(replace).toHaveBeenCalledWith("/events?edit=true&sort=oldest", { scroll: false });
   });
 
-  test("a view switch keeps the page", () => {
-    params = new URLSearchParams("page=2");
-    const { result } = renderHook(() => useFilterParams(query({ page: "2" })));
+  test("a view switch keeps the page and its bookmark", () => {
+    params = new URLSearchParams(`page=2&after=${token}`);
+    const { result } = renderHook(() => useFilterParams(query({ page: "2", after: token })));
     act(() => result.current.store.set({ view: "map" }));
-    expect(replace).toHaveBeenCalledWith("/events?view=map&page=2", { scroll: false });
+    expect(replace).toHaveBeenCalledWith(`/events?view=map&page=2&after=${token}`, { scroll: false });
   });
 
-  test("a search goes back to page 1", () => {
-    const { result } = renderHook(() => useFilterParams(query({ page: "4" })));
+  test("a search goes back to page 1 with no bookmark", () => {
+    const { result } = renderHook(() => useFilterParams(query({ page: "4", before: token })));
     act(() => result.current.setSearch("zine"));
     expect(replace).toHaveBeenCalledWith("/events?search=zine", { scroll: false });
   });
@@ -58,15 +61,18 @@ describe("useFilterParams", () => {
     expect(replace).toHaveBeenCalledWith("/events?view=list", { scroll: false });
   });
 
-  test("page links carry the filters", () => {
-    const { result } = renderHook(() => useFilterParams(query({ sort: "oldest" })));
-    expect(result.current.pageHref(2)).toBe("/events?sort=oldest&page=2");
-    expect(result.current.pageHref(1)).toBe("/events?sort=oldest");
+  test("page links carry the filters, and the link's page and bookmark", () => {
+    const { result } = renderHook(() => useFilterParams(query({ sort: "oldest", page: "2", after: encodePosition({ ...position, id: "e0" }) })));
+    expect(result.current.pageHref({ page: 3, cursor: { direction: "after", position } }))
+      .toBe(`/events?sort=oldest&page=3&after=${token}`);
+    expect(result.current.pageHref({ page: 2, cursor: { direction: "before", position } }))
+      .toBe(`/events?sort=oldest&page=2&before=${token}`);
+    expect(result.current.pageHref({ page: 1, cursor: null })).toBe("/events?sort=oldest");
   });
 
-  test("remembers the URL for Back to Explore, unless told not to", () => {
-    renderHook(() => useFilterParams(query({ view: "list", page: "2" })));
-    expect(sessionStorage.getItem("filterUrl:/events")).toBe("/events?view=list&page=2");
+  test("remembers the URL, bookmark and all, for Back to Explore, unless told not to", () => {
+    renderHook(() => useFilterParams(query({ view: "list", page: "2", after: token })));
+    expect(sessionStorage.getItem("filterUrl:/events")).toBe(`/events?view=list&page=2&after=${token}`);
     expect(sessionStorage.getItem("lastCollection")).toBe("/events");
 
     sessionStorage.clear();

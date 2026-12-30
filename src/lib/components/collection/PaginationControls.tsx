@@ -3,8 +3,8 @@
 import Link, { useLinkStatus } from "next/link";
 
 type PaginationControlsProps = {
+	/** Counted from page 1. There is no total: pages go by bookmark, and nothing is counted. */
 	currentPage: number;
-	totalPages: number;
 	/** Null on the first page. */
 	previousHref: string | null;
 	/** Null on the last page. */
@@ -33,14 +33,12 @@ function PageLink({ href, label }: { href: string | null; label: string }) {
 }
 
 /** Previous / Next as links, so Back returns to the last page and a page can be shared. */
-export function PaginationControls({ currentPage, totalPages, previousHref, nextHref }: PaginationControlsProps) {
-	if (totalPages <= 1) return null;
+export function PaginationControls({ currentPage, previousHref, nextHref }: PaginationControlsProps) {
+	if (!previousHref && !nextHref) return null;
 	return (
 		<div className="flex items-center justify-center gap-4 mt-8 py-4">
 			<PageLink href={previousHref} label="Previous" />
-			<span className="text-sm text-warm-grey">
-				Page {currentPage} of {totalPages}
-			</span>
+			<span className="text-sm text-warm-grey">Page {currentPage}</span>
 			<PageLink href={nextHref} label="Next" />
 		</div>
 	);

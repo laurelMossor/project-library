@@ -1,10 +1,10 @@
 // ⚠️ SERVER-ONLY: This file uses prisma (database client)
 // Do not import this in client components! Only use in API routes, server components, or "use server" functions.
 
-import { ContentVisibility, type Prisma } from "@prisma/client";
+import { ContentVisibility } from "@prisma/client";
 import { prisma } from "./prisma";
 import type { PostItem, PostCreateInput } from "@/lib/types/post";
-import { postCollectionFields, postWithUserFields, toCollectionMeta } from "./fields";
+import { postWithUserFields, toCollectionMeta, type PostCollectionRow } from "./fields";
 import { getImagesForTargetsBatch, deleteAllAttachmentsForTarget } from "./image-attachment";
 import { COLLECTION_TYPES } from "@/lib/types/collection";
 import type { ViewerContext } from "./visibility";
@@ -44,8 +44,6 @@ export async function getPostVisibleTo(id: string, viewer: ViewerContext) {
 		select: postWithUserFields,
 	});
 }
-
-type PostCollectionRow = Prisma.PostGetPayload<{ select: typeof postCollectionFields }>;
 
 /** Post rows as collection cards, with their images. */
 export async function toCollectionPosts(posts: PostCollectionRow[]) {

@@ -12,10 +12,31 @@ vi.mock("@/lib/utils/server/permission", () => ({
 }));
 vi.mock("@/lib/utils/server/session", () => ({ getSessionContext: vi.fn() }));
 
-import { MAX_PINNED_PER_PROFILE } from "@/lib/const/pin";
+import { inPinScope, MAX_PINNED_PER_PROFILE, pinScopeColumns } from "@/lib/const/pin";
 import { canPinContent, otherPinnedCount, withCanPin } from "@/lib/utils/server/pin";
 import { canPostAsPage } from "@/lib/utils/server/permission";
 import { prisma } from "@/lib/utils/server/prisma";
+
+describe("pin scope", () => {
+	test("a page's slots hold its own items; a person's hold theirs on no page", () => {
+		expect(pinScopeColumns({ pageId: "page-1" })).toEqual({ pageId: "page-1" });
+		expect(pinScopeColumns({ userId: "user-1" })).toEqual({ userId: "user-1", pageId: null });
+	});
+
+	test("a member's post on a page spends the page's slot, not its author's", () => {
+		const memberPost = { userId: "user-1", pageId: "page-1" };
+		expect(inPinScope(memberPost, { pageId: "page-1" })).toBe(true);
+		expect(inPinScope(memberPost, { userId: "user-1" })).toBe(false);
+		expect(inPinScope(memberPost, { pageId: "page-2" })).toBe(false);
+	});
+
+	test("a personal item spends its author's slot only", () => {
+		const personal = { userId: "user-1", pageId: null };
+		expect(inPinScope(personal, { userId: "user-1" })).toBe(true);
+		expect(inPinScope(personal, { userId: "user-2" })).toBe(false);
+		expect(inPinScope(personal, { pageId: "page-1" })).toBe(false);
+	});
+});
 
 describe("otherPinnedCount", () => {
 	beforeEach(() => vi.clearAllMocks());

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useOptimistic, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { filterParamsUrl, type FilterParamState, type FilterState, type FilterStore } from "@/lib/utils/collection-filters";
+import type { PageLink } from "@/lib/utils/paging";
 import { EVENTS } from "@/lib/const/routes";
 
 const LAST_COLLECTION_KEY = "lastCollection";
@@ -9,14 +10,16 @@ type Options = { remember?: boolean; fixedType?: "event" };
 
 /**
  * A collection's query, owned by the URL. The server page reads the URL and renders the page of
- * rows; `query` is what it rendered from (`data.query`, page clamped). A change writes the URL
+ * rows; `query` is what it rendered from (`data.query`, as served). A change writes the URL
  * with `router.replace`, so the server renders the collection again, as whoever the session is now,
  * beside the rest of the page (the Events rail comes from the same render).
  *
  * The controls follow an optimistic copy of `query`, so they show a change at once and a second
  * change made before the first lands builds on it. A filter, search or sort change goes back to
- * page 1; a view switch keeps the page, since the rows are the same. `remember` saves the URL for
- * "Back to Explore"; profiles pass false so it never points at one.
+ * page 1 and drops the bookmark; a view switch keeps both, since the rows are the same. Page links
+ * carry the page number and bookmark the server handed back (`data.previous`, `data.next`).
+ * `remember` saves the URL, bookmark and all, for "Back to Explore"; profiles pass false so it
+ * never points at one.
  */
 export function useFilterParams(query: FilterParamState, { remember = true, fixedType }: Options = {}) {
 	const router = useRouter();
@@ -34,15 +37,15 @@ export function useFilterParams(query: FilterParamState, { remember = true, fixe
 
 	const set = useCallback((next: Partial<FilterState>) => {
 		const onlyView = Object.keys(next).every((key) => key === "view");
-		write({ ...current, ...next, page: onlyView ? current.page : 1 });
+		write({ ...current, ...next, page: onlyView ? current.page : 1, cursor: onlyView ? current.cursor : null });
 	}, [current, write]);
 
 	const setSearch = useCallback((search: string) => {
-		write({ ...current, search, page: 1 });
+		write({ ...current, search, page: 1, cursor: null });
 	}, [current, write]);
 
 	const pageHref = useCallback(
-		(page: number) => filterParamsUrl(pathname, searchParams, { ...query, page }, fixedType),
+		(link: PageLink) => filterParamsUrl(pathname, searchParams, { ...query, page: link.page, cursor: link.cursor }, fixedType),
 		[pathname, searchParams, query, fixedType],
 	);
 

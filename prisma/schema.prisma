@@ -532,6 +532,8 @@ model Post {
   @@index([pageId, createdAt])
   @@index([eventId, createdAt])
   @@index([parentPostId, createdAt])
+  // Collection pages read from a bookmark in this order (getCollectionPage).
+  @@index([createdAt, id])
   @@map("posts")
 }
 
@@ -583,7 +585,11 @@ model Event {
 
   @@index([userId, createdAt])
   @@index([pageId, createdAt])
-  @@index([eventDateTime])
+  // Collection pages read from a bookmark in these orders (getCollectionPage): All by when
+  // events were made, the Events tab by when they start. The last finds events under way.
+  @@index([createdAt, id])
+  @@index([eventDateTime, id])
+  @@index([eventEndDateTime, eventDateTime])
   @@map("events")
 }
 

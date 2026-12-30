@@ -90,8 +90,8 @@ export function Collection({
 				onSearchChange={setSearchText}
 				filter={{ ...store, hasLocationData: data.hasLocationData }}
 				currentPage={data.query.page}
-				totalPages={data.totalPages}
-				pageHref={pageHref}
+				previousHref={data.previous && pageHref(data.previous)}
+				nextHref={data.next && pageHref(data.next)}
 				emptyMessage={emptyMessage}
 				showCreateLinks={showCreateLinks}
 				pinConfig={{ pinnedCount: data.pinnedCount ?? 0 }}

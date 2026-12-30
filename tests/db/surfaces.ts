@@ -12,13 +12,15 @@ export async function opens(viewer: ViewerContext, item: MatrixItem): Promise<bo
   return (await requireViewablePost(item.id, viewer)) !== null;
 }
 
-/** Every item a collection shows this viewer, read the way the app does: page after page. */
+/** Every item a collection shows this viewer, read the way the app does: page after page, by Next. */
 export async function collectionItems(place: CollectionPlace, viewer: ViewerContext, params: Record<string, string> = {}): Promise<CollectionItem[]> {
   const items: CollectionItem[] = [];
-  for (let page = 1; ; page++) {
-    const data = await getCollectionPage(place, viewer, parseFilterParams({ ...params, page: String(page) }));
+  let query = parseFilterParams(params);
+  for (;;) {
+    const data = await getCollectionPage(place, viewer, query);
     items.push(...data.items);
-    if (page >= data.totalPages) return items;
+    if (!data.next) return items;
+    query = { ...data.query, page: data.next.page, cursor: data.next.cursor };
   }
 }
 

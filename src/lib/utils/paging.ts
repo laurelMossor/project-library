@@ -1,40 +1,43 @@
 /** How many cards a collection shows a page. */
 export const COLLECTION_PAGE_SIZE = 12;
 
-/** One row a page will show, before its card is loaded. */
-export type RowRef = { table: "post" | "event"; id: string };
-
-/** One run of a collection's order (pinned, upcoming, ended…): how many rows it has, and a slice of them. */
-export type Segment = {
-	count: () => Promise<number>;
-	take: (skip: number, take: number) => Promise<RowRef[]>;
-};
-
 /**
- * One page across segments read in sequence. Counts every segment, clamps `page` to
- * `1..totalPages` (an old link past the end shows the last page), then takes from each segment
- * in turn until the page is full.
+ * A run of a collection's order. All and Posts are one run by when items were made ("created");
+ * the Events tab is "upcoming", then "ended".
  */
-export async function pageAcross(
-	segments: Segment[],
-	page: number,
-	size: number,
-): Promise<{ refs: RowRef[]; page: number; totalPages: number }> {
-	const counts = await Promise.all(segments.map((s) => s.count()));
-	const total = counts.reduce((sum, n) => sum + n, 0);
-	const totalPages = Math.max(1, Math.ceil(total / size));
-	const clamped = Math.min(Math.max(1, Math.floor(page)), totalPages);
+export type CollectionSection = "created" | "upcoming" | "ended";
 
-	const refs: RowRef[] = [];
-	let offset = (clamped - 1) * size;
-	for (let i = 0; i < segments.length && refs.length < size; i++) {
-		if (offset >= counts[i]) {
-			offset -= counts[i];
-			continue;
-		}
-		const want = Math.min(size - refs.length, counts[i] - offset);
-		refs.push(...(await segments[i].take(offset, want)));
-		offset = 0;
-	}
-	return { refs, page: clamped, totalPages };
+/** One card's place in its collection's order: its section, its time there, and which row it is. */
+export type CollectionPosition = { section: CollectionSection; at: Date; table: "post" | "event"; id: string };
+
+/** The cards just after, or just before, a position. */
+export type PageCursor = { direction: "after" | "before"; position: CollectionPosition };
+
+/** Where Previous or Next goes: the page number it shows, and its cursor (null is page 1). */
+export type PageLink = { page: number; cursor: PageCursor | null };
+
+const SECTION_CODES: Record<CollectionSection, string> = { created: "c", upcoming: "u", ended: "e" };
+const TABLE_CODES = { post: "p", event: "e" } as const;
+const POSITION = /^([cue])\.(\d{1,16})\.([pe])\.([A-Za-z0-9_-]{1,64})$/;
+/** The latest time a Date can hold. */
+const MAX_TIME = 8.64e15;
+
+/** A position as it sits in the URL: "c.1767000000000.p.<id>". */
+export function encodePosition({ section, at, table, id }: CollectionPosition): string {
+	return `${SECTION_CODES[section]}.${at.getTime()}.${TABLE_CODES[table]}.${id}`;
+}
+
+/** The position a URL token names, or null for anything else. */
+export function decodePosition(token: string): CollectionPosition | null {
+	const match = POSITION.exec(token);
+	if (!match) return null;
+	const [, section, time, table, id] = match;
+	const ms = Number(time);
+	if (ms > MAX_TIME) return null;
+	return {
+		section: section === "c" ? "created" : section === "u" ? "upcoming" : "ended",
+		at: new Date(ms),
+		table: table === "p" ? "post" : "event",
+		id,
+	};
 }
