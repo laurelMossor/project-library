@@ -1,7 +1,5 @@
-import { CollectionItem, isEvent, isPost, getCollectionItemType, getCollectionItemDate, getCollectionItemCreatedAt, isPastEvent } from "../types/collection";
+import { CollectionItem, isEvent, isPost, getCollectionItemType, getCollectionItemDate, isPastEvent } from "../types/collection";
 import type { EventItem } from "../types/event";
-
-import { FilterCollectionType } from "../types/collection";
 
 /** Events with lat/lng set (includes past). */
 export function getEventsWithCoords(
@@ -32,32 +30,12 @@ export function getCollectionItemKey(item: CollectionItem): string {
 }
 
 /**
- * Sort collection items by date.
- * - "all" / "post" tabs: sort by createdAt so events intermix with posts by post date.
- * - "event" tab: upcoming events first (soonest → furthest), then past events (most recent → oldest).
+ * Events in the Events order, for a short list already in hand (My events' Hosting tab): upcoming
+ * soonest first, an event under way counting as upcoming, then ended, most recent first. The
+ * Events tab of a collection reads the same order from the database (`sectionsFor` in
+ * `utils/server/collection.ts`).
  */
-export function sortCollectionItemsByDate<T extends CollectionItem>(
-	items: T[],
-	direction: "newest" | "oldest",
-	filterType: FilterCollectionType = "all"
-): T[] {
-	if (filterType === "event") {
-		return sortEventsForExploration(items);
-	}
-
-	const sorted = [...items];
-	const multiplier = direction === "newest" ? -1 : 1;
-
-	sorted.sort((a, b) => {
-		const dateA = getCollectionItemCreatedAt(a);
-		const dateB = getCollectionItemCreatedAt(b);
-		return (dateA.getTime() - dateB.getTime()) * multiplier;
-	});
-
-	return sorted;
-}
-
-function sortEventsForExploration<T extends CollectionItem>(items: T[]): T[] {
+export function sortUpcomingFirst<T extends CollectionItem>(items: T[]): T[] {
 	const upcoming: T[] = [];
 	const past: T[] = [];
 

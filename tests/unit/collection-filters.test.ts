@@ -8,6 +8,7 @@ import {
   SORT_OPTIONS,
 } from "@/lib/utils/collection-filters";
 import { encodePosition, type CollectionPosition } from "@/lib/utils/paging";
+import { MAX_TAG_LENGTH } from "@/lib/validations";
 
 const position: CollectionPosition = { section: "created", at: new Date("2026-12-01T10:00:00.250Z"), table: "event", id: "e1" };
 const token = encodePosition(position);
@@ -45,10 +46,11 @@ describe("parseFilterParams", () => {
     expect(parseFilterParams({ sort: ["oldest", "newest"] }).sort).toBe("oldest");
   });
 
-  test("caps the search and the topics", () => {
+  test("caps the search, the number of topics, and each topic's length", () => {
     expect(parseFilterParams({ search: "x".repeat(500) }).search).toHaveLength(MAX_SEARCH_LENGTH);
     const many = Array.from({ length: 30 }, (_, i) => `t${i}`).join(",");
     expect(parseFilterParams({ tags: many }).tags).toHaveLength(MAX_FILTER_TOPICS);
+    expect(parseFilterParams({ tags: `${"w".repeat(60)},art` }).tags).toEqual(["w".repeat(MAX_TAG_LENGTH), "art"]);
   });
 
   test("a fixed type wins over the URL", () => {

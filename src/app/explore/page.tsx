@@ -3,7 +3,7 @@ import { Collection } from "@/lib/components/collection/Collection";
 import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { WelcomeBanner } from "@/lib/components/onboarding/WelcomeBanner";
 import { getViewerContext } from "@/lib/utils/server/visibility";
-import { getExplorePage } from "@/lib/utils/server/collection";
+import { loadCollectionPage } from "@/lib/utils/server/collection";
 import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { HiddenProfileNotice } from "./HiddenProfileNotice";
 
@@ -11,7 +11,7 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 
 export default async function ExplorePage({ searchParams }: Props) {
 	const [viewer, params] = await Promise.all([getViewerContext(), searchParams]);
-	const { data, unavailableMessage } = await getExplorePage(viewer, parseFilterParams(params));
+	const { data, unavailableMessage } = await loadCollectionPage({ type: "EXPLORE" }, viewer, parseFilterParams(params));
 
 	return (
 		<>

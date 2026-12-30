@@ -1,6 +1,7 @@
 // ⚠️ SERVER-ONLY: one page of a collection (Explore, a person's profile, a page), for every view.
 import type { Prisma } from "@prisma/client";
 import { headers } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import { prisma } from "./prisma";
 import { isRateLimited } from "./rate-limit";
 import { collectionOf, type CollectionPlace, type ViewerContext } from "./visibility";
@@ -274,23 +275,41 @@ export async function getCollectionPage(
 	};
 }
 
-/** Explore and Events share one limit: every filter change and page is a request. */
-const EXPLORE_RATE_LIMIT = { maxRequests: 120, windowMs: 60_000 };
-const EXPLORE_BUSY_MESSAGE = "Too many requests. Please try again in a minute.";
+/**
+ * Searches share one limit across every collection: a search or topic filter is the costly read. A
+ * plain page reads a dozen rows off an index, whatever its depth, so it isn't counted.
+ */
+const COLLECTION_SEARCH_RATE_LIMIT = { maxRequests: 60, windowMs: 60_000 };
+export const SEARCH_BUSY_MESSAGE = "Too many searches. Please try again in a minute.";
+export const LOAD_FAILED_MESSAGE = "Couldn't load this right now. Please try again.";
+
+/** A collection that couldn't be read: the query as asked, nothing in it, and why. */
+function unavailable(query: FilterParamState, unavailableMessage: string): { data: CollectionPageData; unavailableMessage: string } {
+	return {
+		data: { query, items: [], previous: null, next: null, hasLocationData: false, pinnedCount: null },
+		unavailableMessage,
+	};
+}
 
 /**
- * A page of the Explore place for Explore and Events. Over the rate limit, no query runs: the
- * page comes back empty with a message to show in place of results.
+ * A page of a collection for its server page: Explore, Events, a profile or a page. Over the search
+ * limit no query runs; a read that fails comes back as a message where the results would be, so the
+ * rest of the page still renders. Next's own redirects and not-found pass through.
  */
-export async function getExplorePage(
+export async function loadCollectionPage(
+	place: CollectionPlace,
 	viewer: ViewerContext,
 	query: FilterParamState,
 ): Promise<{ data: CollectionPageData; unavailableMessage?: string }> {
-	if (await isRateLimited(await headers(), "collection-page", EXPLORE_RATE_LIMIT)) {
-		return {
-			data: { query, items: [], previous: null, next: null, hasLocationData: false, pinnedCount: null },
-			unavailableMessage: EXPLORE_BUSY_MESSAGE,
-		};
+	const searching = query.search.trim() !== "" || query.tags.length > 0;
+	if (searching && (await isRateLimited(await headers(), "collection-search", COLLECTION_SEARCH_RATE_LIMIT))) {
+		return unavailable(query, SEARCH_BUSY_MESSAGE);
 	}
-	return { data: await getCollectionPage({ type: "EXPLORE" }, viewer, query) };
+	try {
+		return { data: await getCollectionPage(place, viewer, query) };
+	} catch (error) {
+		unstable_rethrow(error);
+		console.error("[collection] page failed", error);
+		return unavailable(query, LOAD_FAILED_MESSAGE);
+	}
 }

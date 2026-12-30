@@ -2,6 +2,7 @@
 // bookmark), read on the server page and written by `useFilterParams`. Pure, so both sides share one module.
 import { FILTER_COLLECTION_TYPES, type FilterCollectionType } from "@/lib/types/collection";
 import { decodePosition, encodePosition, type PageCursor } from "@/lib/utils/paging";
+import { MAX_TAG_LENGTH } from "@/lib/validations";
 
 /** The sort menu, in order. The URL (`?sort=`) accepts these values only. */
 export const SORT_OPTIONS = [
@@ -41,7 +42,10 @@ export type FilterStore = {
  */
 export type FilterParamState = FilterState & { search: string; page: number; cursor: PageCursor | null };
 
-/** Longest search kept, and most topics kept. Paging limits the rows sent back, not the work to find them. */
+/**
+ * Longest search kept, and most topics kept; each topic is also cut to `MAX_TAG_LENGTH`. Paging
+ * limits the rows sent back, not the work to find them.
+ */
 export const MAX_SEARCH_LENGTH = 200;
 export const MAX_FILTER_TOPICS = 20;
 
@@ -75,7 +79,7 @@ export function parseFilterParams(params: RawParams, fixedType?: "event"): Filte
 		collectionType: fixedType ?? (type && VALID_TYPES.includes(type) ? (type as FilterCollectionType) : DEFAULT_FILTER_STATE.collectionType),
 		sort: sort && VALID_SORTS.includes(sort) ? (sort as SortType) : DEFAULT_FILTER_STATE.sort,
 		view: view && VALID_VIEWS.includes(view) ? (view as ViewType) : DEFAULT_FILTER_STATE.view,
-		tags: tags ? tags.split(",").map((t) => t.trim()).filter(Boolean).slice(0, MAX_FILTER_TOPICS) : [],
+		tags: tags ? tags.split(",").map((t) => t.trim().slice(0, MAX_TAG_LENGTH)).filter(Boolean).slice(0, MAX_FILTER_TOPICS) : [],
 		search: (first(params.search) ?? "").trim().slice(0, MAX_SEARCH_LENGTH),
 		page: Number.isInteger(page) && page >= 1 ? page : 1,
 		cursor: position ? { direction: after !== undefined ? "after" : "before", position } : null,

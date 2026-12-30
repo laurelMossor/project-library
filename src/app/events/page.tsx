@@ -4,7 +4,7 @@ import { PageLayout } from "@/lib/components/layout/PageLayout";
 import { HeadingTitle } from "@/lib/components/text/HeadingTitle";
 import { CollectionCreateButton } from "@/lib/components/collection/CollectionCreateButton";
 import { Collection } from "@/lib/components/collection/Collection";
-import { getExplorePage } from "@/lib/utils/server/collection";
+import { loadCollectionPage } from "@/lib/utils/server/collection";
 import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { MyEvents } from "@/lib/components/event/MyEvents";
 import { getViewerContext, profileRef } from "@/lib/utils/server/visibility";
@@ -23,7 +23,7 @@ export default async function EventsPage({ searchParams }: Props) {
 	const profile = profileRef(viewer);
 	const [mine, explore] = await Promise.all([
 		profile ? getMyEvents(viewer) : null,
-		getExplorePage(viewer, parseFilterParams(params, "event")),
+		loadCollectionPage({ type: "EXPLORE" }, viewer, parseFilterParams(params, "event")),
 	]);
 	const entity = identity.activePage ?? identity.currentUser;
 	const hasMine = !!mine && firstTabWithEvents(mine, !viewer.actingPageId) !== null;

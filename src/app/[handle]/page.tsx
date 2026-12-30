@@ -25,7 +25,7 @@ import { notFound } from "next/navigation";
 import { findEntityByHandle } from "@/lib/utils/server/handle";
 import { getUserByHandle } from "@/lib/utils/server/user";
 import { getPageByHandle } from "@/lib/utils/server/page";
-import { getCollectionPage } from "@/lib/utils/server/collection";
+import { loadCollectionPage } from "@/lib/utils/server/collection";
 import { parseFilterParams } from "@/lib/utils/collection-filters";
 import { getFollowCounts } from "@/lib/utils/server/follow";
 import { getMembershipStatus } from "@/lib/utils/server/requests";
@@ -44,7 +44,7 @@ import { getPageDisplayName } from "@/lib/types/page";
 import { getUserDisplayName } from "@/lib/types/user";
 import { truncateText } from "@/lib/utils/text";
 import { NEW_IN_OWN_PROFILE } from "@/lib/const/routes";
-import type { AboutCollectionItem, CollectionPageData } from "@/lib/types/collection";
+import type { AboutCollectionItem } from "@/lib/types/collection";
 import type { NewItemTarget } from "@/lib/components/nav-bar/NewItemModal";
 
 type Props = {
@@ -53,12 +53,15 @@ type Props = {
 	searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
+type LoadedCollection = Awaited<ReturnType<typeof loadCollectionPage>>;
+
 /** A profile's collection, under its header. Profiles never become "Back to Explore". */
-function ProfileCollection({ data, aboutCard, createTarget }: { data: CollectionPageData; aboutCard: AboutCollectionItem | null; createTarget?: NewItemTarget }) {
+function ProfileCollection({ collection, aboutCard, createTarget }: { collection: LoadedCollection; aboutCard: AboutCollectionItem | null; createTarget?: NewItemTarget }) {
 	return (
 		<div className="mt-8 pt-8 border-t">
 			<Collection
-				data={data}
+				data={collection.data}
+				unavailableMessage={collection.unavailableMessage}
 				remember={false}
 				prependCards={aboutCard ? [aboutCard] : []}
 				createTarget={createTarget}
@@ -100,7 +103,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 		const userDisplayName = getUserDisplayName(user);
 
 		const [collection, followCounts] = await Promise.all([
-			getCollectionPage({ type: "USER", id: user.id }, viewer, query),
+			loadCollectionPage({ type: "USER", id: user.id }, viewer, query),
 			getFollowCounts({ type: "USER", id: user.id }),
 		]);
 		const stats: ProfileStatsData = { target: { type: "user", id: user.id }, counts: followCounts };
@@ -124,7 +127,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 						/>
 					</div>
 
-					<ProfileCollection data={collection} aboutCard={aboutCard} createTarget={{ to: NEW_IN_OWN_PROFILE, name: "your profile" }} />
+					<ProfileCollection collection={collection} aboutCard={aboutCard} createTarget={{ to: NEW_IN_OWN_PROFILE, name: "your profile" }} />
 				</CenteredLayout>
 			);
 		}
@@ -136,7 +139,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 					<ProfileBody profile={profile} stats={stats} />
 				</div>
 
-				<ProfileCollection data={collection} aboutCard={aboutCard} />
+				<ProfileCollection collection={collection} aboutCard={aboutCard} />
 			</CenteredLayout>
 		);
 	}
@@ -159,7 +162,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 		if (access === "LOCKED") return <LockedProfilePreview profile={pageProfile} membership={membership} followState={followState} />;
 
 		const [collection, followCounts, memberCount] = await Promise.all([
-			getCollectionPage({ type: "PAGE", id: page.id }, viewer, query),
+			loadCollectionPage({ type: "PAGE", id: page.id }, viewer, query),
 			getFollowCounts({ type: "PAGE", id: page.id }),
 			countPageMembers(page.id),
 		]);
@@ -198,7 +201,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 						/>
 					</div>
 
-					<ProfileCollection data={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
+					<ProfileCollection collection={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
 				</CenteredLayout>
 			);
 		}
@@ -210,7 +213,7 @@ export default async function HandleProfilePage({ params, searchParams }: Props)
 					<ProfileBody profile={pageProfile} stats={stats} />
 				</div>
 
-				<ProfileCollection data={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
+				<ProfileCollection collection={collection} aboutCard={pageAboutCard} createTarget={createTarget} />
 			</CenteredLayout>
 		);
 	}

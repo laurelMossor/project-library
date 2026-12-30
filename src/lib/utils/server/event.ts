@@ -35,7 +35,7 @@ import { EMAIL_INVITE_DAILY_CAP } from "@/lib/const/email-invites";
 import { getUserDisplayName } from "@/lib/types/user";
 import { ATTENDEE_STATUSES } from "@/lib/const/rsvp";
 import { eventHasContent } from "@/lib/utils/content";
-import { sortCollectionItemsByDate } from "@/lib/utils/collection";
+import { sortUpcomingFirst } from "@/lib/utils/collection";
 import { isDeepStrictEqual } from "node:util";
 import { removeStoragePaths } from "./storage";
 import { isValidCoordinate, isValidTimezone, normalizeEmail, parseNumber, validateEmail, validateEventPublishable, validateEventTimes } from "@/lib/validations";
@@ -139,7 +139,7 @@ export async function getMyEvents(viewer: ViewerContext, now = new Date()): Prom
 		imageCount: event.images?.length ?? 0,
 	}));
 	return {
-		hosting: sortCollectionItemsByDate(hostingShown, "newest", "event"),
+		hosting: sortUpcomingFirst(hostingShown),
 		going: goingCards.map((event, i) => ({ ...event, viewerRsvp: going[i].rsvps[0]?.status })),
 		invited: invitedCards,
 	};

@@ -4,13 +4,16 @@ import type { EventCreateInput, EventUpdateInput } from "./types/event";
 import type { PostCreateInput, PostUpdateInput } from "./types/post";
 import type { RsvpCreateInput } from "./types/rsvp";
 import { ALL_ROLES } from "./const/roles";
-import { isContentVisibility,PROFILE_SETTING_VISIBILITIES } from "./const/content-visibility";
+import { isContentVisibility, PROFILE_SETTING_VISIBILITIES } from "./const/content-visibility";
 import { ANSWER_STATUSES } from "./const/rsvp";
 import { isReservedHandle } from "./const/reserved-handles";
 import { MAX_GROUP_NAME_LENGTH, MAX_GROUP_PARTICIPANTS, type MessagingIdentityRef } from "./const/messaging";
 
 // Validation utilities for user input
 // Provides reusable validation functions for email, handle, password, and profile data
+
+/** The longest topic a post or event may carry. A topic filter in the URL is cut to this too. */
+export const MAX_TAG_LENGTH = 50;
 
 export function validateEmail(email: string): boolean {
 	if (!email || typeof email !== "string") return false;
@@ -309,8 +312,8 @@ export function validateEventData(data: EventCreateInput): { valid: boolean; err
 			if (trimmedTag.length === 0) {
 				return { valid: false, error: "Event tags cannot be empty" };
 			}
-			if (trimmedTag.length > 50) {
-				return { valid: false, error: "Each event tag must be 50 characters or less" };
+			if (trimmedTag.length > MAX_TAG_LENGTH) {
+				return { valid: false, error: `Each event tag must be ${MAX_TAG_LENGTH} characters or less` };
 			}
 		}
 	}
@@ -417,8 +420,8 @@ export function validateEventUpdateData(data: EventUpdateInput): { valid: boolea
 			if (trimmedTag.length === 0) {
 				return { valid: false, error: "Event tags cannot be empty" };
 			}
-			if (trimmedTag.length > 50) {
-				return { valid: false, error: "Each event tag must be 50 characters or less" };
+			if (trimmedTag.length > MAX_TAG_LENGTH) {
+				return { valid: false, error: `Each event tag must be ${MAX_TAG_LENGTH} characters or less` };
 			}
 		}
 	}
@@ -598,8 +601,8 @@ export function validatePostData(data: PostCreateInput): { valid: boolean; error
 			if (trimmedTag.length === 0) {
 				return { valid: false, error: "Post tags cannot be empty" };
 			}
-			if (trimmedTag.length > 50) {
-				return { valid: false, error: "Each post tag must be 50 characters or less" };
+			if (trimmedTag.length > MAX_TAG_LENGTH) {
+				return { valid: false, error: `Each post tag must be ${MAX_TAG_LENGTH} characters or less` };
 			}
 		}
 	}
@@ -641,8 +644,8 @@ export function validatePostUpdateData(data: PostUpdateInput): { valid: boolean;
 			if (trimmedTag.length === 0) {
 				return { valid: false, error: "Post tags cannot be empty" };
 			}
-			if (trimmedTag.length > 50) {
-				return { valid: false, error: "Each post tag must be 50 characters or less" };
+			if (trimmedTag.length > MAX_TAG_LENGTH) {
+				return { valid: false, error: `Each post tag must be ${MAX_TAG_LENGTH} characters or less` };
 			}
 		}
 	}
